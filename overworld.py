@@ -1,0 +1,796 @@
+"""The overworld: walking around a world's rooms.
+
+    overworld = Overworld(world, audio, report=toast.show)   # starts in the world's start room
+    overworld.update(dt, pygame.key.get_pressed())          # every frame, unless paused
+    overworld.draw(screen)
+
+Rooms are drawn at their real pixel size into a small view, then scaled up by ZOOM
+with no smoothing, so pixel art stays sharp and nothing is ever half a pixel off.
+Controls: arrow keys or WASD to walk, hold Shift or X to run, Z or Enter to talk to
+whatever you're facing (pass overworld.handle_event every event while not paused).
+
+Scripts (events.py) run here: talking, triggers, a room's on_enter and items' "use".
+While one runs, the player can't move. `state` holds the flags and items.
+
+Saving: `save_wanted` turns True when a room is entered or a script says
+{"do": "save"}; main.py saves once nothing is going on (see `busy`) using snapshot().
+Overworld(..., start=progress) carries on from a save instead of the start room.
+"""
+import math
+
+import pygame
+
+from dialogue import DEFAULT_VOICE, pages_from_text
+from events import Page, ScriptRunner
+from sprites import FACINGS, load_look, load_look_file
+from worlds import WorldError
+
+ZOOM = 3                 # 1280x720 shows 427x240 room pixels (240 tall, like Deltarune)
+WALK_SPEED = 90          # room pixels per second
+RUN_SPEED = 150
+MAX_STEP = 1 / 20        # longest frame time used for movement, so a hitch can't skip walls
+FADE_TIME = 0.25         # seconds to fade out, and again to fade in, when changing rooms
+FRAME_TIME = 0.15        # seconds per walking frame (running is 1.5x faster)
+
+LEFT_KEYS = (pygame.K_LEFT, pygame.K_a)
+RIGHT_KEYS = (pygame.K_RIGHT, pygame.K_d)
+UP_KEYS = (pygame.K_UP, pygame.K_w)
+DOWN_KEYS = (pygame.K_DOWN, pygame.K_s)
+RUN_KEYS = (pygame.K_LSHIFT, pygame.K_RSHIFT, pygame.K_x)
+TALK_KEYS = (pygame.K_z, pygame.K_RETURN, pygame.K_KP_ENTER)
+REACH = 14               # how far in front of the player you can talk to things (room px)
+TEXTBOX_TOP_BELOW = 470  # player's feet lower than this on screen -> text box goes on top
+OPPOSITE = {"down": "up", "up": "down", "left": "right", "right": "left"}
+
+
+class Player:
+    """The player: where they stand and how they look (a sprites.Sheet). `anim` is the
+    walking animation's clock; `action` a pose or emote a script started ("sit"), which
+    lasts until it ends by itself or the player walks."""
+
+    def __init__(self, sheet):
+        self.sprite = sheet
+        self.x = self.y = 0.0     # feet position in room pixels
+        self.facing = "down"
+        self.walking = False
+        self.running = False
+        self.anim = 0.0
+        self.idle_time = 0.0
+        self.action = None
+        self.action_time = 0.0
+
+    def box(self, x=None, y=None):
+        """Hitbox (left, top, right, bottom) with the feet at (x, y)."""
+        x = self.x if x is None else x
+        y = self.y if y is None else y
+        w, h = self.sprite.hitbox
+        return (x - w / 2, y - h, x + w / 2, y)
+
+    def frame(self):
+        """The sprites.Frame to draw now (an image and the point that stands on the ground)."""
+        if self.action:
+            return self.sprite.frame(self.action, self.facing, self.action_time)
+        if self.walking:
+            name = "run" if self.running and self.sprite.has("run") else "walk"
+            return self.sprite.frame(name, self.facing, self.anim)
+        return self.sprite.frame("idle", self.facing, self.idle_time)
+
+
+class Actor:
+    """A character in the room drawn from a sheet (an object with a "sprite"). Its Tiled
+    properties: string "facing" (down/up/left/right), string "animation" (what it does
+    when nothing else is going on, default "idle") and bool "turn" (false = doesn't turn
+    to face you when you talk to it)."""
+
+    def __init__(self, obj, sheet):
+        props = obj.properties
+        self.obj = obj
+        self.sheet = sheet
+        self.home = props.get("facing") if props.get("facing") in FACINGS else "down"
+        self.facing = self.home
+        base = props.get("animation")
+        self.base = base if isinstance(base, str) and sheet.has(base) else "idle"
+        self.action = None
+        self.time = 0.0
+        self.turns = sheet.turns and props.get("turn", True) is not False
+
+    def frame(self):
+        return self.sheet.frame(self.action or self.base, self.facing, self.time)
+
+    def play(self, animation):
+        self.action = None if animation == self.base else animation
+        self.time = 0.0
+
+
+class RemotePlayer:
+    """Another player in this room, as the server last described them. They glide from
+    where they're drawn to where they are, so updates a few times a second look smooth."""
+    SNAP = 48   # further than this (a teleport), jump straight there
+
+    def __init__(self, data, sheet):
+        self.id = data.get("id")
+        self.name = str(data.get("name", "?"))[:20]
+        self.sheet = sheet
+        self.x = self.y = 0.0
+        self.facing = "down"
+        self.walking = self.running = False
+        self.action = None
+        self.battle = False       # in a battle (shown on the name tag)
+        self.anim = self.action_time = self.idle_time = 0.0
+        self.apply(data)
+        self.draw_x, self.draw_y = self.x, self.y
+
+    def apply(self, data):
+        for key in ("x", "y"):
+            value = data.get(key)
+            if isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value):
+                setattr(self, key, float(value))
+        if data.get("facing") in FACINGS:
+            self.facing = data["facing"]
+        self.walking = data.get("walking") is True
+        self.running = data.get("running") is True
+        action = data.get("action") if isinstance(data.get("action"), str) else None
+        if action != self.action:
+            self.action, self.action_time = action, 0.0
+        if "battle" in data:
+            self.battle = data["battle"] is True
+
+    def update(self, dt):
+        dx, dy = self.x - self.draw_x, self.y - self.draw_y
+        distance = math.hypot(dx, dy)
+        step = max(RUN_SPEED * 1.2, distance * 8) * dt
+        if distance > self.SNAP or distance <= step:
+            self.draw_x, self.draw_y = self.x, self.y
+        else:
+            self.draw_x += dx / distance * step
+            self.draw_y += dy / distance * step
+        moving = self.walking or distance > 1
+        self.anim = self.anim + dt * (1.5 if self.running else 1.0) if moving else 0.0
+        self.idle_time += dt
+        self.action_time += dt
+
+    def frame(self):
+        if self.action and self.sheet.has(self.action):
+            return self.sheet.frame(self.action, self.facing, self.action_time)
+        if self.walking:
+            name = "run" if self.running and self.sheet.has("run") else "walk"
+            return self.sheet.frame(name, self.facing, self.anim + 1 / self.sheet.animations["walk"].fps)
+        return self.sheet.frame("idle", self.facing, self.idle_time)
+
+
+class Overworld:
+    def __init__(self, world, audio, report=print, screen_size=(1280, 720), textbox=None,
+                 state=None, start=None, sprite="player", name_font=None):
+        """Start in the world's start room. Raises WorldError if that can't load.
+        Without a textbox, nothing can be talked to (and script pages are skipped).
+        `state` is a GameState to continue from (a save); a fresh one if None.
+        `start` is where to carry on: anything with room, x, y and facing (a saves.Progress).
+        If that spot is gone or inside a wall, the world's start is used instead.
+        `sprite` is the player's look: a name (sprites.py: UserData/sprites, Assets/Sprites)
+        or the path of a look's .json. `name_font` draws other players' name tags."""
+        self.world = world
+        self.audio = audio
+        self.report = report
+        self.textbox = textbox
+        self.state = state if state is not None else world.new_state()
+        self.runner = None        # the ScriptRunner running now, if any
+        self.queue = []           # scripts waiting to run (e.g. a room's on_enter)
+        self.after_warp = None    # a script waiting for its warp's fade to finish
+        self.trigger_lock = set()
+        self.save_wanted = False  # a good moment to save has come (see main.py)
+        if textbox is not None:
+            textbox.close()
+        self.view = pygame.Surface((math.ceil(screen_size[0] / ZOOM),
+                                    math.ceil(screen_size[1] / ZOOM)))
+        self.cover = pygame.Surface(screen_size)   # black, faded in and out for transitions
+        # a look's name, or the path of a particular look's .json (a world's stand-in)
+        sheet, problems = load_look(sprite) if isinstance(sprite, str) else load_look_file(sprite)
+        for problem in problems:
+            print(f"[sprites] {problem}")
+            report(problem)
+        self.player = Player(sheet)
+        self.actors = {}          # id(object) -> Actor, for the room's characters
+        self.talking_to = None    # the Actor turned to face the player, if any
+        self.others = {}          # other players in this room (online), by their id
+        self.on_battle = None     # on_battle(args, done): starts a script's battle (main.py)
+        self.on_join = None       # on_join(other): Z on another player who's in a battle (co-op)
+        self.on_player = None     # on_player(other): Z on another player who isn't (a challenge)
+        self.name_font = name_font
+        self.jumped = False       # a script moved the player at once (online: not a cheat)
+        self.room = None
+        self.camera = (0, 0)
+        self.fade = 1.0           # 1 = fully black
+        self.fading = -1          # -1 fading in, +1 fading out, 0 none
+        self.pending = None       # warp waiting for the fade-out to finish
+        self.warp_lock = set()    # warps the player is standing in and must leave first
+        if start is None or not self._resume(start):
+            self.enter(world.info.start_room, world.info.start_spawn)
+
+    # --- Rooms ---
+
+    def enter(self, room_id, spawn_name):
+        """Put the player in a room at a spawn point. Raises WorldError."""
+        room = self.world.room(room_id)
+        spawn = room.spawns.get(spawn_name)
+        if spawn is None:
+            raise WorldError(f"room '{room_id}' has no spawn named '{spawn_name}'")
+        self._arrive(room, spawn.x, spawn.y, spawn.facing)
+
+    def _resume(self, start):
+        """Carry on from a saved spot. False if it can't be used (the room or the spot
+        is gone, e.g. the world was updated); the reason is reported."""
+        try:
+            room = self.world.room(start.room)
+        except WorldError:
+            self.report(f"Your saved room '{start.room}' isn't in this world any more, "
+                        "so you're back at the start (with everything you had)")
+            return False
+        left, top, right, bottom = self.player.box(start.x, start.y)
+        inside = 0 <= left and 0 <= top and right <= room.width and bottom <= room.height
+        if not inside or room.blocked(left, top, right, bottom, lambda obj: room.active(obj, self.state)):
+            self.report("Your saved spot is blocked now, so you're back at the start "
+                        "(with everything you had)")
+            return False
+        self._arrive(room, start.x, start.y, start.facing)
+        return True
+
+    def snapshot(self):
+        """(room id, x, y, facing): where the player is, for saving."""
+        p = self.player
+        return self.room.id, round(p.x, 2), round(p.y, 2), p.facing
+
+    def _arrive(self, room, x, y, facing):
+        self.room = room
+        self.player.x, self.player.y = float(x), float(y)
+        self.player.facing = facing if facing in FACINGS else "down"
+        self.player.walking = False
+        self.player.action = None
+        self.save_wanted = True
+        self.actors = {id(obj): Actor(obj, sheet) for obj, sheet in room.npcs}
+        self.talking_to = None
+        self.others = {}          # the server sends who's in the new room
+        # Arriving on top of a warp or trigger mustn't set it off: leave it first
+        self.warp_lock = {id(w) for w in self._touching_warps()}
+        self.trigger_lock = {id(t) for t in self._touching_triggers()}
+        if room.on_enter:
+            self._queue_script(room.on_enter, "on_enter")
+        music = self.world.music_for(room)
+        if music == "":
+            self.audio.stop_music()
+        elif music is not None:
+            self.audio.play_music(music)
+        self._update_camera()
+
+    def _start_warp(self, warp):
+        self.pending = warp
+        self.fading = 1
+        self.player.walking = False
+
+    # --- Talking and scripts ---
+
+    @property
+    def busy(self):
+        """True while a script, a room change or a waiting script is in progress."""
+        return self.runner is not None or bool(self.fading) or bool(self.queue)
+
+    def present(self, obj):
+        """Is this object here right now? (See the "if" property in worlds.py.)"""
+        return self.room.active(obj, self.state)
+
+    def handle_event(self, evt):
+        """Keys and clicks while in the world. Returns True if something used it."""
+        if self.runner is not None:
+            return self.textbox.handle_event(evt) if self.textbox is not None else False
+        if (evt.type == pygame.KEYDOWN and evt.key in TALK_KEYS
+                and self.textbox is not None and not self.busy):
+            other = self.facing_player()
+            if other is not None and other.battle and self.on_join is not None:
+                return self.on_join(other) is not False
+            if other is not None and not other.battle and self.on_player is not None:
+                return self.on_player(other) is not False   # (14c: a challenge)
+            target = self.facing_object()
+            if target is not None:
+                return self.talk_to(target)
+        return False
+
+    def run(self, steps):
+        """Start a script now (the steps of one, from world.dialogue().get(name))."""
+        self.player.walking = False
+        self.runner = ScriptRunner(self, steps, on_end=self._script_done)
+        self.runner.start()
+
+    def can_use(self, item_id):
+        item = self.world.items().get(item_id)
+        return self.state.count(item_id) > 0 and (item.type == "consumable" or bool(item.use))
+
+    def use_item(self, item_id):
+        """Use a carried item (see items.py for what each type does). Its script or
+        message plays out in the world. Returns True if something happened."""
+        item = self.world.items().get(item_id)
+        if not self.can_use(item_id):
+            return False
+        steps = self.world.dialogue().get(item.use) if item.use else None
+        if item.use and steps is None:
+            self.report(f"Item '{item.name}' uses script '{item.use}', which doesn't exist")
+            return False
+        if item.type == "consumable":
+            self.state.take(item_id)
+            healed = self.state.heal(item.heal) if item.heal else 0
+            if steps is None:
+                name = item.name.replace("[", "[[").replace("{", "{{")
+                text = f"* You used the {name}."
+                if item.heal:
+                    full = self.state.stat("hp") >= self.state.stat("max_hp")
+                    text += ("\n* Your HP was maxed out." if full
+                             else f"\n* You recovered {healed} HP!")
+                steps = [Page(text)]
+        self.queue.append(steps)
+        return True
+
+    def _queue_script(self, name, why):
+        steps = self.world.dialogue().get(name)
+        if steps is None:
+            self.report(f"Room '{self.room.id}' {why} script '{name}' doesn't exist")
+        else:
+            self.queue.append(steps)
+
+    def _script_done(self):
+        self.runner = None
+        if self.talking_to is not None:
+            self.talking_to.facing = self.talking_to.home   # back to what it was doing
+            self.talking_to = None
+
+    def facing_object(self):
+        """The talkable object right in front of the player, or None."""
+        left, top, right, bottom = self.player.box()
+        reach = {"down": (left, bottom, right, bottom + REACH),
+                 "up": (left, top - REACH, right, top),
+                 "left": (left - REACH, top, left, bottom),
+                 "right": (right, top, right + REACH, bottom)}[self.player.facing]
+        px, py = (left + right) / 2, (top + bottom) / 2
+        best, best_distance = None, None
+        for obj in self.room.talkables:
+            if not self.present(obj):
+                continue
+            ol, ot, orr, ob = _object_box(obj)
+            if ol < reach[2] and reach[0] < orr and ot < reach[3] and reach[1] < ob:
+                distance = abs((ol + orr) / 2 - px) + abs((ot + ob) / 2 - py)
+                if best is None or distance < best_distance:
+                    best, best_distance = obj, distance
+        return best
+
+    def facing_player(self):
+        """Another player right in front of you, or None."""
+        left, top, right, bottom = self.player.box()
+        reach = {"down": (left, bottom, right, bottom + REACH),
+                 "up": (left, top - REACH, right, top),
+                 "left": (left - REACH, top, left, bottom),
+                 "right": (right, top, right + REACH, bottom)}[self.player.facing]
+        for other in self.others.values():
+            w, h = other.sheet.hitbox if other.sheet is not None else (12, 12)
+            ol, ot, orr, ob = other.x - w / 2, other.y - h, other.x + w / 2, other.y
+            if ol < reach[2] and reach[0] < orr and ot < reach[3] and reach[1] < ob:
+                return other
+        return None
+
+    def talk_to(self, obj):
+        """Run the object's script or text. Returns True if there was something to say."""
+        steps = self._steps_for(obj)
+        if not steps:
+            return False
+        actor = self.actors.get(id(obj))
+        if actor is not None and actor.turns:
+            actor.facing = OPPOSITE[self.player.facing]   # look at the player
+            self.talking_to = actor
+        self.run(steps)
+        return True
+
+    def _steps_for(self, obj):
+        props = obj.properties
+        if "dialogue" in props:
+            steps = self.world.dialogue().get(props["dialogue"])
+            if not steps:
+                self.report(f"'{obj.name or obj.id}' should run dialogue "
+                            f"{props['dialogue']!r}, which doesn't exist")
+            return steps
+        text = props.get("text")
+        if not isinstance(text, str):
+            return None
+        face = props.get("face") if isinstance(props.get("face"), str) else None
+        voice = props.get("voice", DEFAULT_VOICE)
+        return pages_from_text(text, face, voice if isinstance(voice, str) else "")
+
+    # --- What scripts can do (the ScriptRunner's context) ---
+
+    def script(self, name):
+        """Another script's steps, for goto / run / a choice's "next"."""
+        return self.world.dialogue().get(name)
+
+    def say(self, page, labels, done):
+        if self.textbox is None:
+            done(None)
+            return
+        face = self.world.face(page.face) if page.face else None
+        voice_path = self.world.voice(page.voice) if page.voice else None
+        voice = (lambda: self.audio.play_sfx(voice_path)) if voice_path else None
+        feet_on_screen = (self.player.y - self.camera[1]) * ZOOM
+        self.textbox.say(self.state.fill(page.text), face=face, voice=voice, choices=labels,
+                         on_done=done, top=feet_on_screen > TEXTBOX_TOP_BELOW)
+
+    def battle(self, args, done):
+        """A script's {"do": "battle"}: the game shows it; done(outcome) when it's over."""
+        self.player.walking = False
+        if self.on_battle is None:
+            self.report("Battles can't start here")
+            done(None)
+            return
+        self.on_battle(args, done)
+
+    def stop_scripts(self):
+        """End whatever script is running, without it carrying on (after a Game Over)."""
+        if self.runner is not None:
+            self.runner.cancel()
+        self.runner = None
+        self.queue = []
+        self.after_warp = None
+        if self.textbox is not None:
+            self.textbox.close()
+        self.talking_to = None
+
+    def warp(self, room_id, spawn, done):
+        try:
+            room = self.world.room(room_id)
+            if spawn not in room.spawns:
+                raise WorldError(f"room '{room_id}' has no spawn named '{spawn}'")
+        except WorldError as err:
+            self.report(f"A script's warp failed: {err}")
+            done()
+            return
+        self.after_warp = done
+        self._start_warp(_ScriptWarp(room_id, spawn))
+
+    def sound(self, name):
+        path = self.world.sound(name)
+        if path is None:
+            self.report(f"Sound '{name}' not found")
+        else:
+            self.audio.play_sfx(path)
+
+    def music(self, name):
+        if name == "":
+            self.audio.stop_music()
+        else:
+            self.audio.play_music(self.world.music(name))
+
+    def save(self):
+        self.save_wanted = True  # main.py saves as soon as the script is over
+
+    def turn(self, facing, who=None):
+        if who in (None, "player"):
+            self.player.facing = facing
+            return
+        actor = self._actor(who)
+        if actor is not None:
+            actor.facing = actor.home = facing   # a script's turn sticks
+
+    def animate(self, who, animation):
+        """Play an animation on the player or a character here. Returns how many seconds
+        it lasts (0 for a looping one, or one the sheet doesn't have)."""
+        if who in (None, "player"):
+            p = self.player
+            if animation == "idle" or not p.sprite.has(animation):
+                p.action = None   # a look without that pose simply stands there
+                return 0
+            p.action, p.action_time = animation, 0.0
+            return p.sprite.duration(animation) or 0
+        actor = self._actor(who)
+        if actor is None:
+            return 0
+        if not actor.sheet.has(animation):
+            self.report(f"'{who}' has no animation called '{animation}'")
+            return 0
+        actor.play(animation)
+        return actor.sheet.duration(animation) or 0
+
+    def place(self, x, y, facing=None):
+        """Move the player to a spot in this room at once (for cutscenes and seats)."""
+        p = self.player
+        p.x = max(0.0, min(float(self.room.width), float(x)))
+        p.y = max(0.0, min(float(self.room.height), float(y)))
+        if facing in FACINGS:
+            p.facing = facing
+        p.walking = False
+        self.jumped = True
+        self.warp_lock = {id(w) for w in self._touching_warps()}
+        self.trigger_lock = {id(t) for t in self._touching_triggers()}
+        self._update_camera()
+
+    def _actor(self, name):
+        for actor in self.actors.values():
+            if actor.obj.name == name and self.present(actor.obj):
+                return actor
+        self.report(f"There's no one called '{name}' in this room")
+        return None
+
+    # --- Update ---
+
+    def update(self, dt, keys):
+        dt = max(0.0, dt)
+        self._animate(dt)
+        if self.fading:
+            self._update_fade(dt)
+            if self.fading:
+                return  # no walking while the screen is fading
+        if self.runner is not None:
+            if self.textbox is not None:
+                self.textbox.update(dt)
+            self.runner.update(dt)
+            self.player.walking = False  # no walking while a script runs
+            self.player.anim = 0.0
+            return
+        if self.queue:
+            self.run(self.queue.pop(0))
+            return
+        step = min(dt, MAX_STEP)
+        self._move(step, keys)
+        self._check_warps()
+        self._check_triggers()
+        self._update_camera()
+
+    def _animate(self, dt):
+        """Animation clocks run even during scripts, so cutscenes can animate."""
+        p = self.player
+        if p.action:
+            p.action_time += dt
+            length = p.sprite.duration(p.action)
+            if length is not None and p.action_time >= length:
+                p.action = None
+        if not p.walking:
+            p.idle_time += dt
+        self.animate_others(dt)
+        for actor in self.actors.values():
+            actor.time += dt
+            if actor.action:
+                length = actor.sheet.duration(actor.action)
+                if length is not None and actor.time >= length:
+                    actor.play(actor.base)
+
+    def animate_others(self, dt):
+        """Other players (online) move on even while your game is paused."""
+        for other in self.others.values():
+            other.update(dt)
+
+    def _update_fade(self, dt):
+        self.fade = min(1.0, max(0.0, self.fade + self.fading * dt / FADE_TIME))
+        if self.fading > 0 and self.fade >= 1.0:
+            warp, self.pending = self.pending, None
+            try:
+                self.enter(warp.room, warp.spawn)
+            except WorldError as err:
+                self.report(f"Warp '{warp.name}' failed: {err}")
+                print(f"[overworld] Warp '{warp.name}' in '{self.room.id}' failed: {err}")
+                self.warp_lock = {id(w) for w in self._touching_warps()}
+            self.fading = -1
+        elif self.fading < 0 and self.fade <= 0.0:
+            self.fading = 0
+            done, self.after_warp = self.after_warp, None
+            if done:
+                done()  # a script that warped carries on now
+
+    def _move(self, dt, keys):
+        p = self.player
+        dx = any(keys[k] for k in RIGHT_KEYS) - any(keys[k] for k in LEFT_KEYS)
+        dy = any(keys[k] for k in DOWN_KEYS) - any(keys[k] for k in UP_KEYS)
+        running = any(keys[k] for k in RUN_KEYS)
+
+        p.walking = bool(dx or dy)
+        p.running = running
+        if not p.walking:
+            p.anim = 0.0
+            return
+        p.action = None  # walking ends a pose (standing up from a seat)
+        if p.anim == 0.0:
+            # start on a step frame, so the first press looks responsive
+            walk = p.sprite.animations["walk"]
+            p.anim = 1 / walk.fps if walk else FRAME_TIME
+        p.anim += dt * (1.5 if running and not p.sprite.has("run") else 1.0)
+
+        # Facing: keep the current one while it's still one of the held directions
+        horizontal = "right" if dx > 0 else "left" if dx < 0 else None
+        vertical = "down" if dy > 0 else "up" if dy < 0 else None
+        if p.facing not in (horizontal, vertical):
+            p.facing = vertical or horizontal
+
+        # Like Undertale, each axis moves at full speed, so diagonals are a bit faster
+        distance = (RUN_SPEED if running else WALK_SPEED) * dt
+        if dx:
+            p.x = self._slide(p.x, p.y, dx * distance, 0)
+        if dy:
+            p.y = self._slide(p.x, p.y, 0, dy * distance)
+
+    def _slide(self, x, y, dx, dy):
+        """Move along one axis, stopping flush against anything solid. Returns the new x or y."""
+        p, room = self.player, self.room
+        hw, hh = p.sprite.hitbox[0] / 2, p.sprite.hitbox[1]
+        nx, ny = x + dx, y + dy
+        # Check the whole stretch travelled, then only what lies ahead: something the
+        # player already overlaps (say, a spawn placed inside a wall) never traps them
+        old_l, old_t, old_r, old_b = x - hw, y - hh, x + hw, y
+        swept = room.blocked(min(old_l, nx - hw), min(old_t, ny - hh),
+                             max(old_r, nx + hw), max(old_b, ny), self.present)
+        for l, t, r, b in swept:
+            if dx > 0 and l >= old_r:
+                nx = min(nx, l - hw)
+            elif dx < 0 and r <= old_l:
+                nx = max(nx, r + hw)
+            elif dy > 0 and t >= old_b:
+                ny = min(ny, t)
+            elif dy < 0 and b <= old_t:
+                ny = max(ny, b + hh)
+        # The room's edges are walls too
+        nx = min(max(nx, hw), room.width - hw)
+        ny = min(max(ny, hh), room.height)
+        return nx if dx else ny
+
+    def _touching_warps(self):
+        return [w for w in self.room.warps
+                if self._touching(w.rect) and (w.obj is None or self.present(w.obj))]
+
+    def _touching_triggers(self):
+        return [t for t in self.room.triggers if self._touching(t.rect) and self.present(t.obj)]
+
+    def _touching(self, rect):
+        left, top, right, bottom = self.player.box()
+        return rect.left < right and left < rect.right and rect.top < bottom and top < rect.bottom
+
+    def _check_triggers(self):
+        touching = self._touching_triggers()
+        self.trigger_lock &= {id(t) for t in touching}
+        for trigger in touching:
+            if id(trigger) in self.trigger_lock:
+                continue
+            self.trigger_lock.add(id(trigger))
+            key = f"{self.room.id}:{trigger.name}"
+            if trigger.once:
+                if key in self.state.once:
+                    continue
+                self.state.once.add(key)
+            steps = self.world.dialogue().get(trigger.script)
+            if steps is None:
+                self.report(f"Trigger '{trigger.name}' runs script '{trigger.script}', "
+                            "which doesn't exist")
+                continue
+            self.run(steps)
+            return
+
+    def _check_warps(self):
+        touching = self._touching_warps()
+        self.warp_lock &= {id(w) for w in touching}
+        for warp in touching:
+            if id(warp) not in self.warp_lock:
+                self._start_warp(warp)
+                return
+
+    def _update_camera(self):
+        view_w, view_h = self.view.get_size()
+        room, p = self.room, self.player
+        target_x = round(p.x)
+        target_y = round(p.y - p.sprite.size[1] / 2)
+        self.camera = (_axis(target_x, view_w, room.width), _axis(target_y, view_h, room.height))
+
+    # --- Drawing ---
+
+    def draw(self, screen):
+        room, p = self.room, self.player
+        cam_x, cam_y = self.camera
+        view = self.view
+        view.fill((0, 0, 0))
+        view.fill(room.background, (-cam_x, -cam_y, room.width, room.height))
+
+        room.draw(view, cam_x, cam_y, above=False)
+        # Characters stand on their feet: whoever is lower on screen is drawn in front
+        standing = [(round(p.y), round(p.x), p.frame())]
+        for obj, _sheet in room.npcs:
+            if not self.present(obj):
+                continue
+            left, top, right, bottom = _object_box(obj, point_size=0)
+            actor = self.actors.get(id(obj))
+            if actor is not None:
+                standing.append((round(bottom), round((left + right) / 2), actor.frame()))
+        tags = []
+        for other in self.others.values():
+            frame = other.frame()
+            standing.append((round(other.draw_y), round(other.draw_x), frame))
+            tags.append((other.name + (" (in battle)" if other.battle else ""), round(other.draw_x),
+                         round(other.draw_y) - frame.origin[1]))
+        for feet_y, feet_x, frame in sorted(standing, key=lambda s: s[0]):
+            ox, oy = frame.origin
+            view.blit(frame.image, (feet_x - ox - cam_x, feet_y - oy - cam_y))
+        room.draw(view, cam_x, cam_y, above=True)
+
+        vw, vh = view.get_size()
+        screen.blit(pygame.transform.scale(view, (vw * ZOOM, vh * ZOOM)), (0, 0))
+        if self.name_font is not None:
+            for name, x, top in tags:   # name tags, drawn at full resolution
+                self._draw_tag(screen, name, (x - cam_x) * ZOOM, (top - cam_y) * ZOOM - 4)
+        if self.runner is not None and self.textbox is not None:
+            self.textbox.draw(screen)
+
+        if self.fade > 0:
+            self.cover.set_alpha(round(self.fade * 255))
+            screen.blit(self.cover, (0, 0))
+
+
+    def heads(self, you=None):
+        """Where each player's head is on screen, for chat bubbles: {id: (x, y)}, with
+        your own under `you`. Other players' are above their name tags."""
+        cam_x, cam_y = self.camera
+        p = self.player
+        heads = {you: ((p.x - cam_x) * ZOOM, (round(p.y) - p.frame().origin[1] - cam_y) * ZOOM - 4)}
+        tag = self.name_font.get_height() + 10 if self.name_font is not None else 0
+        for other in self.others.values():
+            top = round(other.draw_y) - other.frame().origin[1]
+            heads[other.id] = ((round(other.draw_x) - cam_x) * ZOOM, (top - cam_y) * ZOOM - 4 - tag)
+        return heads
+
+    def name_tags(self):
+        """Where other players' name tags are on screen (Rects), for bubbles to keep clear of."""
+        if self.name_font is None:
+            return []
+        cam_x, cam_y = self.camera
+        tags = []
+        for other in self.others.values():
+            width, height = self.name_font.size(other.name)
+            tag = pygame.Rect(0, 0, width + 4, height + 4)
+            tag.midbottom = ((round(other.draw_x) - cam_x) * ZOOM,
+                             (round(other.draw_y) - other.frame().origin[1] - cam_y) * ZOOM - 2)
+            tags.append(tag)
+        return tags
+
+    def _draw_tag(self, screen, name, centre_x, bottom):
+        text = self.name_font.render(name, True, (255, 255, 255))
+        shadow = self.name_font.render(name, True, (0, 0, 0))
+        rect = text.get_rect(midbottom=(centre_x, bottom))
+        for dx, dy in ((-2, 0), (2, 0), (0, -2), (0, 2)):
+            screen.blit(shadow, rect.move(dx, dy))
+        screen.blit(text, rect)
+
+    # --- Other players (online) ---
+
+    def set_others(self, entries):
+        """Everyone else in this room: [(server data, sprites.Sheet), ...]."""
+        self.others = {data.get("id"): RemotePlayer(data, sheet) for data, sheet in entries}
+
+    def add_other(self, data, sheet):
+        self.others[data.get("id")] = RemotePlayer(data, sheet)
+
+    def remove_other(self, player_id):
+        self.others.pop(player_id, None)
+
+    def move_other(self, data):
+        other = self.others.get(data.get("id"))
+        if other is not None:
+            other.apply(data)
+
+
+class _ScriptWarp:
+    """A warp started by a script's {"do": "warp"} rather than a warp object."""
+
+    def __init__(self, room, spawn):
+        self.name, self.room, self.spawn = "script", room, spawn
+
+
+def _object_box(obj, point_size=16):
+    """An object's area (left, top, right, bottom); a point becomes a small square."""
+    if obj.width <= 0 or obj.height <= 0:
+        half = point_size / 2
+        return (obj.x - half, obj.y - half, obj.x + half, obj.y + half)
+    return (obj.x, obj.y, obj.x + obj.width, obj.y + obj.height)
+
+
+def _axis(target, view, room):
+    """Camera position on one axis: follow the target, stop at the room's edges,
+    and centre rooms smaller than the view."""
+    if room <= view:
+        return -((view - room) // 2)
+    return min(max(target - view // 2, 0), room - view)

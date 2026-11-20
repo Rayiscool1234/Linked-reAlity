@@ -1,0 +1,36 @@
+{
+    "name": "Training Dummy",
+    "sprite": "dummy",
+    "scale": 3,
+    "hp": 60,
+    "attack": 6,
+    "defense": 2,
+    "exp": 12,
+    "money": 15,
+    "attacks": [
+        "aimed",
+        "sweep",
+        "stand_still",
+        "ring",
+        "keep_moving"
+    ],
+    "attack_order": "order",
+    "intro": "* The training dummy stands its ground.",
+    "flavor": [
+        "* The dummy stares into the distance.",
+        "* Straw pokes out of its seams."
+    ],
+    "lines": [
+        "...",
+        "(It creaks.)"
+    ],
+    "acts": [
+        {
+            "name": "Talk",
+            "text": "* You tell the dummy about your day. It seems to listen.",
+            "mercy": 34
+        }
+    ],
+    "spared": "* The dummy seems content.",
+    "defeated": "* The dummy fell over. It'll be fine."
+}

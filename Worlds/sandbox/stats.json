@@ -1,0 +1,28 @@
+{
+    "start": {
+        "lv": 1,
+        "hp": 20,
+        "at": 10,
+        "df": 10,
+        "money": 0
+    },
+    "levels": [
+        10,
+        30,
+        70,
+        120,
+        200
+    ],
+    "per_level": {
+        "hp": 4,
+        "at": 2,
+        "df": 1
+    },
+    "money_name": "G",
+    "extra": [
+        {
+            "label": "KILLS",
+            "text": "{kills}"
+        }
+    ]
+}

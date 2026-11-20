@@ -1,0 +1,734 @@
+"""Worlds: a manifest.json plus rooms made in Tiled.
+
+Where worlds live
+    Worlds/<any folder>/           worlds that ship with the game
+    UserData/worlds/<any folder>/  worlds players add (one with the same id replaces a built-in)
+
+Inside a world folder
+    manifest.json      see read_manifest() for the fields
+    rooms/<room>.tmj   one Tiled map per room; the file name is the room id
+    music/<name>.ogg   optional; a room plays it through its "music" property
+    anything else the maps point to (tilesets, images), as long as it's in the folder
+
+How a room is built in Tiled (custom properties are set in Tiled's Properties panel)
+    Tile layers         drawn under the player; bool "above" = true draws over the player
+    Solid tiles         in the tileset, give a tile bool "solid" = true
+    Collision layer     a tile layer with bool "collision" = true: every tile on it is solid
+    Class "wall"        a rectangle the player can't walk through (objects with no class on
+                        an object layer named "collision" count too)
+    Class "spawn"       a point where the player can appear; its name is how warps find it.
+                        Optional string "facing": down (default), up, left or right
+    Class "warp"        a rectangle that moves the player: string "room" and string "spawn"
+    Map property        string "music": a track name ("" = silence, unset = keep playing)
+    Talking             any object with a string "text" or "dialogue" property can be
+                        talked to (Z) - see dialogue.py. Optional "face" and "voice".
+    Sprites (NPCs)      string "sprite": a look drawn standing on the object - a sheet
+                        (sprites/<name>.png + .json, see sprites.py) or a plain PNG (or the
+                        same in Assets/Sprites). Such objects are solid unless bool
+                        "solid" = false; any object with "solid" = true is too. Sheets can
+                        also have string "facing" and "animation", and bool "turn" = false
+                        to stop them turning to face you (see overworld.Actor).
+    Class "trigger"     a rectangle that runs string "script" when the player steps in;
+                        bool "once" = true runs it only the first time
+    Map property        string "on_enter": a script to run each time the room is entered
+    Any object          string "if": a condition (see gamestate.py), e.g. "!gate_open".
+                        While it's false the object isn't there: not drawn, not solid,
+                        can't be talked to, and a warp or trigger in it does nothing.
+Scripts (dialogue/ or scripts/), items (items.json), stats (stats.json) and sounds
+(sounds/) are explained in events.py, items.py, stats.py and World.sound().
+"""
+import json
+import re
+from dataclasses import dataclass
+from pathlib import Path
+
+import pygame
+
+from assets import Checker, parse_rule
+from battle import BattleBook
+from dialogue import DEFAULT_VOICE, DialogueBook
+from events import Action, Page, walk
+from gamestate import ConditionError, GameState, compile_condition
+from items import ItemBook
+from paths import (BUILTIN_WORLDS_DIR, FACES_DIR, MUSIC_DIR, SFX_DIR, SPRITES_DIR, VOICES_DIR,
+                   WORLDS_DIR)
+from sprites import SpriteError, load_image_sheet, load_sheet
+from stats import StatRules
+from textmarkup import parse as parse_markup
+from tiled import (FLIP_D, FLIP_H, FLIP_V, GID_MASK, ObjectLayer, TiledError, TileLayer,
+                   load_map)
+
+FORMAT_VERSION = 1           # newest manifest format this game understands
+MAX_MANIFEST_BYTES = 64 * 1024
+MAX_IMAGE_BYTES = 16 * 1024 * 1024
+MAX_IMAGE_SIDE = 8192
+MUSIC_EXTENSIONS = (".ogg", ".wav", ".mp3")
+SOUND_EXTENSIONS = (".wav", ".ogg")
+MAX_SMALL_IMAGE_BYTES = 4 * 1024 * 1024
+MAX_SMALL_IMAGE_SIDE = 512       # portraits and character sprites
+FACINGS = ("down", "up", "left", "right")
+
+_ID = re.compile(r"[A-Za-z0-9_-]{1,64}")
+
+
+class WorldError(Exception):
+    """A world can't be used. The message says which file and why."""
+
+
+@dataclass
+class WorldInfo:
+    id: str
+    name: str
+    author: str
+    version: str
+    description: str
+    start_room: str
+    start_spawn: str
+    root: Path
+    builtin: bool
+    characters: object = None   # the "characters" rule, as written (see assets.py)
+    battles: object = None      # the "battles" settings, as written (see battle.py)
+
+
+@dataclass
+class Spawn:
+    name: str
+    x: float          # where the player's feet go
+    y: float
+    facing: str
+
+
+@dataclass
+class Warp:
+    name: str
+    rect: pygame.Rect
+    room: str
+    spawn: str
+    obj: object = None     # the Tiled object, for its "if" condition
+
+
+@dataclass
+class Trigger:
+    name: str
+    rect: pygame.Rect
+    script: str
+    once: bool
+    obj: object
+
+
+# --- Finding worlds ---
+
+def read_manifest(folder, builtin=False):
+    """Read and check <folder>/manifest.json.
+
+    {
+        "format_version": 1,          required; worlds for a newer game are refused
+        "id": "sandbox",              required; letters, digits, _ and - only
+        "name": "Sandbox",            required
+        "start_room": "entrance",     required; a file in rooms/
+        "start_spawn": "start",       optional, default "start"
+        "author": "...", "version": "1.0", "description": "..."   optional
+        "characters": {...}           optional rules for looks and voices (see assets.py)
+        "battles": {...}              optional: Game Over and respawning (see battle.py)
+    }
+    """
+    folder = Path(folder)
+    path = folder / "manifest.json"
+    where = f"{folder.name}/manifest.json"
+    try:
+        if path.stat().st_size > MAX_MANIFEST_BYTES:
+            raise WorldError(f"{where}: file is too large")
+        data = json.loads(path.read_bytes())
+    except OSError as err:
+        raise WorldError(f"{where}: can't read it ({err})") from None
+    except ValueError as err:
+        raise WorldError(f"{where}: not valid JSON ({err})") from None
+    if not isinstance(data, dict):
+        raise WorldError(f"{where}: must be a JSON object")
+
+    version = data.get("format_version")
+    if type(version) is not int or version < 1:
+        raise WorldError(f"{where}: 'format_version' must be a whole number (this game "
+                         f"uses {FORMAT_VERSION})")
+    if version > FORMAT_VERSION:
+        raise WorldError(f"{where}: made for a newer version of the game (world format "
+                         f"{version}, this game understands up to {FORMAT_VERSION})")
+
+    def text(key, required=False, default="", limit=200):
+        value = data.get(key, default)
+        if required and key not in data:
+            raise WorldError(f"{where}: '{key}' is missing")
+        if not isinstance(value, str) or len(value) > limit:
+            raise WorldError(f"{where}: '{key}' must be text of at most {limit} characters")
+        return value
+
+    def ident(key, required=False, default=""):
+        value = text(key, required, default, limit=64)
+        if not _ID.fullmatch(value):
+            raise WorldError(f"{where}: '{key}' may only use letters, digits, _ and -, "
+                             f"got {value!r}")
+        return value
+
+    return WorldInfo(
+        id=ident("id", required=True),
+        name=text("name", required=True, limit=100),
+        author=text("author"),
+        version=text("version", limit=32),
+        description=text("description", limit=1000),
+        start_room=ident("start_room", required=True),
+        start_spawn=ident("start_spawn", default="start"),
+        root=folder.resolve(),
+        builtin=builtin,
+        characters=data.get("characters"),
+        battles=data.get("battles"),
+    )
+
+
+def discover_worlds():
+    """Scan both world folders. Returns ({id: WorldInfo}, [problem messages])."""
+    worlds, problems = {}, []
+    for base, builtin in ((BUILTIN_WORLDS_DIR, True), (WORLDS_DIR, False)):
+        if not base.is_dir():
+            continue
+        found_here = {}
+        for folder in sorted(base.iterdir()):
+            if (not folder.is_dir() or folder.name.startswith(".")  # .importing-... etc.
+                    or not (folder / "manifest.json").is_file()):
+                continue
+            try:
+                info = read_manifest(folder, builtin)
+            except WorldError as err:
+                problems.append(str(err))
+                continue
+            if info.id in found_here:
+                problems.append(f"{folder.name}: world id '{info.id}' is already used by "
+                                f"{found_here[info.id].name}; skipped")
+                continue
+            found_here[info.id] = folder
+            worlds[info.id] = info  # user worlds come second, so they replace built-ins
+    return worlds, problems
+
+
+def open_world(world_id):
+    """Find a world by id and return a World, or raise WorldError."""
+    worlds, problems = discover_worlds()
+    if world_id not in worlds:
+        known = ", ".join(sorted(worlds)) or "none"
+        extra = f" ({len(problems)} folder(s) had problems)" if problems else ""
+        raise WorldError(f"No world with id '{world_id}'. Worlds found: {known}{extra}")
+    return World(worlds[world_id])
+
+
+# --- A world and its rooms ---
+
+class World:
+    def __init__(self, info):
+        self.info = info
+        self.root = info.root
+        self._rooms = {}
+        self._images = {}    # tileset image path -> Surface
+        self._tiles = {}     # (image path, local id, flip bits) -> Surface
+        self._small = {}     # (folder, name) -> Surface or None (portraits)
+        self._sheets = {}    # sprite name -> (Sheet or None, problems)
+        self._dialogue = None
+        self._items = None
+        self._stats = None
+        self._checker = None
+        self._rule_problems = []
+        self._battles = None
+
+    def room_ids(self):
+        rooms_dir = self.root / "rooms"
+        if not rooms_dir.is_dir():
+            return []
+        return sorted(p.stem for p in rooms_dir.glob("*.tmj") if _ID.fullmatch(p.stem))
+
+    def room(self, room_id):
+        """Load a room (cached after the first time). Raises WorldError."""
+        if room_id not in self._rooms:
+            if not isinstance(room_id, str) or not _ID.fullmatch(room_id):
+                raise WorldError(f"{self.info.name}: {room_id!r} is not a valid room id")
+            path = self.root / "rooms" / f"{room_id}.tmj"
+            if not path.is_file():
+                raise WorldError(f"{self.info.name}: there is no room '{room_id}' "
+                                 f"(expected rooms/{room_id}.tmj)")
+            try:
+                tmap = load_map(path, self.root)
+            except TiledError as err:
+                raise WorldError(f"{self.info.name}: {err}") from None
+            self._rooms[room_id] = Room(self, room_id, tmap)
+        return self._rooms[room_id]
+
+    def check(self):
+        """Load every room and follow every warp. Returns a list of problems (empty = fine)."""
+        problems = []
+        rooms = {}
+        for room_id in self.room_ids():
+            try:
+                rooms[room_id] = self.room(room_id)
+            except WorldError as err:
+                problems.append(str(err))
+
+        start = rooms.get(self.info.start_room)
+        if start is None and self.info.start_room not in self.room_ids():
+            problems.append(f"manifest.json: start_room '{self.info.start_room}' doesn't exist "
+                            f"(expected rooms/{self.info.start_room}.tmj)")
+        elif start is not None and self.info.start_spawn not in start.spawns:
+            problems.append(f"manifest.json: room '{start.id}' has no spawn named "
+                            f"'{self.info.start_spawn}'")
+
+        for room in rooms.values():
+            for warp in room.warps:
+                target = rooms.get(warp.room)
+                if target is None:
+                    problems.append(f"rooms/{room.id}.tmj: warp '{warp.name}' goes to room "
+                                    f"'{warp.room}', which doesn't exist")
+                elif warp.spawn not in target.spawns:
+                    problems.append(f"rooms/{room.id}.tmj: warp '{warp.name}' goes to spawn "
+                                    f"'{warp.spawn}', but room '{warp.room}' has no such spawn")
+
+        book, items = self.dialogue(), self.items()
+        problems += book.problems + items.problems + self.stat_rules().problems + self.battles().problems
+        checker = self.checker()
+        problems += [f"manifest.json: {p}" for p in self._rule_problems] + checker.problems()
+        for name, steps in book.scripts.items():
+            problems += self._check_script(f"script '{name}'", steps, rooms)
+        for item in items.items.values():
+            if item.use and book.get(item.use) is None:
+                problems.append(f"items.json: '{item.id}' uses script '{item.use}', "
+                                "which doesn't exist")
+        for room in rooms.values():
+            problems += room.problems
+            where = f"rooms/{room.id}.tmj"
+            if room.on_enter and book.get(room.on_enter) is None:
+                problems.append(f"{where}: on_enter script '{room.on_enter}' doesn't exist")
+            for trigger in room.triggers:
+                if book.get(trigger.script) is None:
+                    problems.append(f"{where}: trigger '{trigger.name}' runs script "
+                                    f"'{trigger.script}', which doesn't exist")
+            for obj in room.talkables:
+                where = f"rooms/{room.id}.tmj: '{obj.name or obj.id}'"
+                props = obj.properties
+                if "dialogue" in props:
+                    if not isinstance(props["dialogue"], str) or book.get(props["dialogue"]) is None:
+                        problems.append(f"{where}: talks with dialogue {props['dialogue']!r}, "
+                                        "which doesn't exist")
+                elif "text" in props:
+                    face = props.get("face") if isinstance(props.get("face"), str) else None
+                    voice = props.get("voice", "default")
+                    problems += self._check_page(where, props["text"], face,
+                                                 voice if isinstance(voice, str) else "")
+        return problems
+
+    def _check_script(self, where, steps, rooms):
+        """Problems with what a script points at: rooms, spawns, items, sounds, scripts."""
+        problems, book, items = [], self.dialogue(), self.items()
+        for step in walk(steps):
+            if isinstance(step, Page):
+                problems += self._check_page(where, step.text, step.face, step.voice)
+                for choice in step.choices:
+                    if choice.next and book.get(choice.next) is None:
+                        problems.append(f"{where}: choice '{choice.label}' goes to "
+                                        f"'{choice.next}', which doesn't exist")
+            elif isinstance(step, Action):
+                name, args = step.name, step.args
+                if name == "warp":
+                    room = rooms.get(args["room"])
+                    if room is None:
+                        problems.append(f"{where}: warps to room '{args['room']}', "
+                                        "which doesn't exist")
+                    elif args["spawn"] not in room.spawns:
+                        problems.append(f"{where}: warps to spawn '{args['spawn']}', but room "
+                                        f"'{args['room']}' has no such spawn")
+                elif name in ("give", "take", "equip") and args["item"] not in items:
+                    problems.append(f"{where}: item '{args['item']}' isn't in items.json")
+                elif name == "equip" and not items.get(args["item"]).equippable:
+                    problems.append(f"{where}: equips '{args['item']}', which isn't a weapon "
+                                    "or armor")
+                elif name == "sound" and self.sound(args["name"]) is None:
+                    problems.append(f"{where}: sound '{args['name']}' not found "
+                                    f"(sounds/{args['name']}.wav or .ogg)")
+                elif name == "music" and args["name"] and not self._music_exists(args["name"]):
+                    problems.append(f"{where}: music '{args['name']}' not found "
+                                    f"(music/{args['name']}.ogg)")
+                elif name in ("goto", "run") and book.get(args["script"]) is None:
+                    problems.append(f"{where}: {name} '{args['script']}', which doesn't exist")
+                elif name == "battle":
+                    battles = self.battles()
+                    if "battle" in args and args["battle"] not in battles.battles:
+                        problems.append(f"{where}: battle '{args['battle']}' doesn't exist "
+                                        f"(battles/{args['battle']}.json)")
+                    for enemy in args.get("enemies", []):
+                        if enemy not in battles.enemies:
+                            problems.append(f"{where}: enemy '{enemy}' doesn't exist (enemies/{enemy}.json)")
+        return list(dict.fromkeys(problems))  # the same problem once, not once a page
+
+    def _check_page(self, where, text, face, voice):
+        problems = [f"{where}: {warning}" for warning in parse_markup(text)[1]]
+        if face and self.face(face) is None:
+            problems.append(f"{where}: portrait '{face}' not found (faces/{face}.png)")
+        # Only voices the world names itself; the game's default is the game's business
+        if voice and voice != DEFAULT_VOICE and self.voice(voice) is None:
+            problems.append(f"{where}: voice '{voice}' not found (voices/{voice}.wav or .ogg)")
+        return problems
+
+    # --- Dialogue, portraits, voices, sprites ---
+
+    def dialogue(self):
+        """The world's scripts (dialogue/*.json and scripts/*.json), loaded once."""
+        if self._dialogue is None:
+            self._dialogue = DialogueBook(self.root)
+        return self._dialogue
+
+    def items(self):
+        """The world's items (items.json), loaded once."""
+        if self._items is None:
+            self._items = ItemBook(self.root)
+        return self._items
+
+    def stat_rules(self):
+        """How stats work here (stats.json), loaded once."""
+        if self._stats is None:
+            self._stats = StatRules.load(self.root, self.items())
+        return self._stats
+
+    def battles(self):
+        """The world's enemies and battles (enemies/, battles/, and the manifest's "battles"
+        settings), loaded once (battle.py)."""
+        if self._battles is None:
+            self._battles = BattleBook(self.root, self.info.battles)
+        return self._battles
+
+    def checker(self):
+        """What looks and voices are allowed here (the manifest's "characters" rule)."""
+        if self._checker is None:
+            rule, self._rule_problems = parse_rule(self.info.characters)
+            self._checker = Checker(rule, self.root)
+        return self._checker
+
+    def new_state(self):
+        """A fresh GameState for a character arriving here for the first time."""
+        return GameState(self.stat_rules())
+
+    def sound(self, name):
+        """A sound effect's file: sounds/<name> in the world, else Assets/Audio/SFX."""
+        return self._audio_file(name, ("sounds",), SFX_DIR, SOUND_EXTENSIONS)
+
+    def music(self, name):
+        """A track for play_music: the world's music/<name> file, or the name itself so
+        the game's own Music folder is searched."""
+        return self._audio_file(name, ("music",), None, MUSIC_EXTENSIONS) or name
+
+    def _music_exists(self, name):
+        return self._audio_file(name, ("music",), MUSIC_DIR, MUSIC_EXTENSIONS) is not None
+
+    def _audio_file(self, name, folders, fallback, extensions):
+        if not isinstance(name, str) or not _ID.fullmatch(name):
+            return None
+        bases = [self.root / f for f in folders] + ([fallback] if fallback else [])
+        for base in bases:
+            for ext in extensions:
+                path = base / f"{name}{ext}"
+                if path.is_file():
+                    return path
+        return None
+
+    def face(self, name):
+        """A portrait: faces/<name>.png in the world, else Assets/Faces. None if missing."""
+        return self._small_image("faces", FACES_DIR, name)
+
+    def sheet(self, name):
+        """A character's look (sprites.Sheet): sprites/<name>.json with its PNG, or a plain
+        sprites/<name>.png, in the world, else in Assets/Sprites. Returns (Sheet or None,
+        problems)."""
+        if name in self._sheets:
+            return self._sheets[name]
+        result = None, []
+        if isinstance(name, str) and _ID.fullmatch(name):
+            for base in (self.root / "sprites", SPRITES_DIR):
+                try:
+                    if (base / f"{name}.json").is_file():
+                        result = load_sheet(base / f"{name}.json")
+                    elif (base / f"{name}.png").is_file():
+                        result = load_image_sheet(base / f"{name}.png"), []
+                    else:
+                        continue
+                except SpriteError as err:
+                    result = None, [f"sprites/{err}"]
+                break
+        self._sheets[name] = result
+        return result
+
+    def voice(self, name):
+        """A voice blip's file: voices/<name> in the world, else Assets/Audio/Voices."""
+        if not isinstance(name, str) or not _ID.fullmatch(name):
+            return None
+        for folder in (self.root / "voices", VOICES_DIR):
+            for ext in SOUND_EXTENSIONS:
+                path = folder / f"{name}{ext}"
+                if path.is_file():
+                    return path
+        return None
+
+    def _small_image(self, folder, fallback, name):
+        key = (folder, name)
+        if key in self._small:
+            return self._small[key]
+        image = None
+        if isinstance(name, str) and _ID.fullmatch(name):
+            for base in (self.root / folder, fallback):
+                path = base / f"{name}.png"
+                if not path.is_file():
+                    continue
+                where = f"{self.info.name}: {folder}/{name}.png"
+                try:
+                    if path.stat().st_size > MAX_SMALL_IMAGE_BYTES:
+                        raise ValueError("file is too large")
+                    loaded = pygame.image.load(str(path)).convert_alpha()
+                    if max(loaded.get_size()) > MAX_SMALL_IMAGE_SIDE:
+                        raise ValueError(f"larger than {MAX_SMALL_IMAGE_SIDE} pixels")
+                    image = loaded
+                except (pygame.error, OSError, ValueError) as err:
+                    print(f"[world] {where}: can't use it ({err})")
+                break
+        self._small[key] = image
+        return image
+
+    def music_for(self, room):
+        """What should play in a room: None = keep the current track, "" = silence,
+        a Path to the world's own file, or a name for the game's Music folder."""
+        name = room.properties.get("music")
+        if name is None:
+            return None
+        if not isinstance(name, str) or (name and not _ID.fullmatch(name)):
+            print(f"[world] rooms/{room.id}.tmj: music {name!r} isn't a plain track name")
+            return None
+        if name == "":
+            return ""
+        return self.music(name)
+
+    # --- Tile images ---
+
+    def tile_image(self, tileset, local_id, flags):
+        key = (tileset.image, local_id, flags)
+        image = self._tiles.get(key)
+        if image is None:
+            sheet = self._sheet(tileset)
+            image = sheet.subsurface(tileset.source_rect(local_id))
+            if flags & FLIP_D:  # Tiled order: diagonal flip (transpose) first, then H, then V
+                image = pygame.transform.flip(pygame.transform.rotate(image, 90), False, True)
+            if flags & (FLIP_H | FLIP_V):
+                image = pygame.transform.flip(image, bool(flags & FLIP_H), bool(flags & FLIP_V))
+            self._tiles[key] = image
+        return image
+
+    def _sheet(self, tileset):
+        sheet = self._images.get(tileset.image)
+        if sheet is not None:
+            return sheet
+        where = tileset.image.relative_to(self.root).as_posix()
+        if tileset.image.stat().st_size > MAX_IMAGE_BYTES:
+            raise WorldError(f"{self.info.name}: {where} is too large")
+        try:
+            sheet = pygame.image.load(str(tileset.image)).convert_alpha()
+        except (pygame.error, OSError) as err:
+            raise WorldError(f"{self.info.name}: can't load {where} ({err})") from None
+        width, height = sheet.get_size()
+        if max(width, height) > MAX_IMAGE_SIDE:
+            raise WorldError(f"{self.info.name}: {where} is larger than "
+                             f"{MAX_IMAGE_SIDE}x{MAX_IMAGE_SIDE}")
+        x, y, w, h = tileset.source_rect(tileset.tilecount - 1)
+        if x + w > width or y + h > height:
+            raise WorldError(f"{self.info.name}: {where} is {width}x{height}, too small for "
+                             f"{tileset.tilecount} tiles of {tileset.tile_w}x{tileset.tile_h} "
+                             f"in {tileset.columns} columns")
+        self._images[tileset.image] = sheet
+        return sheet
+
+
+class Room:
+    """One room, ready to play: drawable layers, collision, spawns and warps."""
+
+    def __init__(self, world, room_id, tmap):
+        self.world = world
+        self.id = room_id
+        self.cols, self.rows = tmap.width, tmap.height
+        self.tile_w, self.tile_h = tmap.tile_w, tmap.tile_h
+        self.width = tmap.width * tmap.tile_w      # in art pixels
+        self.height = tmap.height * tmap.tile_h
+        self.background = tmap.background or (0, 0, 0)
+        self.properties = tmap.properties
+        self.tmap = tmap
+        where = f"{world.info.name}: rooms/{room_id}.tmj"
+
+        self.below, self.above = [], []            # TileLayers to draw
+        self.solid = bytearray(self.cols * self.rows)
+        self.walls = []                            # pygame.Rects from wall objects
+        self.object_walls = []                     # (object, Rect): solid things with an "if"
+        self.spawns, self.warps, self.objects = {}, [], []
+        self.talkables = []                        # objects with "text" or "dialogue"
+        self.npcs = []                             # (object, sprite Surface) to draw
+        self.triggers = []
+        self.conditions = {}                       # id(object) -> its compiled "if"
+        self.problems = []                         # for World.check()
+        on_enter = tmap.properties.get("on_enter")
+        self.on_enter = on_enter if isinstance(on_enter, str) and on_enter else None
+
+        for layer in tmap.layers:
+            if isinstance(layer, TileLayer):
+                self._add_tile_layer(layer)
+            elif isinstance(layer, ObjectLayer):
+                for obj in layer.objects:
+                    self._add_object(obj, layer, where)
+
+        # The largest tile, so drawing can include tiles that stick out of their cell
+        self._overhang_cols = max((ts.tile_w - 1) // self.tile_w for ts in tmap.tilesets) \
+            if tmap.tilesets else 0
+        self._overhang_rows = max((ts.tile_h - 1) // self.tile_h for ts in tmap.tilesets) \
+            if tmap.tilesets else 0
+
+        # Load every tileset image now, so a broken one fails here, not mid-game
+        for ts in tmap.tilesets:
+            world._sheet(ts)
+
+    def _add_tile_layer(self, layer):
+        if layer.visible and layer.opacity > 0:
+            (self.above if layer.properties.get("above") is True else self.below).append(layer)
+        all_solid = layer.properties.get("collision") is True
+        for i, gid in enumerate(layer.gids):
+            if gid and (all_solid or self.tmap.tile_properties(gid).get("solid") is True):
+                self.solid[i] = 1
+
+    def _add_object(self, obj, layer, where):
+        cls = obj.cls.lower()
+        if not cls and layer.name.split("/")[-1].lower() == "collision":
+            cls = "wall"
+        label = f"{where}: {cls or 'object'} '{obj.name or obj.id}'"
+        if "if" in obj.properties:
+            try:
+                self.conditions[id(obj)] = compile_condition(obj.properties["if"])
+            except ConditionError as err:
+                self.problems.append(f"{label}: \"if\" {err}")
+
+        if cls == "wall":
+            if obj.shape not in ("rect", "ellipse") or obj.rotation:
+                print(f"[world] {label}: only unrotated rectangles can be walls; skipped")
+                return
+            self.walls.append(_rect(obj))
+        elif cls == "spawn":
+            if not obj.name:
+                print(f"[world] {label}: spawns need a name; skipped")
+                return
+            facing = obj.properties.get("facing", "down")
+            if facing not in FACINGS:
+                print(f"[world] {label}: facing {facing!r} isn't one of {', '.join(FACINGS)}")
+                facing = "down"
+            if obj.name in self.spawns:
+                print(f"[world] {label}: there's already a spawn with this name; skipped")
+                return
+            x, y = obj.x + obj.width / 2, obj.y + obj.height / 2
+            self.spawns[obj.name] = Spawn(obj.name, x, y, facing)
+        elif cls == "warp":
+            room, spawn = obj.properties.get("room"), obj.properties.get("spawn")
+            if obj.shape != "rect" or obj.rotation or obj.width <= 0 or obj.height <= 0:
+                print(f"[world] {label}: warps must be unrotated rectangles; skipped")
+            elif not isinstance(room, str) or not isinstance(spawn, str) or not room or not spawn:
+                print(f"[world] {label}: warps need string properties 'room' and 'spawn'; skipped")
+            else:
+                self.warps.append(Warp(obj.name or str(obj.id), _rect(obj), room, spawn, obj))
+        elif cls == "trigger":
+            script = obj.properties.get("script")
+            if obj.shape != "rect" or obj.rotation or obj.width <= 0 or obj.height <= 0:
+                self.problems.append(f"{label}: triggers must be unrotated rectangles")
+            elif not isinstance(script, str) or not script:
+                self.problems.append(f"{label}: triggers need a string property 'script'")
+            else:
+                self.triggers.append(Trigger(obj.name or str(obj.id), _rect(obj), script,
+                                             obj.properties.get("once") is True, obj))
+        else:
+            self._add_thing(obj, label)
+
+    def active(self, obj, state):
+        """Is this object here right now? (Its "if" condition holds, or it has none.)"""
+        return state.check(self.conditions.get(id(obj)))
+
+    def _add_thing(self, obj, label):
+        """Signs, characters and anything else: what it says, looks like and blocks."""
+        self.objects.append(obj)
+        props = obj.properties
+        if "text" in props or "dialogue" in props:
+            self.talkables.append(obj)
+        sprite_name = props.get("sprite")
+        if sprite_name is not None:
+            sheet, problems = self.world.sheet(sprite_name)
+            self.problems += [f"{label}: {problem}" for problem in problems]
+            if sheet is None and not problems:
+                self.problems.append(f"{label}: sprite {sprite_name!r} not found "
+                                     f"(sprites/{sprite_name}.png)")
+            elif sheet is not None:
+                self.npcs.append((obj, sheet))   # (object, sprites.Sheet) to draw
+        solid = props.get("solid", sprite_name is not None)
+        if solid is True:
+            if obj.shape in ("rect", "ellipse", "tile") and not obj.rotation \
+                    and obj.width > 0 and obj.height > 0:
+                self.object_walls.append((obj, _rect(obj)))
+            else:
+                self.problems.append(f"{label}: only unrotated rectangles can be solid")
+
+    # --- Collision ---
+
+    def blocked(self, left, top, right, bottom, is_present=None):
+        """Solid rectangles touching the box (in art pixels), as (l, t, r, b) tuples.
+        is_present(obj) says whether a solid object is there right now (default: yes)."""
+        hits = []
+        c0 = max(int(left // self.tile_w), 0)
+        c1 = min(int((right - 1e-9) // self.tile_w), self.cols - 1)
+        r0 = max(int(top // self.tile_h), 0)
+        r1 = min(int((bottom - 1e-9) // self.tile_h), self.rows - 1)
+        for row in range(r0, r1 + 1):
+            for col in range(c0, c1 + 1):
+                if self.solid[row * self.cols + col]:
+                    x, y = col * self.tile_w, row * self.tile_h
+                    hits.append((x, y, x + self.tile_w, y + self.tile_h))
+        walls = self.walls + [rect for obj, rect in self.object_walls
+                              if is_present is None or is_present(obj)]
+        for wall in walls:
+            if wall.left < right and left < wall.right and wall.top < bottom and top < wall.bottom:
+                hits.append((wall.left, wall.top, wall.right, wall.bottom))
+        return hits
+
+    # --- Drawing ---
+
+    def draw(self, surface, cam_x, cam_y, above=False):
+        """Draw the layers under (or over) the player. cam is the view's top-left in the room."""
+        view_w, view_h = surface.get_size()
+        c0 = max(cam_x // self.tile_w - self._overhang_cols, 0)
+        c1 = min((cam_x + view_w) // self.tile_w + 1, self.cols)
+        r0 = max(cam_y // self.tile_h, 0)
+        r1 = min((cam_y + view_h) // self.tile_h + 1 + self._overhang_rows, self.rows)
+
+        for layer in (self.above if above else self.below):
+            target = surface
+            if layer.opacity < 1:
+                target = pygame.Surface((view_w, view_h), pygame.SRCALPHA)
+            ox = round(layer.offset[0]) - cam_x
+            oy = round(layer.offset[1]) - cam_y
+            gids = layer.gids
+            for row in range(r0, r1):
+                base = row * self.cols
+                cell_bottom = (row + 1) * self.tile_h + oy
+                for col in range(c0, c1):
+                    gid = gids[base + col]
+                    if not gid:
+                        continue
+                    bare = gid & GID_MASK
+                    ts = self.tmap.tileset_for(bare)
+                    image = self.world.tile_image(ts, bare - ts.firstgid, gid & ~GID_MASK)
+                    target.blit(image, (col * self.tile_w + ox, cell_bottom - image.get_height()))
+            if target is not surface:
+                target.set_alpha(round(layer.opacity * 255))
+                surface.blit(target, (0, 0))
+
+
+def _rect(obj):
+    return pygame.Rect(round(obj.x), round(obj.y), round(obj.width), round(obj.height))

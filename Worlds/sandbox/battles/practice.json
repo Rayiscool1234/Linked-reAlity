@@ -1,0 +1,19 @@
+{
+    "enemies": [
+        "dummy"
+    ],
+    "party": [
+        {
+            "name": "Pip",
+            "sprite": "guide",
+            "hp": 30,
+            "at": 6,
+            "df": 2,
+            "spells": [
+                "heal_prayer"
+            ]
+        }
+    ],
+    "intro": "* Pip joins you for a practice round!",
+    "flee": false
+}

@@ -1,0 +1,30 @@
+{
+    "battery": {
+        "name": "Battery",
+        "description": "* A spare battery from Pip. It's still warm.",
+        "use": "use_battery"
+    },
+    "old_key": {
+        "name": "Old Key",
+        "type": "key",
+        "description": "* A heavy, rusty key. It smells like the hall."
+    },
+    "pond_berry": {
+        "name": "Pond Berry",
+        "type": "consumable",
+        "heal": 8,
+        "description": "* A cold, sour berry that grows by the pond."
+    },
+    "practice_sword": {
+        "name": "Practice Sword",
+        "type": "weapon",
+        "at": 3,
+        "description": "* A blunt wooden sword. Pip uses it to cut cake."
+    },
+    "patched_scarf": {
+        "name": "Patched Scarf",
+        "type": "armor",
+        "df": 2,
+        "description": "* More patches than scarf. Warm, though."
+    }
+}

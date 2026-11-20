@@ -1,0 +1,381 @@
+"""The rules a server sets: written rules players agree to, which looks and voices are
+allowed, which of the world's items count there, and how its stats behave.
+
+Kept in rules.json in the server's data folder (for a game hosted from the Host
+screen: UserData/servers/<world id>/rules.json). The host edits them on the Rules screen;
+the file can also be written by hand:
+
+{
+    "format": 1,
+    "rules": ["Be kind to each other.", "No godmodding.", "Stay in character in IC chat."],
+    "characters": null,              null: the world's own rule (its manifest.json), or
+                                     a rule in the same format (see assets.py):
+                                     {"looks": "approved", "approved_looks": [...], ...,
+                                      "portraits": "any" | "approved" | "none"}
+    "items": {"mode": "any"},        or {"mode": "only", "allowed": ["bandage", "stick"]}:
+                                     other items of the world are taken away here
+    "stats": {                       per stat: hidden (not shown in menus), off (stops
+        "money": {"max": 500},       changing) and max (a cap). Stats: lv, exp, hp (max
+        "KILLS": {"hidden": true, "off": true}   HP), at, df, money, and the world's
+    },                               extra lines from stats.json by their label (KILLS)
+    "battles": {                     battles here (battle.py); anything left out is as below
+        "allowed": "all",            "all", "world" (only battles the world itself starts) or "off"
+        "game_over": null,           true / false: losing is a Game Over or not; null: the world decides
+        "rewards": true,             false: winning gives no EXP or money
+        "spells": null,              null: any spell; a list (maybe empty): only those
+        "coop": true,                false: nobody can join someone else's battle
+        "choose_time": 30,           co-op: seconds to pick an action (10 to 300); who's
+                                     still picking then DEFENDs
+        "pvp": true,                 false: players can't challenge each other
+        "attacks": null,             null: any of the game's and world's attacks (patterns) in
+                                     battles between players; a list: only those
+        "own_attacks": {             (15b) players' own patterns as attacks: "on" (true), and
+            "on": true,              limits, at the strongest a timing bar makes an attack:
+            "bullets": 200,          most bullets on screen at once (10 to 400), top bullet
+            "speed": 450,            speed (pixels a second, 100 to 1500) and longest attack
+            "length": 10             (seconds, 2 to 20); attacks over them are scaled down
+        }
+    },                               (changes reach a battle going on once it's over)
+    "editing": true                  false: the Rules screen can't change them, only this file
+}
+
+Players must agree to the rules before they can move around, and again whenever they
+change (the version is a fingerprint of everything except "editing"). With no rules
+set at all there's nothing to agree to.
+"""
+import hashlib
+import json
+import re
+from dataclasses import dataclass, field
+
+from assets import parse_rule
+from saves import read_json, write_json_atomic
+
+FORMAT = 1
+MAX_RULES = 50
+MAX_RULE_TEXT = 200
+MAX_APPROVED = 500            # fingerprints per kind (the rules travel to every player)
+MAX_CAP = 999_999
+STANDARD_STATS = ("lv", "exp", "hp", "at", "df", "money")
+STAT_NAMES = {"lv": "LV", "exp": "EXP", "hp": "HP", "at": "AT", "df": "DF"}
+_FLAG = re.compile(r"\{([A-Za-z0-9_-]{1,64})\}")
+_ID = re.compile(r"[A-Za-z0-9_-]{1,64}")
+
+
+@dataclass
+class StatLimit:
+    hidden: bool = False
+    off: bool = False
+    max: int = None
+
+    @property
+    def default(self):
+        return not self.hidden and not self.off and self.max is None
+
+    def to_dict(self):
+        out = {}
+        if self.hidden:
+            out["hidden"] = True
+        if self.off:
+            out["off"] = True
+        if self.max is not None:
+            out["max"] = self.max
+        return out
+
+    def summary(self):
+        parts = ["hidden" if self.hidden else "shown", "doesn't change" if self.off else "counts",
+                 f"at most {self.max}" if self.max is not None else "no limit"]
+        return ", ".join(parts)
+
+
+CHOOSE_TIME = 30   # co-op: seconds to pick an action, unless the rules say otherwise
+OWN_LIMITS = {"bullets": (200, 10, 400), "speed": (450, 100, 1500), "length": (10, 2, 20)}   # default, lowest, highest
+
+@dataclass
+class ServerRules:
+    rules: list = field(default_factory=list)       # the written rules, numbered on screen
+    characters: dict = None                         # None: the world's rule
+    items_mode: str = "any"                         # "any" or "only"
+    allowed_items: list = field(default_factory=list)
+    stats: dict = field(default_factory=dict)       # key -> StatLimit
+    battles: str = "all"                            # "all", "world" or "off"
+    game_over: bool = None                          # None: the world decides
+    rewards: bool = True
+    spells: list = None                             # None: any spell
+    coop: bool = True                               # others can join your battle
+    choose_time: int = 30                           # co-op: seconds to pick an action
+    pvp: bool = True                                # players can challenge each other
+    attacks: list = None                            # None: any attack in battles between players
+    own_attacks: bool = True                        # players' own patterns as attacks (15b)
+    own_bullets: int = OWN_LIMITS["bullets"][0]     # ...their limits (ownattacks.py)
+    own_speed: int = OWN_LIMITS["speed"][0]
+    own_length: int = OWN_LIMITS["length"][0]
+    editing: bool = True
+
+    def to_dict(self):
+        return {"format": FORMAT, "rules": list(self.rules), "characters": self.characters,
+                "items": ({"mode": "any"} if self.items_mode == "any"
+                          else {"mode": "only", "allowed": list(self.allowed_items)}),
+                "stats": {k: v.to_dict() for k, v in self.stats.items() if not v.default},
+                **({"battles": self.battle_dict()} if not self.battles_default else {}),
+                "editing": self.editing}
+
+    @property
+    def battles_default(self):
+        return (self.battles == "all" and self.game_over is None and self.rewards and self.spells is None
+                and self.coop and self.choose_time == CHOOSE_TIME and self.pvp and self.attacks is None
+                and self.own_default)
+
+    @property
+    def own_default(self):
+        return (self.own_attacks and self.own_bullets == OWN_LIMITS["bullets"][0]
+                and self.own_speed == OWN_LIMITS["speed"][0] and self.own_length == OWN_LIMITS["length"][0])
+
+    def battle_dict(self):
+        out = {"allowed": self.battles, "game_over": self.game_over, "rewards": self.rewards,
+               "spells": None if self.spells is None else list(self.spells)}
+        if not self.coop:                  # (only when changed: older rules keep their version)
+            out["coop"] = False
+        if self.choose_time != CHOOSE_TIME:
+            out["choose_time"] = self.choose_time
+        if not self.pvp:
+            out["pvp"] = False
+        if self.attacks is not None:
+            out["attacks"] = list(self.attacks)
+        if not self.own_default:
+            out["own_attacks"] = {"on": self.own_attacks, "bullets": self.own_bullets, "speed": self.own_speed,
+                                  "length": self.own_length}
+        return out
+
+    @property
+    def version(self):
+        """A fingerprint of the rules (changes whenever they do)."""
+        data = self.to_dict()
+        del data["editing"]
+        text = json.dumps(data, sort_keys=True, separators=(",", ":"))
+        return hashlib.sha256(text.encode()).hexdigest()[:16]
+
+    @property
+    def empty(self):
+        """Nothing set: no written rules and no limits (nothing to agree to)."""
+        return (not self.rules and self.characters is None and self.items_mode == "any"
+                and all(v.default for v in self.stats.values()) and self.battles_default)
+
+    def stat(self, key):
+        return self.stats.get(key) or StatLimit()
+
+    def character_rule(self, world):
+        """The look and voice rule in force: this server's, or else the world's."""
+        rule, _problems = parse_rule(self.characters if self.characters is not None
+                                     else world.info.characters)
+        return rule
+
+    def limits(self, world, report=None):
+        """A Limits for GameState (gamestate.py), or None when nothing is limited."""
+        if self.items_mode == "any" and all(v.default for v in self.stats.values()):
+            return None
+        return Limits(self, world, report)
+
+    def copy(self):
+        return parse_rules(self.to_dict())[0]
+
+
+def stat_choices(world):
+    """[(key, label)] of every stat a server can limit in this world."""
+    rules = world.stat_rules()
+    choices = [(k, STAT_NAMES.get(k, rules.money_name if k == "money" else k)) for k in STANDARD_STATS]
+    seen = set()
+    for line in rules.extra:
+        if line.label not in seen and line.label not in STANDARD_STATS:
+            seen.add(line.label)
+            choices.append((line.label, line.label))
+    return choices
+
+
+def line_flags(world):
+    """{extra line label: the flags its text shows} for the world's extra stat lines."""
+    flags = {}
+    for line in world.stat_rules().extra:
+        flags.setdefault(line.label, set()).update(_FLAG.findall(line.text))
+    return flags
+
+
+class Limits:
+    """What GameState asks while the rules apply (see gamestate.GameState.limit)."""
+
+    def __init__(self, rules, world, report=None):
+        self.rules = rules
+        self.items = world.items()
+        self.report = report or (lambda _message: None)
+        self.flag_limits = {}
+        for label, flags in line_flags(world).items():
+            limit = rules.stat(label)
+            for flag in flags:
+                self.flag_limits[flag] = limit
+
+    def item_allowed(self, item):
+        return self.rules.items_mode == "any" or item in self.rules.allowed_items
+
+    def item_name(self, item):
+        return self.items.get(item).name if item in self.items else item
+
+    def refused(self, item):
+        self.report(f"{self.item_name(item)} isn't allowed on this server, so you can't keep it.")
+
+    def stat_limit(self, name):
+        """(off, max) for a number stat (max_hp counts as "hp"); current HP is never limited."""
+        if name == "hp":
+            return False, None
+        limit = self.rules.stat("hp" if name == "max_hp" else name)
+        return limit.off, limit.max
+
+    def flag_limit(self, flag):
+        limit = self.flag_limits.get(flag)
+        return (limit.off, limit.max) if limit is not None else (False, None)
+
+    def hidden(self, key):
+        return self.rules.stat(key).hidden
+
+
+# --- Reading and writing ---
+
+def parse_rules(raw, world=None):
+    """(ServerRules, problems). Anything wrong is left out and explained. With a world,
+    items and stats are also checked against it."""
+    if raw is None:
+        return ServerRules(), []
+    if not isinstance(raw, dict):
+        return ServerRules(), ["rules: must be a JSON object"]
+    problems = []
+    result = ServerRules()
+    written = raw.get("rules", [])
+    if not isinstance(written, list):
+        problems.append('"rules" must be a list of sentences')
+        written = []
+    for entry in written:
+        text = " ".join(str(entry).split()) if isinstance(entry, (str, int, float)) else ""
+        if not text:
+            continue
+        if len(result.rules) >= MAX_RULES:
+            problems.append(f'"rules": only the first {MAX_RULES} are kept')
+            break
+        if len(text) > MAX_RULE_TEXT:
+            problems.append(f'"rules": rule {len(result.rules) + 1} was cut to {MAX_RULE_TEXT} letters')
+            text = text[:MAX_RULE_TEXT]
+        result.rules.append(text)
+    characters = raw.get("characters")
+    if characters is not None:
+        rule, rule_problems = parse_rule(characters, where='"characters"')
+        problems += rule_problems
+        if isinstance(characters, dict):
+            clean = {"looks": rule.looks, "voices": rule.voices, "not_allowed": rule.not_allowed,
+                     "stand_in_look": rule.stand_in_look, "stand_in_voice": rule.stand_in_voice}
+            if rule.portraits != "any":
+                clean["portraits"] = rule.portraits
+            for kind in ("looks", "voices", "portraits"):
+                approved = sorted(getattr(rule, f"approved_{kind}"))
+                if len(approved) > MAX_APPROVED:
+                    problems.append(f'"characters": only {MAX_APPROVED} approved {kind} are kept')
+                    approved = approved[:MAX_APPROVED]
+                if approved:
+                    clean[f"approved_{kind}"] = approved
+            result.characters = clean
+    items = raw.get("items", {"mode": "any"})
+    if not isinstance(items, dict) or items.get("mode", "any") not in ("any", "only"):
+        problems.append('"items" must be {"mode": "any"} or {"mode": "only", "allowed": [...]}')
+    else:
+        result.items_mode = items.get("mode", "any")
+        allowed = items.get("allowed", [])
+        if not isinstance(allowed, list):
+            problems.append('"items": "allowed" must be a list of item ids')
+            allowed = []
+        known = world.items().items if world is not None else None
+        for item in allowed[:2000]:
+            if not isinstance(item, str) or not _ID.fullmatch(item):
+                problems.append(f'"items": {str(item)[:30]!r} isn\'t an item id')
+            elif known is not None and item not in known:
+                problems.append(f'"items": this world has no item "{item}"')
+            elif item not in result.allowed_items:
+                result.allowed_items.append(item)
+    stats = raw.get("stats", {})
+    if not isinstance(stats, dict):
+        problems.append('"stats" must be an object')
+        stats = {}
+    valid = {k for k, _ in stat_choices(world)} if world is not None else None
+    for key, value in list(stats.items())[:100]:
+        if not isinstance(key, str) or len(key) > 40:
+            continue
+        if valid is not None and key not in valid:
+            problems.append(f'"stats": this world has no stat "{key}"')
+            continue
+        if not isinstance(value, dict):
+            problems.append(f'"stats": "{key}" must be an object like {{"hidden": true}}')
+            continue
+        cap = value.get("max")
+        if cap is not None and (type(cap) is not int or not 0 <= cap <= MAX_CAP):
+            problems.append(f'"stats": "{key}" max must be a whole number from 0 to {MAX_CAP}')
+            cap = None
+        limit = StatLimit(value.get("hidden") is True, value.get("off") is True, cap)
+        if not limit.default:
+            result.stats[key] = limit
+    battles = raw.get("battles", {})
+    if not isinstance(battles, dict):
+        problems.append('"battles" must be an object')
+        battles = {}
+    if battles.get("allowed", "all") in ("all", "world", "off"):
+        result.battles = battles.get("allowed", "all")
+    else:
+        problems.append('"battles": "allowed" must be "all", "world" or "off"')
+    if battles.get("game_over") is None or isinstance(battles.get("game_over"), bool):
+        result.game_over = battles.get("game_over")
+    else:
+        problems.append('"battles": "game_over" must be true, false or null')
+    result.rewards = battles.get("rewards", True) is not False
+    spells = battles.get("spells")
+    if spells is not None:
+        if isinstance(spells, list) and all(isinstance(s, str) and _ID.fullmatch(s) for s in spells):
+            result.spells = sorted(set(spells))[:50]
+        else:
+            problems.append('"battles": "spells" must be null or a list of spell names')
+    result.coop = battles.get("coop", True) is not False
+    choose_time = battles.get("choose_time", CHOOSE_TIME)
+    if type(choose_time) is int and 10 <= choose_time <= 300:
+        result.choose_time = choose_time
+    else:
+        problems.append('"battles": "choose_time" must be a whole number of seconds from 10 to 300')
+    result.pvp = battles.get("pvp", True) is not False
+    attacks = battles.get("attacks")
+    if attacks is not None:
+        if isinstance(attacks, list) and all(isinstance(a, str) and _ID.fullmatch(a) for a in attacks):
+            result.attacks = sorted(set(attacks))[:100]
+        else:
+            problems.append('"battles": "attacks" must be null or a list of pattern names')
+    own = battles.get("own_attacks", {})
+    if not isinstance(own, dict):
+        problems.append('"battles": "own_attacks" must be an object')
+        own = {}
+    result.own_attacks = own.get("on", True) is not False
+    for key, (default, low, high) in OWN_LIMITS.items():
+        value = own.get(key, default)
+        if type(value) is int and low <= value <= high:
+            setattr(result, f"own_{key}", value)
+        else:
+            problems.append(f'"battles": "own_attacks": "{key}" must be a whole number from {low} to {high}')
+    result.editing = raw.get("editing", True) is not False
+    return result, problems
+
+
+def load_rules(path, world=None):
+    """(ServerRules, problems) from rules.json; a missing file means no rules."""
+    if not path.exists():
+        return ServerRules(), []
+    try:
+        raw = read_json(path, 1024 * 1024)
+    except (OSError, ValueError) as err:
+        return ServerRules(), [f"{path.name} couldn't be read ({err}); no rules are in force"]
+    return parse_rules(raw, world)
+
+
+def save_rules(path, rules):
+    """Raises OSError."""
+    write_json_atomic(path, rules.to_dict())

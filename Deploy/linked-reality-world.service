@@ -1,0 +1,20 @@
+[Unit]
+Description=Linked Reality world server (optional: a world that's always online)
+After=network-online.target linked-reality-master.service
+Wants=network-online.target
+
+[Service]
+User=linkedreality
+WorkingDirectory=/opt/linked-reality/game
+ExecStart=/opt/linked-reality/venv/bin/python server.py --world sandbox --name "Linked Reality" --data /opt/linked-reality/world-data --master 127.0.0.1 --listed
+Environment=PYTHONUNBUFFERED=1
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ReadWritePaths=/opt/linked-reality
+
+[Install]
+WantedBy=multi-user.target

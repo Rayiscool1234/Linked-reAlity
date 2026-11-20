@@ -1,0 +1,49 @@
+{
+    "name": "Slime",
+    "frame_size": [
+        32,
+        24
+    ],
+    "animations": {
+        "idle": {
+            "frames": [
+                [
+                    0,
+                    0
+                ],
+                [
+                    1,
+                    0
+                ]
+            ],
+            "fps": 3
+        },
+        "hurt": {
+            "frames": [
+                [
+                    2,
+                    0
+                ]
+            ],
+            "fps": 6
+        },
+        "spared": {
+            "frames": [
+                [
+                    3,
+                    0
+                ]
+            ],
+            "fps": 6
+        },
+        "defeated": {
+            "frames": [
+                [
+                    4,
+                    0
+                ]
+            ],
+            "fps": 6
+        }
+    }
+}

@@ -1,0 +1,773 @@
+"""The Rules screen: a server's rules in five tabs (Rules, Looks & Voices, Items, Stats,
+Battles).
+
+    screen = RulesScreen(panel, center, font, small_font)
+    screen.open(rules, world, mode, title, ...)      # mode: "view", "agree" or "edit"
+    screen.tick(dt) every frame while it's open (the "I agree" countdown)
+    screen.menu goes in the game's list of menus
+
+"view"  shows them (players: from the picker or the pause menu).
+"agree" shows them with "I agree" (it works after AGREE_DELAY seconds) and "Leave".
+"edit"  lets the host change them; Save hands a new ServerRules to on_save.
+"""
+import math
+
+import pygame
+
+from patterns import PatternBook
+from assets import LOOK, PORTRAITS, VOICE, Asset, Checker, character_portraits, list_looks, list_voices
+from battle import SPELLS
+from characters import list_characters
+from serverrules import MAX_RULE_TEXT, MAX_RULES, StatLimit, stat_choices
+from ui import (GREY, WHITE, YELLOW, Button, Cycle, Label, ListBox, Menu, Row, TextBlock, TextField,
+                Toggle, Widget, play_sound, wrap_text)
+
+TABS = ("Rules", "Looks & Voices", "Items", "Stats", "Battles")
+BATTLE_NAMES = {"all": "Allowed", "world": "Only the world's", "off": "Off"}
+GAME_OVER_NAMES = {None: "The world decides", True: "Yes", False: "No (\"You lose\")"}
+SPELL_MODES = {"any": "Any spell", "only": "Only these"}
+CHOOSE_TIMES = (15, 30, 60, 120)
+ATTACK_MODES = {"any": "Any", "only": "Only these"}
+OWN_BULLETS = (50, 100, 150, 200, 300, 400)       # players' own attacks' limits (15b)
+OWN_SPEEDS = (250, 350, 450, 600, 800, 1000)
+OWN_LENGTHS = (4, 6, 8, 10, 15, 20)
+AGREE_DELAY = 5.0
+BODY = (940, 390)
+NOT_ALLOWED_COLOR = (255, 140, 140)
+MODE_NAMES = {"any": "Any", "approved": "Approved only", "world": "The world's own"}
+PORTRAIT_NAMES = {"any": "Any", "approved": "Approved only", "none": "None"}
+
+
+class Stack(Widget):
+    """A fixed-size area with widgets stacked from its top, so tabs of different lengths
+    don't move the tab bar around."""
+
+    def __init__(self, size, spacing=8):
+        super().__init__()
+        self.rect = pygame.Rect(0, 0, *size)
+        self.spacing = spacing
+        self.widgets = []
+
+    def set_widgets(self, widgets):
+        self.widgets = widgets
+        self.set_center(self.rect.center)
+
+    def set_center(self, center):
+        self.rect.center = center
+        y = self.rect.top
+        for widget in self.widgets:
+            if hasattr(widget, "_measure"):
+                widget._measure()
+            widget.set_center((self.rect.centerx, y + widget.rect.height // 2))
+            y += widget.rect.height + self.spacing
+
+    def update(self, pos):
+        for widget in self.widgets:
+            widget.update(pos)
+
+    def draw(self, surface):
+        for widget in self.widgets:
+            widget.draw(surface)
+
+    def handle_event(self, evt):
+        for widget in list(self.widgets):
+            widget.handle_event(evt)
+
+    def reset(self):
+        for widget in self.widgets:
+            widget.reset()
+
+
+class RuleList(Widget):
+    """The written rules, numbered and wrapped; the mouse wheel scrolls. With on_select,
+    clicking a rule picks it (for editing)."""
+
+    PAD = 10
+
+    def __init__(self, font_obj, width, height, on_select=None):
+        super().__init__()
+        self.font = font_obj
+        self.rect = pygame.Rect(0, 0, width, height)
+        self.on_select = on_select
+        self.rules = []
+        self.selected = None
+        self.scroll = 0
+        self.blocks = []        # (top, height, [lines]) per rule
+        self._mouse = (-1, -1)
+
+    def set_rules(self, rules, selected=None):
+        self.rules = list(rules)
+        self.selected = selected if selected is not None and 0 <= selected < len(self.rules) else None
+        line_h = self.font.get_height()
+        number_w = self.font.size(f"{max(len(self.rules), 1)}. ")[0]
+        self.number_w = number_w
+        self.blocks, y = [], 0
+        for rule in self.rules:
+            lines = wrap_text(self.font, rule, self.rect.width - 2 * self.PAD - number_w - 14)
+            height = len(lines) * line_h + 10
+            self.blocks.append((y, height, lines))
+            y += height
+        self.total = y
+        self.scroll = min(self.scroll, self._max_scroll())
+        if self.selected is not None:
+            top, height, _ = self.blocks[self.selected]
+            if top < self.scroll:
+                self.scroll = top
+            elif top + height > self.scroll + self.rect.height:
+                self.scroll = top + height - self.rect.height
+
+    def _max_scroll(self):
+        return max(0, getattr(self, "total", 0) - self.rect.height + 2 * self.PAD)
+
+    def update(self, pos):
+        self._mouse = pos
+
+    def handle_event(self, evt):
+        if evt.type == pygame.MOUSEWHEEL and self.rect.collidepoint(self._mouse):
+            self.scroll = min(max(0, self.scroll - evt.y * 40), self._max_scroll())
+        elif (evt.type == pygame.MOUSEBUTTONDOWN and evt.button == 1 and self.on_select
+              and self.rect.collidepoint(evt.pos)):
+            y = evt.pos[1] - self.rect.top - self.PAD + self.scroll
+            for i, (top, height, _lines) in enumerate(self.blocks):
+                if top <= y < top + height:
+                    self.selected = i
+                    self.on_select(i)
+                    play_sound("click")
+                    break
+
+    def draw(self, surface):
+        w, h = self.rect.size
+        canvas = pygame.Surface((w, h), pygame.SRCALPHA)
+        line_h = self.font.get_height()
+        if not self.rules:
+            text = self.font.render("No written rules.", True, GREY)
+            canvas.blit(text, ((w - text.get_width()) // 2, (h - text.get_height()) // 2))
+        for i, (top, height, lines) in enumerate(self.blocks):
+            y = top + self.PAD - self.scroll
+            if y + height < 0 or y > h:
+                continue
+            chosen = i == self.selected
+            if chosen:
+                canvas.fill((60, 60, 60), (0, y - 4, w, height))
+                canvas.fill(YELLOW, (0, y - 4, 4, height))
+            color = YELLOW if chosen else WHITE
+            canvas.blit(self.font.render(f"{i + 1}.", True, GREY), (self.PAD + 4, y))
+            for n, line in enumerate(lines):
+                canvas.blit(self.font.render(line, True, color), (self.PAD + 14 + self.number_w, y + n * line_h))
+        if self._max_scroll() > 0:
+            track = h - 8
+            thumb = max(24, track * h // max(1, self.total + 2 * self.PAD))
+            top = 4 + (track - thumb) * self.scroll // self._max_scroll()
+            canvas.fill(GREY, (w - 10, top, 5, thumb))
+        pygame.draw.rect(canvas, WHITE, canvas.get_rect(), width=2)
+        surface.blit(canvas, self.rect)
+
+
+class RulesScreen:
+    def __init__(self, panel, center, font, small):
+        self.font, self.small = font, small
+        self.menu = Menu(panel, center, size=(1040, None), padding=(40, 20), spacing=8)
+        self.mode = "view"
+        self.tab = 0
+        self.rules = None
+        self.world = None
+        self.waited = 0.0
+        self.dirty = False
+        self.warned = False
+        self.callbacks = {}
+        self.title = Label("Rules", font)
+        self.note = TextBlock(small, 940, lines=2, align="center")
+        self.tab_buttons = [Button(name, font, (0, 0), lambda i=i: self.show_tab(i)) for i, name in enumerate(TABS)]
+        self.body = Stack(BODY)
+        self.agree_button = Button("I agree", font, (0, 0), self._agree)
+        self.leave_button = Button("Leave", font, (0, 0), lambda: self._call("on_leave"))
+        self.save_button = Button("Save", font, (0, 0), self._save)
+        self.back_button = Button("Back", font, (0, 0), self.back)
+        self.footer = Row([self.back_button], spacing=60)
+        for widget in (self.title, self.note, Row(self.tab_buttons, spacing=36), self.body, self.footer):
+            self.menu.add(widget)
+        self._build_widgets()
+
+    # --- Opening and closing ---
+
+    @property
+    def visible(self):
+        return self.menu.visible
+
+    def open(self, rules, world, mode="view", title="Rules", note=None, character_note=None,
+             editable=True, **callbacks):
+        """callbacks: on_back(), on_agree(), on_leave(), on_save(rules) as the mode needs
+        (on_save returns a problem to show, or None); live: what to say after saving."""
+        self.rules = rules.copy()
+        self.world = world
+        self.mode = mode if mode != "edit" or editable else "view"
+        self.callbacks = callbacks
+        self.character_note = character_note
+        self.waited = 0.0
+        self.dirty = self.warned = False
+        self.title.set_text(title)
+        notes = [note] if note else []
+        if mode == "edit" and not editable:
+            notes.append("Editing is turned off for this server (\"editing\": false in rules.json).")
+        self.base_note = " ".join(notes)
+        self.note.set_lines([(self.base_note, GREY)] if self.base_note else [])
+        self.footer.widgets = {"view": [self.back_button], "agree": [self.agree_button, self.leave_button],
+                               "edit": [self.save_button, self.back_button]}[self.mode]
+        self._refresh_agree()
+        self.menu.open()
+        self.show_tab(0)
+
+    def close(self):
+        self.menu.close()
+        for field in (self.rule_field, self.max_field):
+            field.blur()
+
+    def back(self):
+        """Back (or Escape). Agreeing can't be skipped; unsaved edits ask once."""
+        if self.mode == "agree":
+            return
+        if self.mode == "edit" and self.dirty and not self.warned:
+            self.warned = True
+            self._say("You have changes that aren't saved. Press Back again to drop them.", YELLOW)
+            return
+        self.close()
+        self._call("on_back")
+
+    def tick(self, dt):
+        if self.visible and self.mode == "agree" and self.waited < AGREE_DELAY:
+            self.waited += dt
+            self._refresh_agree()
+
+    def _refresh_agree(self):
+        left = AGREE_DELAY - self.waited
+        self.agree_button.enabled = left <= 0
+        self.agree_button.set_text("I agree" if left <= 0 else f"I agree ({math.ceil(left)})")
+
+    def _agree(self):
+        if self.waited >= AGREE_DELAY:
+            self.close()
+            self._call("on_agree")
+
+    def _save(self):
+        self._apply_rule_field_if_new()
+        problem = self._call("on_save", self.rules.copy())   # None when it worked
+        if problem:
+            self._say(problem, NOT_ALLOWED_COLOR)
+        else:
+            self.dirty = self.warned = False
+            self._say("Saved." if self.callbacks.get("live") is None else self.callbacks["live"], WHITE)
+            self.show_tab(self.tab)
+
+    def _call(self, name, *args):
+        callback = self.callbacks.get(name)
+        return callback(*args) if callback else None
+
+    def _say(self, text, color=GREY):
+        lines = [(self.base_note, GREY)] if self.base_note else []
+        self.note.set_lines(lines + [(text, color)])
+
+    def _changed(self):
+        self.dirty, self.warned = True, False
+        self.note.set_lines([(self.base_note, GREY)] if self.base_note else [])
+        self.body.set_center(self.body.rect.center)   # a choice's new text can be wider
+
+    # --- Tabs ---
+
+    def show_tab(self, index):
+        self.tab = index
+        for i, button in enumerate(self.tab_buttons):
+            button.color = YELLOW if i == index else WHITE
+        editing = self.mode == "edit"
+        builder = (self._rules_tab, self._looks_tab, self._items_tab, self._stats_tab, self._battles_tab)[index]
+        self.body.set_widgets(builder(editing))
+        self.menu.layout()
+
+    def _build_widgets(self):
+        f, s = self.font, self.small
+        # Rules
+        self.rule_list = RuleList(s, BODY[0], BODY[1])
+        self.rule_edit_list = RuleList(s, BODY[0], 230, on_select=self._pick_rule)
+        self.rule_field = TextField(s, BODY[0], MAX_RULE_TEXT, lines=2, placeholder="Write a rule...",
+                                    on_enter=self._add_rule)
+        self.rule_buttons = Row([Button("Add", f, (0, 0), self._add_rule),
+                                 Button("Change", f, (0, 0), self._change_rule),
+                                 Button("Remove", f, (0, 0), self._remove_rule),
+                                 Button("Up", f, (0, 0), lambda: self._move_rule(-1)),
+                                 Button("Down", f, (0, 0), lambda: self._move_rule(1))], spacing=34)
+        # Looks & Voices
+        self.looks_text = TextBlock(s, BODY[0], lines=12)
+        self.use_world = Toggle("Use the world's own rules", s, True, self._toggle_world_rule)
+        self.look_mode = Cycle("Looks", s, list(MODE_NAMES), "any", self._set_character, MODE_NAMES)
+        self.voice_mode = Cycle("Voices", s, list(MODE_NAMES), "any", self._set_character, MODE_NAMES)
+        self.outcome = Cycle("If not allowed", s, ["stand_in", "block"], "stand_in", self._set_character,
+                             {"stand_in": "Wear a stand-in", "block": "Can't join"})
+        self.stand_look = Cycle("Stand-in look", s, ["player"], "player", self._set_character)
+        self.stand_voice = Cycle("Stand-in voice", s, ["default"], "default", self._set_character)
+        self.portrait_mode = Cycle("Portraits", s, list(PORTRAIT_NAMES), "any", self._set_character,
+                                   PORTRAIT_NAMES)
+        self.approving = Cycle("Approved", s, [LOOK, VOICE, PORTRAITS], LOOK,
+                               lambda _v: self._refresh_approvals(),
+                               {LOOK: "looks (click to approve)", VOICE: "voices (click to approve)",
+                                PORTRAITS: "portraits (click to approve)"})
+        self.approval_list = ListBox(f, s, BODY[0], rows=2, on_select=self._toggle_approval,
+                                     empty_text="No looks or voices to approve")
+        # Items
+        self.items_mode = Cycle("Items", s, ["any", "only"], "any", self._set_items_mode,
+                                {"any": "Every item counts", "only": "Only the allowed ones"})
+        self.items_text = Label("", s, color=GREY)
+        self.item_list = ListBox(f, s, BODY[0], rows=3, on_select=self._toggle_item,
+                                 empty_text="This world has no items")
+        # Stats
+        self.stats_text = Label("", s, color=GREY)
+        self.stat_list = ListBox(f, s, BODY[0], rows=3, on_select=self._pick_stat)
+        self.stat_shown = Toggle("Shown in menus", s, True, self._set_stat_flags)
+        self.stat_counts = Toggle("Changes", s, True, self._set_stat_flags)
+        self.max_field = TextField(s, 140, 6, placeholder="none", on_enter=self._set_stat_max)
+        # Battles
+        self.battle_text = TextBlock(s, BODY[0], lines=12)
+        self.battle_mode = Cycle("Battles", s, list(BATTLE_NAMES), "all", self._set_battles, BATTLE_NAMES, padding=4)
+        self.game_over_mode = Cycle("Game Over", s, [None, True, False], None, self._set_battles, GAME_OVER_NAMES, padding=4)
+        self.rewards_toggle = Toggle("EXP and money for winning", s, True, self._set_battles, padding=4)
+        self.spell_mode = Cycle("Spells", s, list(SPELL_MODES), "any", self._set_battles, SPELL_MODES, padding=4)
+        self.spell_list = ListBox(s, s, BODY[0], rows=2, on_select=self._toggle_spell)
+        self.coop_toggle = Toggle("Co-op (others can join)", s, True, self._set_battles, padding=4)
+        self.pvp_toggle = Toggle("Battles between players", s, True, self._set_battles, padding=4)
+        self.attack_mode = Cycle("Attacks", s, list(ATTACK_MODES), "any", self._set_battles, ATTACK_MODES, padding=4)
+        self.choose_time = Cycle("Time to choose", s, list(CHOOSE_TIMES), 30, self._set_battles,
+                                 {t: f"{t} s" for t in CHOOSE_TIMES}, padding=4)
+        self.own_toggle = Toggle("Own attacks", s, True, self._set_battles, padding=4)
+        self.own_bullets = Cycle("Bullets", s, list(OWN_BULLETS), 200, self._set_battles, padding=4)
+        self.own_speed = Cycle("Speed", s, list(OWN_SPEEDS), 450, self._set_battles, padding=4)
+        self.own_length = Cycle("Length", s, list(OWN_LENGTHS), 10, self._set_battles,
+                                {n: f"{n} s" for n in OWN_LENGTHS}, padding=4)
+        self.stat_max_row = Row([Label("At most", s), self.max_field,
+                                 Button("Set", s, (0, 0), self._set_stat_max),
+                                 Button("No limit", s, (0, 0), self._clear_stat_max)], spacing=18)
+
+    # --- Rules tab ---
+
+    def _rules_tab(self, editing):
+        if not editing:
+            self.rule_list.set_rules(self.rules.rules)
+            return [self.rule_list]
+        self.rule_edit_list.set_rules(self.rules.rules, self.rule_edit_list.selected)
+        return [self.rule_edit_list, self.rule_field, self.rule_buttons]
+
+    def _pick_rule(self, index):
+        self.rule_field.set_text(self.rules.rules[index])
+
+    def _field_text(self):
+        return " ".join(self.rule_field.text.split())[:MAX_RULE_TEXT]
+
+    def _add_rule(self):
+        text = self._field_text()
+        if not text:
+            return self._say("Write the rule in the box first.", YELLOW)
+        if len(self.rules.rules) >= MAX_RULES:
+            return self._say(f"That's the most rules a server can have ({MAX_RULES}).", YELLOW)
+        self.rules.rules.append(text)
+        self.rule_field.set_text("")
+        self._changed()
+        self.rule_edit_list.set_rules(self.rules.rules, len(self.rules.rules) - 1)
+
+    def _apply_rule_field_if_new(self):
+        """Typed a rule and pressed Save without Add: keep it rather than lose it."""
+        text = self._field_text()
+        selected = self.rule_edit_list.selected
+        if text and (selected is None or self.rules.rules[selected] != text) and text not in self.rules.rules:
+            if len(self.rules.rules) < MAX_RULES:
+                self.rules.rules.append(text)
+                self.rule_field.set_text("")
+
+    def _change_rule(self):
+        index, text = self.rule_edit_list.selected, self._field_text()
+        if index is None or not text:
+            return self._say("Pick a rule, change its words in the box, then press Change.", YELLOW)
+        self.rules.rules[index] = text
+        self._changed()
+        self.rule_edit_list.set_rules(self.rules.rules, index)
+
+    def _remove_rule(self):
+        index = self.rule_edit_list.selected
+        if index is None:
+            return self._say("Pick the rule to remove first.", YELLOW)
+        del self.rules.rules[index]
+        self.rule_field.set_text("")
+        self._changed()
+        left = len(self.rules.rules)
+        self.rule_edit_list.set_rules(self.rules.rules, min(index, left - 1) if left else None)
+
+    def _move_rule(self, step):
+        index = self.rule_edit_list.selected
+        if index is None or not 0 <= index + step < len(self.rules.rules):
+            return
+        rules = self.rules.rules
+        rules[index], rules[index + step] = rules[index + step], rules[index]
+        self._changed()
+        self.rule_edit_list.set_rules(rules, index + step)
+
+    # --- Looks & Voices tab ---
+
+    def _checker(self):
+        return Checker(self.rules.character_rule(self.world), self.world.root)
+
+    def _looks_tab(self, editing):
+        if not editing:
+            self.looks_text.set_lines(self._describe_looks())
+            return [self.looks_text]
+        raw = self.rules.characters
+        self.use_world.set_value(raw is None)
+        rule = self.rules.character_rule(self.world)
+        checker = self._checker()
+        looks = {a.name: a.title for a in [a for a in list_looks() if a.source == "builtin"] + checker.world_looks
+                 if a.usable}
+        voices = {a.name: a.title for a in [a for a in list_voices() if a.source == "builtin"] + checker.world_voices
+                  if a.usable}
+        look_names, voice_names = sorted(looks), sorted(voices)
+        self.look_mode.set_value(rule.looks)
+        self.voice_mode.set_value(rule.voices)
+        self.portrait_mode.set_value(rule.portraits)
+        self.outcome.set_value(rule.not_allowed)
+        self.stand_look.set_options(look_names or ["player"], rule.stand_in_look, looks)
+        self.stand_voice.set_options(voice_names or ["default"], rule.stand_in_voice, voices)
+        for widget in (self.look_mode, self.voice_mode, self.outcome, self.stand_look, self.stand_voice,
+                       self.portrait_mode, self.approving):
+            widget.enabled = raw is not None
+        self._refresh_approvals()
+        return [self.use_world, Row([self.look_mode, self.voice_mode, self.outcome], spacing=36),
+                Row([self.portrait_mode, self.stand_look, self.stand_voice], spacing=36), self.approving,
+                self.approval_list]
+
+    def _describe_looks(self):
+        rule = self.rules.character_rule(self.world)
+        checker = self._checker()
+        lines = [("Set by the world (it has no server rules of its own)." if self.rules.characters is None
+                  else "Set by this server.", GREY)]
+        for kind, mode in ((LOOK, rule.looks), (VOICE, rule.voices)):
+            noun = "look" if kind == LOOK else "voice"
+            if mode == "any":
+                lines.append((f"{noun.title()}s: any {noun} is fine.", WHITE))
+            elif mode == "world":
+                own = checker.world_looks if kind == LOOK else checker.world_voices
+                names = ", ".join(a.title for a in own if a.usable) or "none"
+                lines.append((f"{noun.title()}s: only the world's own ({names}).", WHITE))
+            else:
+                approved = rule.approved_looks if kind == LOOK else rule.approved_voices
+                mine = [a.title for a in (list_looks() if kind == LOOK else list_voices())
+                        if a.fingerprint in approved]
+                have = f" You have {len(mine)}: {', '.join(mine)}." if mine else " You have none of them."
+                count = f"{len(approved)} approved {noun}" + ("" if len(approved) == 1 else "s")
+                lines.append((f"{noun.title()}s: only {count}.{have}", WHITE))
+        if rule.portraits == "none":
+            lines.append(("Portraits: none are shown here.", WHITE))
+        elif rule.portraits == "approved":
+            lines.append((f"Portraits: only {len(rule.approved_portraits)} approved set"
+                           f"{'' if len(rule.approved_portraits) == 1 else 's'}; others aren't shown.", WHITE))
+        if rule.open:
+            lines.append(("Nothing is limited.", GREY))
+        elif rule.not_allowed == "block":
+            lines.append(("If yours isn't allowed, you can't join with that character.", WHITE))
+        else:
+            look = checker.stand_in(LOOK)
+            lines.append((f"If yours isn't allowed, you wear {look.title if look else 'a stand-in'} "
+                          f"and use the {rule.stand_in_voice} voice here instead.", WHITE))
+        if self.character_note:
+            lines.append((self.character_note, YELLOW))
+        return lines
+
+    def _set_character(self, _value=None):
+        if self.rules.characters is None:
+            return
+        raw = dict(self.rules.characters)
+        raw.update(looks=self.look_mode.value, voices=self.voice_mode.value,
+                   not_allowed=self.outcome.value, stand_in_look=self.stand_look.value,
+                   stand_in_voice=self.stand_voice.value, portraits=self.portrait_mode.value)
+        self.rules.characters = raw
+        self._changed()
+        self._refresh_approvals()
+
+    def _toggle_world_rule(self, use_world):
+        if use_world:
+            self.rules.characters = None
+        else:   # start from the world's rule, so nothing changes until the host changes it
+            rule = self.rules.character_rule(self.world)
+            self.rules.characters = {"looks": rule.looks, "voices": rule.voices,
+                                     "not_allowed": rule.not_allowed, "stand_in_look": rule.stand_in_look,
+                                     "stand_in_voice": rule.stand_in_voice,
+                                     "approved_looks": sorted(rule.approved_looks),
+                                     "approved_voices": sorted(rule.approved_voices),
+                                     "portraits": rule.portraits,
+                                     "approved_portraits": sorted(rule.approved_portraits)}
+        self._changed()
+        self.show_tab(1)
+
+    def _approval_assets(self):
+        kind = self.approving.value
+        if kind == PORTRAITS:   # your characters' portrait sets
+            sets = []
+            for character in list_characters()[0]:
+                faces = character_portraits(character)
+                if faces is not None and faces.fingerprint not in {a.fingerprint for a in sets}:
+                    sets.append(Asset(PORTRAITS, character.id, f"{character.name}'s portraits",
+                                      "character", faces.folder, faces.fingerprint))
+            return sets
+        checker = self._checker()
+        mine = list_looks() if kind == LOOK else list_voices()
+        own = checker.world_looks if kind == LOOK else checker.world_voices
+        seen, assets = set(), []
+        for asset in own + mine:
+            if asset.usable and asset.fingerprint not in seen:
+                seen.add(asset.fingerprint)
+                assets.append(asset)
+        return assets
+
+    def _refresh_approvals(self):
+        raw = self.rules.characters or {}
+        kind = self.approving.value
+        approved = set(raw.get(_approved_key(kind), []))
+        self.approval_assets = self._approval_assets()
+        rows = [(a.title, ("Approved" if a.fingerprint in approved else "Not approved") + f"  -  {a.short}",
+                 WHITE if a.fingerprint in approved else GREY) for a in self.approval_assets]
+        known = {a.fingerprint for a in self.approval_assets}
+        self.unknown_prints = sorted(approved - known)
+        rows += [("Something you don't have", f"Approved  -  {fp[:12]} (click to remove)", WHITE)
+                 for fp in self.unknown_prints]
+        self.approval_list.empty_text = ("Turn off \"Use the world's own rules\" to set your own"
+                                         if self.rules.characters is None else "Nothing to approve")
+        self.approval_list.set_items(rows if self.rules.characters is not None else [])
+
+    def _toggle_approval(self, index):
+        if self.rules.characters is None:
+            return
+        key = _approved_key(self.approving.value)
+        approved = set(self.rules.characters.get(key, []))
+        if index < len(self.approval_assets):
+            fingerprint = self.approval_assets[index].fingerprint
+        else:
+            fingerprint = self.unknown_prints[index - len(self.approval_assets)]
+        approved ^= {fingerprint}
+        self.rules.characters = dict(self.rules.characters, **{key: sorted(approved)})
+        self._changed()
+        self._refresh_approvals()
+
+    # --- Items tab ---
+
+    def _items_tab(self, editing):
+        self._refresh_items()
+        if editing:
+            self.items_mode.set_value(self.rules.items_mode)
+            return [self.items_mode, self.item_list]
+        return [self.items_text, self.item_list]
+
+    def _refresh_items(self):
+        book = self.world.items()
+        self.item_ids = list(book.items)
+        everything = self.rules.items_mode == "any"
+        self.items_text.set_text("Every item in this world counts here." if everything
+                                 else "Only the allowed items count here; others are taken away.")
+        rows = []
+        for item_id in self.item_ids:
+            item = book.get(item_id)
+            allowed = everything or item_id in self.rules.allowed_items
+            rows.append((item.name, ("Allowed" if allowed else "Not allowed here") + f"  -  {item.type}",
+                         WHITE if allowed else NOT_ALLOWED_COLOR))
+        self.item_list.set_items(rows)
+
+    def _set_items_mode(self, mode):
+        self.rules.items_mode = mode
+        if mode == "only" and not self.rules.allowed_items:
+            self.rules.allowed_items = list(self.world.items().items)   # start with all allowed
+        self._changed()
+        self._refresh_items()
+
+    def _toggle_item(self, index):
+        if self.mode != "edit":
+            return
+        item_id = self.item_ids[index]
+        if self.rules.items_mode == "any":   # the first click switches to "only the allowed ones"
+            self.rules.items_mode = "only"
+            self.rules.allowed_items = [i for i in self.item_ids if i != item_id]
+            self.items_mode.set_value("only")
+        elif item_id in self.rules.allowed_items:
+            self.rules.allowed_items.remove(item_id)
+        else:
+            self.rules.allowed_items.append(item_id)
+        self._changed()
+        self._refresh_items()
+
+    # --- Stats tab ---
+
+    def _stats_tab(self, editing):
+        self.stat_keys = stat_choices(self.world)
+        self._refresh_stats()
+        if not editing:
+            self.stats_text.set_text("How this server treats each stat.")
+            return [self.stats_text, self.stat_list]
+        self._pick_stat(self.stat_list.selected if self.stat_list.selected is not None else 0)
+        return [self.stat_list, Row([self.stat_shown, self.stat_counts], spacing=40), self.stat_max_row]
+
+    def _refresh_stats(self):
+        rows = [(label, self.rules.stat(key).summary(), WHITE if self.rules.stat(key).default else YELLOW)
+                for key, label in self.stat_keys]
+        self.stat_list.set_items(rows, self.stat_list.selected)
+
+    def _pick_stat(self, index):
+        if index is None or index >= len(self.stat_keys):
+            return
+        self.stat_list.selected = index
+        limit = self.rules.stat(self.stat_keys[index][0])
+        self.stat_shown.set_value(not limit.hidden)
+        self.stat_counts.set_value(not limit.off)
+        self.max_field.set_text("" if limit.max is None else str(limit.max))
+
+    def _update_stat(self, **changes):
+        index = self.stat_list.selected
+        if index is None:
+            return
+        key = self.stat_keys[index][0]
+        old = self.rules.stat(key)
+        limit = StatLimit(changes.get("hidden", old.hidden), changes.get("off", old.off), changes.get("max", old.max))
+        if limit.default:
+            self.rules.stats.pop(key, None)
+        else:
+            self.rules.stats[key] = limit
+        self._changed()
+        self._refresh_stats()
+
+    def _set_stat_flags(self, _value=None):
+        self._update_stat(hidden=not self.stat_shown.value, off=not self.stat_counts.value)
+
+    def _set_stat_max(self):
+        text = self.max_field.text.strip()
+        if not text:
+            return self._clear_stat_max()
+        if not text.isdigit() or int(text) > 999_999:
+            return self._say("The limit must be a whole number from 0 to 999999.", YELLOW)
+        self._update_stat(max=int(text))
+
+    def _clear_stat_max(self):
+        self.max_field.set_text("")
+        self._update_stat(max=None)
+
+
+    # --- Battles tab ---
+
+    def _battles_tab(self, editing):
+        rules = self.rules
+        if not editing:
+            spells = ("any spell" if rules.spells is None else
+                      ", ".join(SPELLS[s].name for s in rules.spells if s in SPELLS) or "no spells")
+            self.battle_text.set_lines([
+                (f"Battles: {BATTLE_NAMES[rules.battles]}.", WHITE),
+                (f"Losing a battle: {'a Game Over' if rules.game_over else 'You lose (no Game Over)' if rules.game_over is False else 'as the world decides'}.", WHITE),
+                (f"Winning gives {'EXP and money' if rules.rewards else 'nothing'}.", WHITE),
+                (f"Spells: {spells}.", WHITE),
+                (f"Co-op: {'others nearby can join your battle' if rules.coop else 'off'}; "
+                 f"{rules.choose_time} seconds to choose.", WHITE),
+                (f"Battles between players: {'on (they always need Accept)' if rules.pvp else 'off'}; the game's "
+                 f"and world's attacks: {'any' if rules.attacks is None else ', '.join(rules.attacks) or 'none'}.", WHITE),
+                (f"Players' own attacks: off." if not rules.own_attacks else
+                 f"Players' own attacks: on, at full strength at most {rules.own_bullets} bullets at once, "
+                 f"{rules.own_speed} pixels a second, {rules.own_length} seconds long (bigger ones are scaled down).",
+                 WHITE),
+                ("EXP and LV also follow the Stats tab (a stat that doesn't change stays put).", GREY)])
+            return [self.battle_text]
+        self.battle_mode.set_value(rules.battles)
+        self.game_over_mode.set_value(rules.game_over)
+        self.rewards_toggle.set_value(rules.rewards)
+        self.spell_mode.set_value("any" if rules.spells is None else "only")
+        self.coop_toggle.set_value(rules.coop)
+        self.pvp_toggle.set_value(rules.pvp)
+        self.attack_mode.set_value("any" if rules.attacks is None else "only")
+        times = sorted(set(CHOOSE_TIMES) | {rules.choose_time})
+        self.choose_time.set_options(times, rules.choose_time, {t: f"{t} s" for t in times})
+        self.own_toggle.set_value(rules.own_attacks)
+        for cycle, choices, value, unit in ((self.own_bullets, OWN_BULLETS, rules.own_bullets, ""),
+                                            (self.own_speed, OWN_SPEEDS, rules.own_speed, ""),
+                                            (self.own_length, OWN_LENGTHS, rules.own_length, " s")):
+            options = sorted(set(choices) | {value})   # (one written by hand in rules.json stays)
+            cycle.set_options(options, value, {n: f"{n}{unit}" for n in options})
+            cycle.enabled = rules.own_attacks
+        self._refresh_spells()
+        return [Row([self.battle_mode, self.pvp_toggle], spacing=40),
+                Row([self.game_over_mode, self.rewards_toggle], spacing=40),
+                Row([self.coop_toggle, self.choose_time], spacing=40),
+                Row([self.spell_mode, self.attack_mode], spacing=40),
+                Row([self.own_toggle, self.own_bullets, self.own_speed, self.own_length], spacing=26),
+                self.spell_list]
+
+    def _set_battles(self, _value=None):
+        rules = self.rules
+        rules.battles = self.battle_mode.value
+        rules.game_over = self.game_over_mode.value
+        rules.rewards = self.rewards_toggle.value
+        rules.coop = self.coop_toggle.value
+        rules.choose_time = self.choose_time.value
+        rules.pvp = self.pvp_toggle.value
+        rules.own_attacks = self.own_toggle.value
+        rules.own_bullets, rules.own_speed = self.own_bullets.value, self.own_speed.value
+        rules.own_length = self.own_length.value
+        for cycle in (self.own_bullets, self.own_speed, self.own_length):
+            cycle.enabled = rules.own_attacks
+        if self.spell_mode.value == "any":
+            rules.spells = None
+        elif rules.spells is None:
+            rules.spells = sorted(SPELLS)   # start from all of them
+        if self.attack_mode.value == "any":
+            rules.attacks = None
+        elif rules.attacks is None:
+            rules.attacks = self._pattern_ids()
+        self._changed()
+        self._refresh_spells()
+
+    def _pattern_ids(self):
+        """The attacks there are: the game's patterns and the world's."""
+        book = self.world.battles().patterns if self.world is not None else PatternBook()
+        return book.names()
+
+    def _refresh_spells(self):
+        """The list under Spells and Attacks: each spell, then each attack (battles between players)."""
+        self.spell_ids = list(SPELLS)
+        self.attack_ids = self._pattern_ids()
+        allowed = self.rules.spells
+        rows = []
+        for spell_id in self.spell_ids:
+            ok = allowed is None or spell_id in allowed
+            rows.append((SPELLS[spell_id].name, ("Allowed" if ok else "Not allowed here") + f"  -  {SPELLS[spell_id].tp}% TP",
+                         WHITE if ok else NOT_ALLOWED_COLOR))
+        attacks = self.rules.attacks
+        for attack_id in self.attack_ids:
+            ok = attacks is None or attack_id in attacks
+            rows.append((f"Attack: {attack_id}", ("Allowed" if ok else "Not allowed here") + "  -  battles between players",
+                         WHITE if ok else NOT_ALLOWED_COLOR))
+        self.spell_list.set_items(rows)
+
+    def _toggle_spell(self, index):
+        if self.mode != "edit":
+            return
+        if index >= len(self.spell_ids):
+            attack_id = self.attack_ids[index - len(self.spell_ids)]
+            if self.rules.attacks is None:   # the first click switches to "only these"
+                self.rules.attacks = [a for a in self.attack_ids if a != attack_id]
+                self.attack_mode.set_value("only")
+            elif attack_id in self.rules.attacks:
+                self.rules.attacks.remove(attack_id)
+            else:
+                self.rules.attacks = sorted(self.rules.attacks + [attack_id])
+            self._changed()
+            self._refresh_spells()
+            return
+        spell_id = self.spell_ids[index]
+        if self.rules.spells is None:   # the first click switches to "only these"
+            self.rules.spells = [s for s in self.spell_ids if s != spell_id]
+            self.spell_mode.set_value("only")
+        elif spell_id in self.rules.spells:
+            self.rules.spells.remove(spell_id)
+        else:
+            self.rules.spells = sorted(self.rules.spells + [spell_id])
+        self._changed()
+        self._refresh_spells()
+
+
+def _approved_key(kind):
+    return {LOOK: "approved_looks", VOICE: "approved_voices", PORTRAITS: "approved_portraits"}[kind]

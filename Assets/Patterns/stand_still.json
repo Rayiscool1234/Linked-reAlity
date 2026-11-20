@@ -1,0 +1,26 @@
+{
+    "name": "Stand still (blue)",
+    "duration": 6,
+    "spawners": [
+        {
+            "start": 0.4,
+            "every": 1.0,
+            "from": "left",
+            "line": true,
+            "count": 9,
+            "speed": 140,
+            "size": 7,
+            "kind": "blue"
+        },
+        {
+            "start": 2.9,
+            "every": 1.0,
+            "from": "right",
+            "line": true,
+            "count": 9,
+            "speed": 140,
+            "size": 7,
+            "kind": "blue"
+        }
+    ]
+}

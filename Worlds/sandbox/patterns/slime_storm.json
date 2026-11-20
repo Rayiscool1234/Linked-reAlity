@@ -1,0 +1,34 @@
+{
+    "name": "Slime storm",
+    "duration": 7,
+    "box": [
+        360,
+        220
+    ],
+    "spawners": [
+        {
+            "start": 0.3,
+            "every": 0.22,
+            "from": "top",
+            "jitter": 8,
+            "speed": [
+                130,
+                190
+            ],
+            "size": 7,
+            "image": "slime_drop"
+        },
+        {
+            "start": 1.0,
+            "every": 1.5,
+            "from": "bottom",
+            "line": true,
+            "count": 15,
+            "gap": 3,
+            "speed": 90,
+            "accel": 40,
+            "size": 6,
+            "color": "green"
+        }
+    ]
+}

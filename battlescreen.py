@@ -1,0 +1,853 @@
+"""The battle screen (step 13): what you see and press during a battle (battle.py has
+the rules, bullets.py the dodging).
+
+    screen = BattleScreen(font, small_font, panel, audio)
+    screen.start(fight, world, on_end=..., game_over=False, rewards=True, spells=None,
+                 alert=chat_alert, lock=chat_lock)
+    every event: screen.handle_event(evt);  every frame: screen.update(dt, keys); screen.draw(surface)
+    on_end(outcome, choice): outcome "won", "spared", "fled" or "lost"; choice after a Game
+    Over: "respawn" or "title" (None otherwise). Stats are already changed by then.
+
+A turn: each of your party picks an action (FIGHT, ACT for you, MAGIC, ITEM, SPARE, which
+also holds Flee, and DEFEND), with arrow keys, Z or Enter to choose and X or Shift to go
+back. Rogue allies act on their own. Then the actions happen: their lines, then every
+FIGHT's timing bar (press Z as the line crosses the mark). The enemies say something,
+chat shows a warning, and their attack starts: move the red soul with the arrow keys;
+passing close to bullets fills TP.
+"""
+import math
+import random
+
+import pygame
+
+from battle import SPELLS, TP_MAX, lose, win
+from bullets import Wave
+from sprites import placeholder_sheet
+from textbox import HEART, HEART_RED, TextBox
+from ui import DISABLED, GREY, WHITE, YELLOW, fit_text
+
+CONFIRM = (pygame.K_z, pygame.K_RETURN, pygame.K_KP_ENTER)
+BACK = (pygame.K_x, pygame.K_LSHIFT, pygame.K_RSHIFT)
+LEFT, RIGHT = (pygame.K_LEFT, pygame.K_a), (pygame.K_RIGHT, pygame.K_d)
+UP, DOWN = (pygame.K_UP, pygame.K_w), (pygame.K_DOWN, pygame.K_s)
+BAR = pygame.Rect(110, 560, 1060, 70)   # the FIGHT timing bar
+BAR_TIME = 1.1                      # seconds for the line to cross the bar
+TARGET_X = BAR.left + 60
+TALK_TIME = 2.2
+ORANGE = (255, 160, 64)
+GREEN = (90, 230, 90)
+RED = (255, 70, 70)
+HP_BG = (120, 20, 20)
+FACE_RIGHT = "right"
+
+
+class BattleScreen:
+    def __init__(self, font, small, panel, audio=None, screen_size=(1280, 720)):
+        self.font, self.small = font, small
+        self.audio = audio
+        self.size = screen_size
+        self.box = TextBox(font, panel, screen_size)      # the lines along the bottom
+        self.menu_back = panel.build(self.box.bottom_rect.size)
+        self.active = False
+        self.fight = None
+        self.big = None
+
+    # --- Starting ---
+
+    def start(self, fight, world=None, on_end=None, game_over=False, rewards=True, spells=None,
+              alert=None, lock=None, background=None):
+        """spells: the spell ids a server allows (None: any). alert(on) / lock(on): tell chat
+        an attack is coming / has started. background: a Surface, or None for the grid."""
+        self.fight = fight
+        self.world = world
+        self.on_end = on_end
+        self.game_over = game_over
+        self.rewards = rewards
+        self.allowed = None if spells is None else set(spells)
+        self.alert = alert or (lambda on: None)
+        self.lock = lock or (lambda on: None)
+        self.background = background
+        self.active = True
+        self.time = 0.0
+        self.popups = []          # [text, x, y, colour, seconds left]
+        self.hurt = {}            # foe index -> seconds of the hurt pose left
+        self.fade = {}            # foe index -> 0..1 (spared / defeated ones fade away)
+        self.wave = None
+        self.bullet_images = {}   # name -> Surface (a world's bullets/)
+        self.bubbles = []
+        self.flash = 0.0
+        self.shards = []
+        self.choice_index = 0
+        self.outcome = None
+        intro = fight.battle.intro or next((f.enemy.intro for f in fight.foes if f.enemy.intro), "") \
+            or f"* {fight.foes[0].name} draws near!"
+        self._messages([intro], self._start_turn)
+
+    # --- Flow ---
+
+    def _messages(self, lines, then):
+        """Show lines one after another (Z moves on), then call then()."""
+        self.phase = "messages"
+        self.queue = [line for line in lines if line]
+        self.after = then
+        self._next_message()
+
+    def _next_message(self, _choice=None):
+        if not self.queue:
+            self.box.close()
+            after, self.after = self.after, None
+            if after:
+                after()
+            return
+        self.box.say(self.queue.pop(0), on_done=self._next_message)
+
+    def _start_turn(self):
+        self.phase = "choose"
+        self.plans = {}
+        self.member = -1
+        self.flavor = self.fight.flavor()
+        self._next_member()
+
+    def _next_member(self):
+        """On to the next party member who picks an action (rogue and fallen ones don't)."""
+        party = self.fight.party
+        self.member += 1
+        while self.member < len(party) and (party[self.member].down or party[self.member].rogue
+                                            or party[self.member].remote):
+            self.member += 1
+        if self.member >= len(party):
+            self._resolve()
+            return
+        self.mode = "commands"
+        self.cursor = 0
+        self.commands = self._commands(party[self.member])
+
+    def _previous_member(self):
+        party = self.fight.party
+        index = self.member - 1
+        while index >= 0 and (party[index].down or party[index].rogue or party[index].remote):
+            index -= 1
+        if index < 0:
+            return
+        self.member = index
+        self.plans.pop(index, None)
+        self.mode = "commands"
+        self.commands = self._commands(party[index])
+        self.cursor = 0
+
+    def _commands(self, member):
+        fight = self.fight
+        castable = [s for s in member.spells if self.allowed is None or s in self.allowed]
+        commands = [("FIGHT", True)]
+        if member.player:
+            commands.append(("ACT", True))
+        commands += [("MAGIC", bool(castable)), ("ITEM", bool(fight.usable_items())),
+                     ("SPARE", True), ("DEFEND", True)]
+        return commands
+
+    def _resolve(self):
+        """Everyone has chosen: Flee first, then the actions' lines, then the FIGHT bars."""
+        fight, lines = self.fight, []
+        if any(plan[0] == "flee" for plan in self.plans.values()):
+            if fight.try_flee():
+                self._end("fled")
+                return
+            lines.append("* You tried to run... but couldn't get away!")
+        self.fighters = []
+        for index, member in enumerate(fight.party):
+            if member.down:
+                continue
+            if member.rogue:
+                lines += fight.rogue_attack(member)
+                continue
+            plan = self.plans.get(index)
+            if plan is None or plan[0] == "flee":
+                continue
+            kind = plan[0]
+            if kind == "fight":
+                self.fighters.append((member, plan[1]))
+            elif kind == "act":
+                foe, act = plan[1], plan[2]
+                if not foe.gone:
+                    lines += fight.act(member, foe, act)
+            elif kind == "spell":
+                spell_id, target = plan[1], plan[2]
+                if fight.can_cast(member, spell_id, self.allowed) and not getattr(target, "gone", False):
+                    lines += fight.cast(member, spell_id, target)
+                    if SPELLS[spell_id].kind != "heal":
+                        self._react(target)
+                else:
+                    lines.append(f"* {member.name} couldn't cast it.")
+            elif kind == "item":
+                lines += fight.use_item(member, plan[1], plan[2])
+            elif kind == "spare":
+                if not plan[1].gone:
+                    lines += fight.spare(member, plan[1])
+            elif kind == "defend":
+                fight.defend(member)
+                lines.append(f"* {member.name} is defending.")
+        self._after_resolve(lines)
+
+    def _after_resolve(self, lines):
+        """The actions' lines, then the FIGHT bars (co-op also tells the others)."""
+        self._messages(lines, self._start_fights)
+
+    def _react(self, foe):
+        if foe.gone:
+            self.fade.setdefault(foe.index, 1.0)
+        else:
+            self.hurt[foe.index] = 0.6
+
+    def _start_fights(self):
+        if self._check_end():
+            return
+        if not self.fighters:
+            self._enemy_turn()
+            return
+        member, foe = self.fighters.pop(0)
+        if foe.gone:   # an earlier action dealt with it: hit another, if any are left
+            left = self.fight.foes_left
+            if not left:
+                self._start_fights()
+                return
+            foe = left[0]
+        self.phase = "fight"
+        self.striker, self.target = member, foe
+        self.bar = 0.0
+        self.struck = False
+        self.bar_wait = 0.0
+
+    def _strike(self, accuracy):
+        fight, foe = self.fight, self.target
+        damage = fight.fight_damage(self.striker, foe, accuracy)
+        x, y = self._foe_spot(foe)
+        if damage <= 0:
+            self.popups.append(["MISS", x, y - 60, GREY, 1.0])
+            line = None
+        else:
+            self.popups.append([str(damage), x, y - 60, RED, 1.0])
+            line = fight.strike(foe, damage)
+            self._react(foe)
+            self._sound("hurt")
+        self.struck = True
+        self.bar_wait = 0.7
+        self.defeat_line = line
+
+    def _enemy_turn(self):
+        if self._check_end():
+            return
+        self.phase = "talk"
+        self.talk = TALK_TIME
+        self.bubbles = []
+        rng = self.fight.rng
+        for foe in self.fight.foes_left:
+            if foe.enemy.lines:
+                self.bubbles.append((foe, rng.choice(foe.enemy.lines)))
+        self.next_attacks = self.fight.attacks()     # [(pattern, strength, foe)]
+        self.next_seed = rng.randrange(1 << 30)
+        self.alert(True)
+
+    def _start_bullets(self):
+        self.alert(False)
+        self.lock(True)
+        self.phase = "bullets"
+        self.bubbles = []
+        self.wave = Wave(self.next_attacks, seed=self.next_seed)
+
+    def _end_bullets(self):
+        self.lock(False)
+        self.wave = None
+        if self._check_end():
+            return
+        self.fight.new_turn()
+        self._start_turn()
+
+    def _check_end(self):
+        outcome = self.fight.outcome()
+        if outcome is None:
+            return False
+        self._end(outcome)
+        return True
+
+    def _end(self, outcome):
+        self.alert(False)
+        self.lock(False)
+        self.outcome = outcome
+        fight = self.fight
+        state = fight.state
+        player = self._you()
+        if outcome == "lost" and self.game_over:
+            self.phase = "shatter"
+            self.shatter_time = 0.0
+            soul = self.wave.soul if self.wave is not None else None
+            self.heart_at = (soul.x, soul.y) if soul is not None else (640, 300)
+            self.wave = None
+            self._sound("break")
+            return
+        lines = []
+        if outcome == "lost":
+            lines = lose(state) if state is not None else ["* You lose..."]
+        else:
+            if state is not None and player is not None:
+                state.change("hp", set_to=max(1, player.hp))
+            if outcome == "fled":
+                lines = ["* You got away safely."]
+            else:
+                exp, money = fight.rewards()
+                if outcome == "spared":
+                    lines.append("* Everyone was spared.")
+                if state is not None:
+                    lines += win(state, exp, money, self.rewards)
+                else:
+                    lines.append("* You won!")
+        self.wave = None
+        self._messages(lines, lambda: self._finish(None))
+
+    def _you(self):
+        """Your own character in the party (the others' are remote in co-op)."""
+        return next((m for m in self.fight.party if m.player and not m.remote), None)
+
+    def _finish(self, choice):
+        self.active = False
+        self.phase = "done"
+        if self.on_end:
+            self.on_end(self.outcome, choice)
+
+    # --- Choosing ---
+
+    def handle_event(self, evt):
+        """True if the battle used the event."""
+        if not self.active or evt.type != pygame.KEYDOWN:
+            return False
+        key = evt.key
+        phase = self.phase
+        if phase == "messages":
+            return self.box.handle_event(evt)
+        if phase == "fight":
+            if key in CONFIRM and not self.struck:
+                self._strike(self._accuracy())
+            return True
+        if phase == "talk":
+            if key in CONFIRM:
+                self.talk = 0
+            return True
+        if phase == "gameover":
+            if self.shatter_time >= 2.6:
+                if key in LEFT + RIGHT + UP + DOWN:
+                    self.choice_index = 1 - self.choice_index
+                    self._sound("hover")
+                elif key in CONFIRM:
+                    self._sound("click")
+                    self._finish(("respawn", "title")[self.choice_index])
+            return True
+        if phase != "choose":
+            return phase in ("bullets", "shatter")
+        if key in BACK:
+            self._back()
+        elif key in CONFIRM:
+            self._confirm()
+        elif key in LEFT + RIGHT + UP + DOWN:
+            self._move(key)
+        else:
+            return False
+        return True
+
+    def _options(self):
+        """[(label, detail, enabled)] for the list being picked from."""
+        fight, member = self.fight, self.fight.party[self.member]
+        mode = self.mode
+        if mode in ("enemy", "act_enemy", "spare_target", "spell_enemy"):
+            out = []
+            for foe in fight.foes_left:
+                detail = f"HP {math.ceil(100 * foe.hp / foe.max_hp)}%  MERCY {foe.mercy}%"
+                out.append((foe.name, detail, True))
+            return out
+        if mode == "act":
+            foe = self.picked_foe
+            return [("Check", "", True)] + [(a.name, "", True) for a in foe.enemy.acts]
+        if mode == "spell":
+            return [(SPELLS[s].name, f"{SPELLS[s].tp}% TP",
+                     fight.tp >= SPELLS[s].tp and (self.allowed is None or s in self.allowed))
+                    for s in member.spells]
+        if mode in ("ally", "item_target"):
+            return [(m.name, f"HP {max(0, m.hp)}/{m.max_hp}", True) for m in fight.party]
+        if mode == "item":
+            return [(item.name, f"x{count}", True) for _id, item, count in fight.usable_items()]
+        if mode == "mercy":
+            names = [("Spare", "", True)]
+            if fight.flee_allowed:
+                names.append(("Flee", "", True))
+            return names
+        return []
+
+    def _move(self, key):
+        if self.mode == "commands":
+            step = -1 if key in LEFT + UP else 1
+            self.cursor = (self.cursor + step) % len(self.commands)
+        else:
+            options = self._options()
+            if not options:
+                return
+            columns = 2 if self.mode in ("act", "spell", "item") else 1
+            step = {**{k: -1 for k in LEFT}, **{k: 1 for k in RIGHT},
+                    **{k: -columns for k in UP}, **{k: columns for k in DOWN}}.get(key, 0)
+            if columns == 1:
+                step = -1 if key in UP + LEFT else 1
+            self.cursor = (self.cursor + step) % len(options)
+        self._sound("hover")
+
+    def _back(self):
+        self._sound("hover")
+        if self.mode == "commands":
+            self._previous_member()
+        elif self.mode in ("act", ):
+            self.mode, self.cursor = "act_enemy", 0
+        elif self.mode in ("spell_enemy", "ally"):
+            self.mode, self.cursor = "spell", 0
+        elif self.mode == "item_target":
+            self.mode, self.cursor = "item", 0
+        elif self.mode == "spare_target":
+            self.mode, self.cursor = "mercy", 0
+        else:
+            self.mode, self.cursor = "commands", 0
+
+    def _confirm(self):
+        fight, member = self.fight, self.fight.party[self.member]
+        if self.mode == "commands":
+            name, enabled = self.commands[self.cursor]
+            if not enabled:
+                self._sound("hover")
+                return
+            self._sound("click")
+            if name == "DEFEND":
+                return self._plan(("defend",))
+            self.mode = {"FIGHT": "enemy", "ACT": "act_enemy", "MAGIC": "spell", "ITEM": "item",
+                         "SPARE": "mercy"}[name]
+            self.cursor = 0
+            if self.mode == "mercy" and not fight.flee_allowed:
+                self.mode = "spare_target"
+            return
+        options = self._options()
+        if not options or not options[self.cursor][2]:
+            self._sound("hover")
+            return
+        self._sound("click")
+        index = self.cursor
+        foes = fight.foes_left
+        if self.mode == "enemy":
+            return self._plan(("fight", foes[index]))
+        if self.mode == "act_enemy":
+            self.picked_foe = foes[index]
+            self.mode, self.cursor = "act", 0
+            return
+        if self.mode == "act":
+            act = None if index == 0 else self.picked_foe.enemy.acts[index - 1]
+            return self._plan(("act", self.picked_foe, act))
+        if self.mode == "spell":
+            self.picked_spell = member.spells[index]
+            kind = SPELLS[self.picked_spell].kind
+            self.mode, self.cursor = ("ally" if kind == "heal" else "spell_enemy"), 0
+            return
+        if self.mode == "ally":
+            return self._plan(("spell", self.picked_spell, fight.party[index]))
+        if self.mode == "spell_enemy":
+            return self._plan(("spell", self.picked_spell, foes[index]))
+        if self.mode == "item":
+            self.picked_item = fight.usable_items()[index][0]
+            if len(fight.party) == 1:
+                return self._plan(("item", self.picked_item, member))
+            self.mode, self.cursor = "item_target", 0
+            return
+        if self.mode == "item_target":
+            return self._plan(("item", self.picked_item, fight.party[index]))
+        if self.mode == "mercy":
+            if index == 0:
+                self.mode, self.cursor = "spare_target", 0
+                return
+            return self._plan(("flee",))
+        if self.mode == "spare_target":
+            return self._plan(("spare", foes[index]))
+
+    def _plan(self, plan):
+        self.plans[self.member] = plan
+        self._next_member()
+
+    # --- Every frame ---
+
+    def update(self, dt, keys):
+        if not self.active:
+            return
+        self.time += dt
+        self.box.update(dt)
+        for popup in self.popups:
+            popup[2] -= 40 * dt
+            popup[4] -= dt
+        self.popups = [p for p in self.popups if p[4] > 0]
+        for index in list(self.hurt):
+            self.hurt[index] -= dt
+            if self.hurt[index] <= 0:
+                del self.hurt[index]
+        for foe in self.fight.foes:
+            if foe.gone:
+                self.fade[foe.index] = max(0.0, self.fade.get(foe.index, 1.0) - dt * 1.2)
+        phase = self.phase
+        if phase == "fight":
+            if self.struck:
+                self.bar_wait -= dt
+                if self.bar_wait <= 0:
+                    self._after_strike()
+            else:
+                self.bar += dt / BAR_TIME
+                if self.bar >= 1.0:
+                    self._strike(None)   # too late: a miss
+        elif phase == "talk":
+            self.talk -= dt
+            if self.talk <= 0:
+                self._start_bullets()
+        elif phase == "bullets":
+            self._update_bullets(dt, keys)
+        elif phase == "shatter":
+            self.shatter_time += dt
+            if self.shatter_time >= 0.6 and not self.shards:
+                rng = random.Random(7)
+                self.shards = [[self.heart_at[0], self.heart_at[1], rng.uniform(-160, 160), rng.uniform(-260, -80)]
+                               for _ in range(6)]
+            for shard in self.shards:
+                shard[0] += shard[2] * dt
+                shard[1] += shard[3] * dt
+                shard[3] += 500 * dt
+            if self.shatter_time >= 1.6:
+                self.phase = "gameover"
+
+        if self.phase == "gameover":
+            self.shatter_time += dt
+
+    def _update_bullets(self, dt, keys):
+        move = _move(keys)
+        hits, grazes = self.wave.update(dt, move)
+        if grazes:
+            self.fight.graze(grazes)
+        for hit in hits:
+            hurt = self.fight.hit(hit.source, hit.target)
+            self._hurt_popups(hurt)
+            if self.fight.outcome() == "lost":
+                self._end("lost")
+                return
+        if self.wave.done:
+            self._end_bullets()
+
+    def _hurt_popups(self, hurt):
+        for member, damage in hurt:
+            x, y = self._member_spot(member)
+            self.popups.append([str(damage), x, y - 80, RED, 1.0])
+        if hurt:
+            self._sound("hurt")
+
+    def _after_strike(self):
+        line = self.defeat_line
+        self.defeat_line = None
+        if line:
+            self._messages([line], self._start_fights)
+        else:
+            self._start_fights()
+
+    def _accuracy(self):
+        """0 to 1: how close to the mark the line was when Z was pressed."""
+        x = self._bar_x()
+        return max(0.0, 1.0 - abs(x - TARGET_X) / 260)
+
+    def _bar_x(self):
+        return BAR.right - 20 - (BAR.width - 40) * min(1.0, self.bar)
+
+    def _sound(self, name):
+        if self.audio is not None:
+            self.audio.play_sfx(name)
+
+    # --- Drawing ---
+
+    def draw(self, surface):
+        if not self.active and self.phase != "done":
+            return
+        if self.phase in ("shatter", "gameover"):
+            self._draw_game_over(surface)
+            return
+        self._draw_background(surface)
+        self._draw_party(surface)
+        self._draw_foes(surface)
+        self._draw_tp(surface)
+        self._draw_status(surface)
+        phase = self.phase
+        if phase == "bullets":
+            self._draw_bullets(surface)
+        if phase == "talk":
+            self._draw_bubbles(surface)
+        if phase == "choose":
+            self._draw_menu(surface)
+        elif phase == "fight":
+            self._draw_bar(surface)
+        elif phase == "messages":
+            self.box.draw(surface)
+        for text, x, y, color, left in self.popups:
+            label = self.font.render(text, True, color)
+            surface.blit(label, label.get_rect(center=(round(x), round(y))))
+
+    def _draw_background(self, surface):
+        if self.background is not None:
+            surface.blit(self.background, (0, 0))
+            return
+        surface.fill((10, 4, 22))
+        shift = int(self.time * 18) % 40
+        for x in range(-40 + shift, self.size[0], 40):
+            surface.fill((48, 22, 72), (x, 0, 2, 380))
+        for y in range(-40 + shift, 380, 40):
+            surface.fill((48, 22, 72), (0, y, self.size[0], 2))
+        surface.fill((0, 0, 0), (0, 380, self.size[0], self.size[1] - 380))
+
+    def _member_spot(self, member):
+        index = self.fight.party.index(member)
+        return 230 - index * 30, 170 + index * 95
+
+    # --- For chat (chatui.Chat.enter_battle) ---
+
+    @property
+    def chat_free(self):
+        """Whether chat boxes may take the place of the flavor line: only on the main
+        command row (not in a list, the battle's own lines, the timing bar or an attack)."""
+        return self.active and self.phase == "choose" and self.mode == "commands"
+
+    def heads(self, you):
+        """{player id: (x, y)}: the top of each player's sprite here, for chat bubbles
+        (you, and in co-op the others in the battle)."""
+        heads = {}
+        for member in self.fight.party if self.active else ():
+            if member.player and not member.left and (not member.remote or member.pid is not None):
+                x, y = self._member_spot(member)
+                sheet = member.sheet or placeholder_sheet()
+                heads[member.pid if member.remote else you] = \
+                    (x, y - sheet.frame("idle", FACE_RIGHT, self.time).origin[1] * 3 - 4)
+        return heads
+
+    def _foe_spot(self, foe):
+        count = len(self.fight.foes)
+        top = 200 - (count - 1) * 55
+        return 1030 + (foe.index % 2) * 40, top + foe.index * 110
+
+    def _draw_party(self, surface):
+        for member in self.fight.party:
+            x, y = self._member_spot(member)
+            sheet = member.sheet or placeholder_sheet()
+            frame = sheet.frame("idle", FACE_RIGHT, self.time)
+            image = pygame.transform.scale(frame.image, (frame.image.get_width() * 3, frame.image.get_height() * 3))
+            if member.down:
+                image.set_alpha(110)
+            ox, oy = frame.origin
+            surface.blit(image, (x - ox * 3, y - oy * 3))
+
+    def _draw_foes(self, surface):
+        for foe in self.fight.foes:
+            fade = self.fade.get(foe.index, 1.0) if foe.gone else 1.0
+            if fade <= 0:
+                continue
+            sheet = self._foe_sheet(foe)
+            animation = ("spared" if foe.spared else "defeated" if foe.defeated
+                         else "hurt" if foe.index in self.hurt
+                         else "attack" if self.phase in ("talk", "bullets") else "idle")
+            if not sheet.has(animation):
+                animation = "idle"
+            frame = sheet.frame(animation, "left", self.time)
+            scale = foe.enemy.scale
+            image = pygame.transform.scale(frame.image, (frame.image.get_width() * scale,
+                                                         frame.image.get_height() * scale))
+            x, y = self._foe_spot(foe)
+            if foe.index in self.hurt:
+                x += round(math.sin(self.time * 60) * 4)
+            if foe.gone:
+                image.set_alpha(round(255 * fade))
+                x += round((1 - fade) * (60 if foe.spared else 0))
+            ox, oy = frame.origin
+            surface.blit(image, (x - ox * scale, y - oy * scale))
+
+    def _foe_sheet(self, foe):
+        if not hasattr(foe, "sheet"):
+            sheet = None
+            if self.world is not None and foe.enemy.sprite:
+                sheet, _problems = self.world.sheet(foe.enemy.sprite)
+            foe.sheet = sheet or placeholder_sheet()
+        return foe.sheet
+
+    def _draw_tp(self, surface):
+        rect = pygame.Rect(30, 70, 26, 290)
+        pygame.draw.rect(surface, (0, 0, 0), rect)
+        pygame.draw.rect(surface, WHITE, rect, width=2)
+        filled = round((rect.height - 4) * self.fight.tp / TP_MAX)
+        if filled:
+            surface.fill(ORANGE, (rect.x + 2, rect.bottom - 2 - filled, rect.width - 4, filled))
+        label = self.small.render("TP", True, WHITE)
+        surface.blit(label, label.get_rect(midbottom=(rect.centerx, rect.top - 4)))
+        value = self.small.render(f"{self.fight.tp}%", True, ORANGE if self.fight.tp < TP_MAX else YELLOW)
+        surface.blit(value, value.get_rect(midtop=(rect.centerx + 10, rect.bottom + 4)))
+
+    def _draw_status(self, surface):
+        party = self.fight.party
+        width = 300
+        start = (self.size[0] - (width * len(party) + 16 * (len(party) - 1))) // 2
+        for i, member in enumerate(party):
+            rect = pygame.Rect(start + i * (width + 16), 386, width, 46)
+            active = self.phase == "choose" and i == self.member
+            pygame.draw.rect(surface, (0, 0, 0), rect)
+            pygame.draw.rect(surface, YELLOW if active else GREY, rect, width=2)
+            name = self.small.render(member.name, True, YELLOW if active else WHITE)
+            surface.blit(name, (rect.x + 10, rect.y + 8))
+            bar = pygame.Rect(rect.x + 130, rect.y + 12, 90, 20)
+            surface.fill(HP_BG, bar)
+            fill = round(bar.width * max(0, member.hp) / member.max_hp)
+            surface.fill((255, 255, 0) if not member.down else RED, (bar.x, bar.y, fill, bar.height))
+            text = "DOWN" if member.down else f"{member.hp}/{member.max_hp}"
+            value = self.small.render(text, True, RED if member.down else WHITE)
+            surface.blit(value, (bar.right + 8, rect.y + 8))
+
+    def _draw_menu(self, surface):
+        rect = self.box.bottom_rect
+        surface.blit(self.menu_back, rect)
+        if self.mode == "commands":
+            self._draw_commands(surface)
+            text = fit_text(self.font, self.flavor, rect.width - 80)
+            surface.blit(self.font.render(text, True, WHITE), (rect.x + 40, rect.y + 30))
+            return
+        options = self._options()
+        columns = 2 if self.mode in ("act", "spell", "item") else 1
+        col_w = (rect.width - 120) // columns
+        for i, (label, detail, enabled) in enumerate(options[:12]):
+            col, row = (i % columns, i // columns) if columns == 2 else (0, i)
+            x = rect.x + 70 + col * col_w
+            y = rect.y + 26 + row * (self.font.get_height() + 6)
+            color = WHITE if enabled else DISABLED
+            surface.blit(self.font.render(label, True, color), (x, y))
+            if detail:
+                d = self.small.render(detail, True, GREY if enabled else DISABLED)
+                surface.blit(d, (x + (col_w - 40 if columns == 2 else 400) - d.get_width(), y + 6))
+            if i == self.cursor:
+                _heart(surface, x - 34, y + 8)
+        if self.mode in ("enemy", "act_enemy", "spare_target", "spell_enemy"):
+            for i, foe in enumerate(self.fight.foes_left[:len(options)]):
+                y = rect.y + 26 + i * (self.font.get_height() + 6)
+                if foe.sparable:   # sparable names show yellow, as in Deltarune
+                    surface.blit(self.font.render(foe.name, True, YELLOW), (rect.x + 70, y))
+        if self.mode == "spell" and self.cursor < len(self.fight.party[self.member].spells):
+            spell = SPELLS[self.fight.party[self.member].spells[self.cursor]]
+            note = self.small.render(spell.description, True, GREY)
+            surface.blit(note, (rect.x + 70, rect.bottom - 40))
+
+    def _draw_commands(self, surface):
+        width, gap = 168, 14
+        total = len(self.commands) * width + (len(self.commands) - 1) * gap
+        x = (self.size[0] - total) // 2
+        for i, (name, enabled) in enumerate(self.commands):
+            rect = pygame.Rect(x + i * (width + gap), 442, width, 48)
+            selected = i == self.cursor
+            color = ORANGE if selected and enabled else (WHITE if enabled else DISABLED)
+            pygame.draw.rect(surface, (0, 0, 0), rect)
+            pygame.draw.rect(surface, color, rect, width=3 if selected else 2)
+            label = self.font.render(name, True, color)
+            surface.blit(label, label.get_rect(center=(rect.centerx + (8 if selected else 0), rect.centery)))
+            if selected:
+                _heart(surface, rect.x + 10, rect.centery - 7)
+
+    def _draw_bar(self, surface):
+        rect = self.box.bottom_rect
+        surface.blit(self.menu_back, rect)
+        who = self.small.render(f"{self.striker.name} attacks {self.target.name}: press Z on the mark",
+                                True, GREY)
+        surface.blit(who, (BAR.x, BAR.y - 40))
+        pygame.draw.rect(surface, (0, 0, 0), BAR)
+        pygame.draw.rect(surface, WHITE, BAR, width=2)
+        surface.fill((60, 60, 60), (BAR.x + 40, BAR.y + 8, BAR.width - 80, BAR.height - 16))
+        surface.fill(GREEN, (TARGET_X - 6, BAR.y + 4, 12, BAR.height - 8))
+        if not self.struck:
+            x = round(self._bar_x())
+            surface.fill(WHITE, (x - 3, BAR.y - 6, 6, BAR.height + 12))
+
+    def _draw_bubbles(self, surface):
+        for foe, text in self.bubbles:
+            x, y = self._foe_spot(foe)
+            label = self.small.render(text, True, (0, 0, 0))
+            rect = label.get_rect(midright=(x - 70, y - 80)).inflate(24, 16)
+            pygame.draw.rect(surface, WHITE, rect)
+            pygame.draw.polygon(surface, WHITE, [(rect.right - 2, rect.centery - 8), (rect.right - 2, rect.centery + 8),
+                                                 (rect.right + 16, rect.centery)])
+            surface.blit(label, label.get_rect(center=rect.center))
+
+    def _draw_bullets(self, surface):
+        left, top, width, height = self.wave.box
+        pygame.draw.rect(surface, (0, 0, 0), (left, top, width, height))
+        pygame.draw.rect(surface, WHITE, (left - 4, top - 4, width + 8, height + 8), width=4)
+        for b in self.wave.bullets:
+            if left - b.r <= b.x <= left + width + b.r and top - b.r <= b.y <= top + height + b.r:
+                image = self._bullet_image(b.image) if b.image else None
+                if image is not None:
+                    surface.blit(image, image.get_rect(center=(round(b.x), round(b.y))))
+                else:
+                    pygame.draw.circle(surface, b.color, (round(b.x), round(b.y)), round(b.r))
+        soul = self.wave.soul
+        if soul.invincible <= 0 or int(soul.invincible * 12) % 2 == 0:
+            _heart(surface, round(soul.x) - 7, round(soul.y) - 7)
+
+    def _bullet_image(self, name):
+        """A world's bullets/<name>.png, twice its size (None if it can't be loaded)."""
+        cache = self.bullet_images
+        if name not in cache:
+            cache[name] = None
+            if self.world is not None:
+                try:
+                    image = pygame.image.load(str(self.world.root / "bullets" / f"{name}.png"))
+                    cache[name] = pygame.transform.scale(image, (image.get_width() * 2, image.get_height() * 2))
+                except (pygame.error, OSError) as err:
+                    print(f"[battle] bullet image {name}: {err}")
+        return cache[name]
+
+    def _draw_game_over(self, surface):
+        surface.fill((0, 0, 0))
+        x, y = self.heart_at
+        t = self.shatter_time
+        if self.phase == "shatter":
+            if t < 0.6:
+                _heart(surface, round(x) - 7, round(y) - 7)
+            else:
+                for shard in self.shards:
+                    surface.fill(HEART_RED, (round(shard[0]), round(shard[1]), 5, 5))
+                if t < 0.9:   # the broken heart, a moment before it falls apart
+                    _heart(surface, round(x) - 11, round(y) - 7, left_only=True)
+                    _heart(surface, round(x) - 3, round(y) - 7, right_only=True)
+            return
+        if self.big is None:
+            self.big = pygame.transform.scale(self.font.render("GAME OVER", True, WHITE),
+                                              (self.font.size("GAME OVER")[0] * 3, self.font.get_height() * 3))
+        alpha = min(255, round(255 * max(0.0, t - 1.6)))
+        title = self.big.copy()
+        title.set_alpha(alpha)
+        surface.blit(title, title.get_rect(center=(self.size[0] // 2, 230)))
+        if t >= 2.6:
+            for i, label in enumerate(("Respawn", "Title Screen")):
+                selected = i == self.choice_index
+                text = self.font.render(label, True, YELLOW if selected else WHITE)
+                rect = text.get_rect(center=(self.size[0] // 2 + (i * 2 - 1) * 200, 460))
+                surface.blit(text, rect)
+                if selected:
+                    _heart(surface, rect.x - 32, rect.centery - 7)
+
+
+def _held(keys, group):
+    return 1 if any(keys[k] for k in group) else 0
+
+
+def _move(keys):
+    """(dx, dy) for the soul from the arrow keys (or WASD)."""
+    return (_held(keys, RIGHT) - _held(keys, LEFT), _held(keys, DOWN) - _held(keys, UP))
+
+
+def _heart(surface, x, y, size=3, left_only=False, right_only=False, color=HEART_RED):
+    for row, pattern in enumerate(HEART):
+        for col, cell in enumerate(pattern):
+            if cell != "X" or (left_only and col > 2) or (right_only and col < 2):
+                continue
+            surface.fill(color, (x + col * size, y + row * size, size, size))

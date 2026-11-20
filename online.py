@@ -1,0 +1,277 @@
+"""Being in a world on a server: keeps the overworld and the server in step.
+
+    session = OnlineSession(client, overworld, resolve_look, report)
+    every frame:  session.update(dt);  if session.lost: ...back to the title
+    session.save(progress);  session.leave()
+
+It tells the server which room you're in and where you walk (a few times a second, and
+at once when you stop, turn or a script moves you), and shows everyone else in your
+room as the server reports them. Your progress is saved on the server. Chat lines are
+kept for the game to show (take_chat) and sent with send_chat (chat.py, chatui.py).
+Your staff role is in .role (can(permission) checks it); staff get .staff_info for the
+Players screen, and send_mod / send_rules act on the server (moderation.py).
+"""
+import time
+
+from serverrules import parse_rules
+from sharing import ShareError
+
+SEND_EVERY = 0.1   # seconds between position updates while moving
+LEAVE_WAIT = 2.0   # seconds to wait, when leaving, for the server to confirm the last save
+RETRY_SAVE = 0.3   # a save the server found too soon after the last is sent again after this
+
+
+class OnlineSession:
+    def __init__(self, client, overworld, resolve_look, report=print, server=None, exchange=None,
+                 on_content=None):
+        """client: a joined netclient.NetClient. resolve_look(look) -> sprites.Sheet for
+        another player's {"name", "fp"}. server: the Server, when you're the host.
+
+        The server's rules (serverrules.py) are in .rules; when they change, needs_agree
+        turns on and the game shows them (agree() answers). Items and stats follow them
+        at once.
+
+        exchange: a sharing.Exchange, to send our own look, voice and portraits when the
+        server asks, and fetch other players' ones we don't have. on_content(kind, fp)
+        runs when something new arrives (so its look can be shown)."""
+        self.client = client
+        self.overworld = overworld
+        self.resolve_look = resolve_look
+        self.report = report
+        self.server = server
+        welcome = client.welcome
+        self.you = welcome.get("you")
+        self.server_info = welcome.get("server") or {}
+        self.roster = list(welcome.get("players") or [])
+        self.room_sent = None
+        self.sent = None
+        self.since_send = 0.0
+        self.lost = None      # why the connection ended, once it has
+        self.exchange = exchange
+        self.on_content = on_content
+        self.looks = {}       # other players' looks, by id (to show them once they arrive)
+        self.portraits = {}   # other players' portraits ({"fp", "faces"}), by id
+        self.chat = []        # chat messages for the game to show (take_chat)
+        self.coop = []        # co-op battle messages (take_coop; battlerelay.py has them all)
+        wear = welcome.get("wear") if isinstance(welcome.get("wear"), dict) else {}
+        self.portraits_ok = wear.get("portraits") is True   # others may see your portraits
+        self.role = welcome.get("role") if welcome.get("role") in ("owner", "admin", "moderator") else None
+        self.permissions = {str(p) for p in _list(welcome.get("can"))}
+        self.staff_info = None     # the latest lists for staff (moderation.Moderation.staff_info)
+        self.staff_changed = 0     # counts staff_info arrivals (the Players screen refreshes)
+        self.sent_rules = None     # the version of rules this admin sent (agreed to already)
+        self.rules, _problems = parse_rules(welcome.get("rules"), overworld.world)
+        self.version = welcome.get("version")
+        self.needs_agree = False   # new rules to agree to (the game shows them when it can)
+        self.rules_note = None     # why they're shown ("The rules have changed." ...)
+        overworld.state.limit(self.rules.limits(overworld.world, report))
+        self.unconfirmed = 0  # saves sent that the server hasn't answered yet
+        self.last_save = None  # the latest progress sent, to send again if it was too soon
+        self.retry_at = None
+
+    @property
+    def others_online(self):
+        return [p for p in self.roster if p.get("id") != self.you]
+
+    def status_lines(self):
+        """How others reach this server, for the PARTY tab: the host's join code and
+        router port, or (joined by code) the code to pass on."""
+        if self.server is not None:
+            return self.server.status_lines()
+        code = self.server_info.get("code")
+        return [f"Join code {code}"] if isinstance(code, str) and len(code) <= 8 else []
+
+    def update(self, dt):
+        if self.lost:
+            return
+        for message in self.client.poll():
+            self._handle(message)
+        if not self.client.active:
+            self.lost = self.client.error or "Lost the connection to the server."
+            return
+        self._send_position(dt)
+        self._retry_save()
+
+    def _retry_save(self):
+        if self.retry_at is not None and time.monotonic() >= self.retry_at:
+            self.retry_at = None
+            self.save(self.last_save)
+
+    def _send_position(self, dt):
+        ow, p = self.overworld, self.overworld.player
+        room, x, y, facing = ow.snapshot()
+        if room != self.room_sent:
+            self.client.send({"t": "enter", "room": room, "x": x, "y": y, "facing": facing})
+            self.room_sent = room
+            self.sent = (x, y, facing, False, False, None)
+            ow.jumped = False
+            return
+        self.since_send += dt
+        motion = (x, y, facing, p.walking, p.running, p.action)
+        if motion == self.sent:
+            return
+        stopped = self.sent is not None and self.sent[3] and not p.walking
+        turned = self.sent is not None and self.sent[2] != facing
+        if self.since_send >= SEND_EVERY or ow.jumped or stopped or turned:
+            self.client.send({"t": "move", "x": x, "y": y, "facing": facing, "walking": p.walking,
+                              "running": p.running, "action": p.action, "jump": ow.jumped})
+            ow.jumped = False
+            self.sent = motion
+            self.since_send = 0.0
+
+    def _handle(self, message):
+        kind, ow = message["t"], self.overworld
+        if kind == "room":
+            if message.get("room") == ow.room.id:
+                players = [data for data in _list(message.get("players")) if isinstance(data, dict)]
+                for data in players:
+                    self._learn(data)
+                ow.set_others([(data, self.resolve_look(data.get("look"))) for data in players])
+        elif kind == "appear":
+            data = message.get("player")
+            if isinstance(data, dict):
+                self._learn(data)
+                ow.add_other(data, self.resolve_look(data.get("look")))
+        elif kind == "vanish":
+            ow.remove_other(message.get("id"))
+        elif kind == "coop":
+            self.coop.append(message)   # (co-op battles: main.py and coop.py deal with them)
+        elif kind == "status":
+            other = ow.others.get(message.get("id"))
+            if other is not None:
+                other.battle = message.get("battle") is True
+        elif kind == "moves":
+            for data in _list(message.get("players")):
+                if isinstance(data, dict):
+                    ow.move_other(data)
+        elif kind == "correct":
+            x, y = message.get("x"), message.get("y")
+            if message.get("room") == ow.room.id and isinstance(x, (int, float)) and isinstance(y, (int, float)):
+                ow.player.x, ow.player.y = float(x), float(y)
+                self.sent = None
+        elif kind == "roster":
+            self.roster = [p for p in _list(message.get("players")) if isinstance(p, dict)]
+        elif kind == "rules":
+            self.rules, _problems = parse_rules(message.get("rules"), ow.world)
+            self.version = message.get("version")
+            ow.state.limit(self.rules.limits(ow.world, self.report))
+            if message.get("agreed") is False:
+                if self.server is not None or self.version == self.sent_rules:   # you wrote them
+                    self.agree()
+                else:
+                    self.needs_agree = True
+                    self.rules_note = "The rules have changed. Read them, then agree to keep playing."
+        elif kind in ("chat", "chat_history"):
+            self.chat = (self.chat + [message])[-200:]
+        elif kind == "role":
+            self.role = message.get("role") if message.get("role") in ("owner", "admin", "moderator") else None
+            self.permissions = {str(p) for p in _list(message.get("can"))}
+            if self.role is None:
+                self.staff_info = None
+            self.staff_changed += 1
+        elif kind == "staff_info":
+            self.staff_info = message
+            self.staff_changed += 1
+        elif kind == "wear":
+            self.portraits_ok = isinstance(message.get("portraits"), dict)
+            if isinstance(message.get("look"), dict):
+                ow.player.sprite = self.resolve_look(message["look"])
+            reasons = message.get("reasons")
+            if isinstance(reasons, list) and reasons:
+                self.report(" ".join(str(r) for r in reasons)[:300])
+        elif kind == "want" and self.exchange is not None:   # the server lacks our own things
+            for item in _list(message.get("items")):
+                if isinstance(item, list) and len(item) == 2:
+                    content = self.exchange.pack_own(item[0], item[1])
+                    self.client.send(content or {"t": "cant_share", "kind": item[0], "fp": item[1]})
+        elif kind == "content" and self.exchange is not None:
+            try:
+                fingerprint = self.exchange.store.add(message)
+            except ShareError:
+                return
+            if self.on_content is not None:
+                self.on_content(message.get("kind"), fingerprint)
+            if message.get("kind") == "look":
+                for player_id, look in self.looks.items():
+                    if isinstance(look, dict) and look.get("fp") == fingerprint and player_id in ow.others:
+                        ow.others[player_id].sheet = self.resolve_look(look)
+        elif kind == "saved":
+            self.unconfirmed = max(0, self.unconfirmed - 1)
+            error = str(message.get("error", "The server couldn't save."))
+            if message.get("ok"):
+                return
+            if "too often" in error:   # saved twice in a moment: send the newest again soon
+                if self.retry_at is None:
+                    self.retry_at = time.monotonic() + RETRY_SAVE
+            else:
+                self.report(error[:200])
+
+    def _learn(self, data):
+        """Note another player's look and portraits; ask for any we don't have yet."""
+        self.looks[data.get("id")] = data.get("look")
+        self.portraits[data.get("id")] = data.get("portraits")
+        if self.exchange is not None:
+            for kind, fingerprint in self.exchange.to_fetch(data):
+                self.client.send({"t": "fetch", "kind": kind, "fp": fingerprint})
+
+    def send_chat(self, text, ooc=False, face=None):
+        """A line typed into the chat box, as typed (the server works out what it is)."""
+        self.client.send({"t": "chat", "text": text, "ooc": bool(ooc), "face": face})
+
+    def send_status(self, battle):
+        """Tell the server (and so the room) you're in a battle, or out of it."""
+        self.client.send({"t": "status", "battle": bool(battle)})
+
+    def send_coop(self, action, **fields):
+        """A co-op battle message (battlerelay.py): open, join, answer, send, tell, share, end, leave."""
+        self.client.send(dict({"t": "coop", "do": action}, **fields))
+
+    def take_coop(self):
+        messages, self.coop = self.coop, []
+        return messages
+
+    def can(self, permission):
+        return permission in self.permissions
+
+    def send_mod(self, action, **fields):
+        """A staff action or a report, from the Players screen (moderation.py)."""
+        self.client.send(dict(fields, t="mod", action=action))
+
+    def send_rules(self, rules):
+        """New rules from an admin's Rules screen (a serverrules.ServerRules)."""
+        self.client.send({"t": "set_rules", "rules": rules.to_dict()})
+        self.sent_rules = rules.version
+
+    def take_chat(self):
+        """The chat messages that came since the last call."""
+        messages, self.chat = self.chat, []
+        return messages
+
+    def agree(self):
+        """Agree to the rules now in force; you can move again."""
+        self.client.send({"t": "agree", "version": self.version})
+        self.needs_agree = False
+        self.room_sent = None   # say where you are again (moves were ignored meanwhile)
+
+    def save(self, progress):
+        """Send a saves.Progress to the server."""
+        self.client.send({"t": "save", "room": progress.room, "x": progress.x, "y": progress.y,
+                          "facing": progress.facing, "state": progress.state,
+                          "play_time": round(progress.play_time, 1)})
+        self.last_save = progress
+        self.unconfirmed += 1
+
+    def leave(self):
+        """Hang up, after (briefly) waiting for the server to confirm the last save."""
+        end = time.monotonic() + LEAVE_WAIT
+        while ((self.unconfirmed or self.retry_at is not None) and self.client.active
+               and time.monotonic() < end):
+            for message in self.client.poll():
+                self._handle(message)
+            self._retry_save()
+            time.sleep(0.01)
+        self.client.close(say_bye=True)
+
+
+def _list(value):
+    return value if isinstance(value, list) else []

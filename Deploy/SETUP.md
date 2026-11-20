@@ -1,0 +1,165 @@
+# Running the master server and relay
+
+The master server gives hosts a join code, keeps the public list of games, and helps a
+player and a host connect. The relay carries a game's traffic when the players' routers
+block a direct connection. Both are small Python programs. They need no pygame and no
+extra packages, and they can run on any Linux machine that people can reach from the
+internet. A cloud VM is the usual choice.
+
+The game works without them: players can still join on their own network or by typing an
+address. Until a master server is set in the game's Settings, join codes and the online
+list stay hidden.
+
+## What you need
+
+- A Linux VM with a public IP address (or a domain name pointing at it)
+- Python 3.10 or newer. Check with `python3 --version`. Ubuntu 22.04 and later already
+  have it.
+- Two TCP ports open to the internet: 7780 for the master and 7781 for the relay
+
+## 1. Copy the files
+
+On the VM, make a folder and a user for the programs:
+
+```
+sudo mkdir -p /opt/linked-reality
+sudo useradd --system --home /opt/linked-reality --shell /usr/sbin/nologin linkedreality
+```
+
+Copy these files from the game folder into `/opt/linked-reality`, for example with
+`scp` or WinSCP:
+
+- `master.py`
+- `relay.py`
+- `netproto.py`
+- `ed25519.py`
+- `Deploy/services.json`
+
+Then make the user their owner:
+
+```
+sudo chown -R linkedreality: /opt/linked-reality
+```
+
+## 2. Set the budget
+
+`services.json` holds every setting. The defaults suit a VM with 1 TB of outbound
+traffic a month:
+
+| Setting | Default | What it does |
+| --- | --- | --- |
+| `relay.monthly_cap_gb` | 800 | Traffic the relay may send each calendar month (UTC). Leaves 200 GB of the 1 TB spare. |
+| `relay.stop_new_at_percent` | 95 | Past this share of the cap, new relay sessions are refused with a message. Sessions already open keep going. |
+| `relay.session_kb_per_s` | 32 | The fastest one player's session may go, each way. Normal play needs a few KB/s. |
+| `relay.host_kb_per_s` | 256 | The fastest all of one host's relayed players may go together. |
+| `relay.max_sessions` | 400 | Relayed players at once, across all games. |
+| `relay.sessions_per_host` | 32 | Relayed players at once in one game. |
+| `master.relay_address` | (empty) | Where players find the relay. Empty means "the same address as the master". |
+| `master.relay_port` | 7781 | Set it to `0` to run without a relay. |
+| `master.probe` | true | The master checks whether hosts can be reached directly, so it only uses hole punching or the relay when it has to. |
+
+At 100% of the cap the relay closes open sessions too, so it never goes far past the cap.
+Hole punching and direct connections never use the VM's traffic, only the relay does.
+
+A rough guide: a player in a busy room uses about 3–5 KB/s through the relay. 800 GB a
+month allows about 300 KB/s on average, so roughly 60–100 relayed players at any moment,
+all month long.
+
+## 3. Make the shared secret
+
+The master and relay share a secret, so nobody else can use your relay. Make it once:
+
+```
+cd /opt/linked-reality
+sudo -u linkedreality python3 relay.py --status
+```
+
+This creates `relay_secret.txt`. Keep it private. If you ever run the relay on a
+different machine from the master, copy this file there too.
+
+## 4. Open the ports
+
+On the VM itself (Ubuntu's firewall):
+
+```
+sudo ufw allow 7780/tcp
+sudo ufw allow 7781/tcp
+```
+
+Also open TCP 7780 and 7781 in your cloud provider's firewall. Providers call it a
+"security group", "firewall rules" or "network rules".
+
+## 5. Start them as services
+
+The service files start both programs at boot and restart them if they crash:
+
+```
+sudo cp linked-reality-master.service linked-reality-relay.service /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl enable --now linked-reality-master linked-reality-relay
+```
+
+Check that they're running:
+
+```
+systemctl status linked-reality-master linked-reality-relay
+journalctl -u linked-reality-relay -f          # live log (Ctrl+C to stop watching)
+sudo -u linkedreality python3 /opt/linked-reality/relay.py --status --config /opt/linked-reality/services.json
+```
+
+## 6. Point the game at it
+
+In the game, open **Settings → Master server** and type the VM's address, such as
+`203.0.113.7` or `master.example.com`. Add `:port` only if you changed it from 7780.
+Everyone who wants to use join codes needs the same setting.
+
+## Changing settings, updating, stopping
+
+- After editing `services.json`: `sudo systemctl restart linked-reality-master linked-reality-relay`
+- To update, copy the new `.py` files over and restart the same way.
+- To stop for good: `sudo systemctl disable --now linked-reality-master linked-reality-relay`
+
+## Optional: a world that's always online
+
+A world server can run on the VM too, with no window. It needs the whole game folder and
+pygame:
+
+```
+sudo -u linkedreality python3 -m venv /opt/linked-reality/venv
+sudo -u linkedreality /opt/linked-reality/venv/bin/pip install pygame
+# copy the game folder to /opt/linked-reality/game, then:
+sudo cp linked-reality-world.service /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl enable --now linked-reality-world
+```
+
+Edit the `ExecStart` line in `linked-reality-world.service` to pick the world (`--world`)
+and name (`--name`). Its rules live in `rules.json` in its data folder
+(`/opt/linked-reality/world-data`): the written rules players agree to, which looks and
+voices are allowed, which items count and how stats behave. The format is described at
+the top of `serverrules.py`. You can also make the file in the game: host the same world,
+press **Rules** on the Host screen, save, and copy `UserData/servers/<world>/rules.json`
+over. With `"editing": false` in it, the rules can only be changed in the file. Open its port too (7777 by default: `sudo ufw allow 7777/tcp`, plus
+the provider's firewall). Players then reach it directly, so it uses no relay traffic.
+
+To be its owner (staff with every power), copy your player ID in the game
+(**Settings > Copy my player ID**) and put it in `staff.json` in the data folder, which is
+made empty the first time the server starts:
+
+```
+{"owner": ["your player id"], "staff": {}}
+```
+
+Then restart it (`sudo systemctl restart linked-reality-world`). Adding `--owner <id>` to
+`ExecStart` works too. Owners make admins and moderators in the game (**Pause > Players**,
+or `/role Name admin`). Bans, mutes, reports and the admin log are kept in the same folder
+(`bans.json`, `mutes.json`, `reports.jsonl`, `adminlog.jsonl`), and the server prints each
+staff action in its log (`journalctl -u linked-reality-world`).
+
+## Good to know
+
+- Connections aren't encrypted yet, and the relay could in principle read the game traffic
+  passing through it. Players are warned not to share passwords or personal information.
+- The master only sees introductions: game names, worlds, player counts and addresses.
+  It never sees the game itself.
+- Usage is kept in `relay_usage.json` and resets at the start of each month (UTC).

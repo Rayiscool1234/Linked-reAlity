@@ -1,0 +1,17 @@
+{
+    "name": "Bounce",
+    "duration": 6,
+    "spawners": [
+        {
+            "start": 0.3,
+            "every": 1.8,
+            "from": "random",
+            "away": 70,
+            "aim": "random",
+            "speed": 135,
+            "bounce": true,
+            "life": 4,
+            "size": 8
+        }
+    ]
+}

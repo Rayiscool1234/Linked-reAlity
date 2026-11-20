@@ -1,0 +1,44 @@
+{
+    "name": "Slime",
+    "sprite": "slime",
+    "scale": 4,
+    "hp": 30,
+    "attack": 4,
+    "defense": 0,
+    "exp": 6,
+    "money": 8,
+    "attacks": [
+        "rain",
+        "bounce",
+        {
+            "pattern": "slime_storm",
+            "below": 50
+        }
+    ],
+    "intro": "* A slime wobbles up to you!",
+    "flavor": [
+        "* The slime jiggles happily.",
+        "* Smells like lime.",
+        "* The slime is practicing its bounce."
+    ],
+    "lines": [
+        "Blub!",
+        "Glorp?",
+        "Boing!"
+    ],
+    "check": "* SLIME - AT 4 DF 0\n* It just wants to play.",
+    "acts": [
+        {
+            "name": "Pat",
+            "text": "* You pat the slime. It giggles.",
+            "mercy": 50
+        },
+        {
+            "name": "Bounce",
+            "text": "* You bounce along with it. It loves that!",
+            "mercy": 100
+        }
+    ],
+    "spared": "* The slime bounces away happily.",
+    "defeated": "* The slime melted into a puddle."
+}

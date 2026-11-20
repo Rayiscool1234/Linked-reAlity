@@ -1,0 +1,10 @@
+{
+    "format_version": 1,
+    "id": "sandbox",
+    "name": "Sandbox",
+    "author": "Linked Reality",
+    "version": "1.0",
+    "description": "A tiny test world: three rooms joined by warps. Loaded by the secret dev button.",
+    "start_room": "entrance",
+    "start_spawn": "start"
+}

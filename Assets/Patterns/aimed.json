@@ -1,0 +1,14 @@
+{
+    "name": "Aimed shots",
+    "duration": 6,
+    "spawners": [
+        {
+            "start": 0.3,
+            "every": 0.55,
+            "from": "edges",
+            "aim": "soul",
+            "speed": 165,
+            "size": 5
+        }
+    ]
+}

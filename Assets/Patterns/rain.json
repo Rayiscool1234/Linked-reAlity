@@ -1,0 +1,14 @@
+{
+    "name": "Rain",
+    "duration": 6,
+    "spawners": [
+        {
+            "start": 0.3,
+            "every": 0.28,
+            "from": "top",
+            "jitter": 6,
+            "speed": 150,
+            "size": 6
+        }
+    ]
+}

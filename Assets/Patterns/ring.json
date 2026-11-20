@@ -1,0 +1,17 @@
+{
+    "name": "Ring",
+    "duration": 6,
+    "spawners": [
+        {
+            "start": 0.3,
+            "every": 1.6,
+            "from": "soul",
+            "radius": 150,
+            "count": 10,
+            "gap": 1,
+            "speed": 120,
+            "life": 2.5,
+            "size": 6
+        }
+    ]
+}

@@ -1,0 +1,20 @@
+[Unit]
+Description=Linked Reality relay (passes game traffic when routers block a direct connection)
+After=network-online.target linked-reality-master.service
+Wants=network-online.target
+
+[Service]
+User=linkedreality
+WorkingDirectory=/opt/linked-reality
+ExecStart=/usr/bin/python3 /opt/linked-reality/relay.py --config /opt/linked-reality/services.json
+Environment=PYTHONUNBUFFERED=1
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ReadWritePaths=/opt/linked-reality
+
+[Install]
+WantedBy=multi-user.target

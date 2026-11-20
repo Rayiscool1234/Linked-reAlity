@@ -1,0 +1,45 @@
+{
+    "name": "Training Dummy",
+    "frame_size": [
+        26,
+        40
+    ],
+    "animations": {
+        "idle": {
+            "frames": [
+                [
+                    0,
+                    0
+                ]
+            ],
+            "fps": 1
+        },
+        "hurt": {
+            "frames": [
+                [
+                    1,
+                    0
+                ]
+            ],
+            "fps": 6
+        },
+        "spared": {
+            "frames": [
+                [
+                    2,
+                    0
+                ]
+            ],
+            "fps": 6
+        },
+        "defeated": {
+            "frames": [
+                [
+                    3,
+                    0
+                ]
+            ],
+            "fps": 6
+        }
+    }
+}

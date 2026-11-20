@@ -1,0 +1,1025 @@
+"""The game server: runs one world for everyone connected to it.
+
+Hosting from the game runs this in the background. On a computer of its own (no window
+needed):
+
+    python server.py --world sandbox
+    python server.py --world sandbox --port 7777 --name "Ray's server" --max 16 --data server_data
+    python server.py --world sandbox --master master.example.com --listed
+
+It needs pygame installed (for reading worlds) but no screen. With --master it checks in
+with a master server (master.py), which gives it a join code and, with --listed, puts it
+on the public list; --upnp asks the router to open the port (see upnp.py).
+
+The world must be installed there too (Worlds/ or UserData/worlds/). Progress is kept
+in the data folder: progress/<player id>/<character id>.json.
+
+What the server checks
+    Joining:   the same protocol, the same world (by id and content hash), a valid
+               character, and a signed challenge proving the player's identity
+               (identity.py). Joining again with the same identity replaces the old
+               connection (after a crash, say).
+    Moving:    rooms must exist; positions must be inside the room and no faster than
+               running (a script's "place" is marked as a jump and only bounds-checked).
+               A move that fails is answered with "correct", and the game snaps back.
+    Saves:     cleaned through GameState before they're written.
+    Traffic:   message size, message rate and the time to finish joining are limited.
+    Sharing:   players' own looks, voices and portraits are uploaded once (the server
+               asks for what it doesn't have), checked against their fingerprints,
+               kept in <data>/content, and passed to players who ask (sharing.py).
+    Chat:      who hears each line (nearby, the room, a whisper, everyone for OOC), its
+               length and how fast players send; commands too (chat.py).
+    Staff:     owners, admins and moderators by identity; mutes, kicks and bans (a
+               banned player can't join), reports and the admin log, in staff.json,
+               bans.json and so on in the data folder (moderation.py). The host of a
+               game is its owner; for this command, list the owner's player id in
+               staff.json ("owner": [...]) or pass --owner.
+    Rules:     the host's rules (rules.json in the data folder, see serverrules.py):
+               looks and voices are checked by fingerprint on joining (block, or a
+               stand-in everyone sees); players must agree to the written rules before
+               they can move; saves lose items that aren't allowed and keep stats in
+               their limits. Changing the rules tells everyone online at once.
+Scripts still run in each player's game, but whatever a modified game gives itself is
+cleaned out by the rules when it saves.
+"""
+import argparse
+import json
+import math
+import os
+import queue
+import re
+import secrets
+import selectors
+import signal
+import socket
+import threading
+import time
+from pathlib import Path
+
+os.environ.setdefault("PYGAME_HIDE_SUPPORT_PROMPT", "1")   # no pygame greeting in a server log
+
+import identity
+from battlerelay import BattleRelay
+from chat import ChatService
+from moderation import Moderation
+from assets import LOOK, PORTRAITS, VOICE, Checker, list_looks, list_voices, world_assets
+from characters import MAX_BIO, MAX_NAME, clean_text
+from gamestate import GameState
+from netproto import (DEFAULT_PORT, DISCOVER_MAGIC, DISCOVERY_PORT, FACINGS, GAME_VERSION,
+                      JOIN_PREFIX, PROTOCOL, Connection, ProtocolError)
+from rendezvous import MasterLink, master_address
+from upnp import PortMapping
+from saves import progress_from_dict, read_json, write_json_atomic
+from serverrules import load_rules, parse_rules, save_rules
+from sharing import ContentStore, ShareError
+from world_library import content_hash
+from worlds import WorldError, open_world
+
+TICK = 1 / 15              # how often moves are sent on
+PING_EVERY = 5.0
+TIMEOUT = 30.0             # silence before a player is dropped
+JOIN_TIMEOUT = 10.0        # time allowed to finish joining
+RATE_WINDOW = 2.0
+RATE_MESSAGES = 240        # per RATE_WINDOW
+SAVE_EVERY = 0.25          # at most one save per this many seconds
+RUN_SPEED = 150            # overworld.RUN_SPEED, the fastest a player moves
+MOVE_SLACK = 24            # pixels of leeway for lag
+EDGE = 8                   # pixels a position may be outside its room
+DEFAULT_MAX_PLAYERS = 16
+LINGER = 2.0               # seconds a closing connection is drained, so goodbyes arrive
+
+_ID = re.compile(r"[A-Za-z0-9_-]{1,64}")
+_CHARACTER_ID = re.compile(r"[0-9a-f]{12}")
+_FINGERPRINT = re.compile(r"[0-9a-f]{64}")
+
+
+class RoomInfo:
+    """What the server needs to know about a room: its size (read straight from the .tmj,
+    so the server never loads any images)."""
+
+    def __init__(self, path):
+        data = read_json(path, 16 * 1024 * 1024)
+        self.width = int(data["width"]) * int(data["tilewidth"])
+        self.tile = int(data["tilewidth"])     # how far chat carries is counted in tiles
+        self.height = int(data["height"]) * int(data["tileheight"])
+
+    def contains(self, x, y):
+        return -EDGE <= x <= self.width + EDGE and -EDGE <= y <= self.height + EDGE
+
+
+class Player:
+    def __init__(self, server, conn):
+        self.id = server.next_id()
+        self.conn = conn
+        self.status = "new"        # new -> challenged -> joined
+        self.connected_at = self.seen = time.monotonic()
+        self.nonce = None
+        self.public = None
+        self.player_id = None
+        self.character = None
+        self.name = "?"
+        self.look = {"name": "player", "fp": None}
+        self.voice = "default"
+        self.voice_fp = None
+        self.portraits = None      # {"fp", "faces"} when they have (allowed) portraits
+        self.own = {"look_fp": None, "voice_fp": None, "look": "player", "voice": "default",
+                    "portraits": None}                 # what they'd wear without the rules
+        self.wear = {"look": None, "voice": None}      # stand-ins worn here (None: their own)
+        self.wanted = set()        # (kind, fp) of their own content the server asked for
+        self.fetches = 0
+        self.wear_reasons = []
+        self.agreed = False
+        self.room = None
+        self.x = self.y = 0.0
+        self.facing = "down"
+        self.walking = self.running = False
+        self.action = None
+        self.moved_at = 0.0
+        self.dirty = False
+        self.last_save = 0.0
+        self.recent = []           # times of recent messages, for the rate limit
+        self.chat_times = []       # times of recent chat lines (chat.py)
+        self.afk = None            # away (/afk): the reason ("" for none), or None
+        self.last_msg_from = None  # who sent them a private message last (for /reply)
+        self.battle = False        # in a battle (others see it on their name tag)
+
+    def snapshot(self):
+        return {"id": self.id, "name": self.name, "look": self.look, "voice": self.voice,
+                "voice_fp": self.voice_fp, "portraits": self.portraits, "x": self.x, "y": self.y,
+                "facing": self.facing, "walking": self.walking, "running": self.running,
+                "action": self.action, "battle": self.battle}
+
+    def motion(self):
+        return {"id": self.id, "x": self.x, "y": self.y, "facing": self.facing,
+                "walking": self.walking, "running": self.running, "action": self.action}
+
+
+class Server:
+    def __init__(self, world_id, port=DEFAULT_PORT, name="Linked Reality server", data_dir=None,
+                 max_players=DEFAULT_MAX_PLAYERS, lan=True, host="0.0.0.0", log=print,
+                 master=None, listed=False, upnp=False, owner=None):
+        """Raises WorldError if the world can't be opened. master: (host, port) of a master
+        server to check in with; listed: on its public list; upnp: ask the router to open
+        the port. owner: the player id of whoever hosts it (staff.json can name more)."""
+        self.world = open_world(world_id)
+        self.world_hash = content_hash(self.world.root)
+        self.rooms = {}
+        for room_id in self.world.room_ids():
+            try:
+                self.rooms[room_id] = RoomInfo(self.world.root / "rooms" / f"{room_id}.tmj")
+            except (OSError, ValueError, KeyError, TypeError) as err:
+                log(f"[server] room {room_id} skipped: {err}")
+        self.name = " ".join(clean_text(name, 40).split()) or "Linked Reality server"
+        self.port = port
+        self.host = host
+        self.lan = lan
+        self.max_players = max(1, int(max_players))
+        self.data_dir = Path(data_dir) if data_dir else Path("server_data")
+        self.log = log
+        self.players = {}           # socket -> Player
+        self.closing = {}           # socket -> (Connection, deadline): saying goodbye
+        self._next_id = 0
+        self.selector = None
+        self.listener = None
+        self.discovery = None
+        self.stopping = False
+        self.thread = None
+        self.last_tick = self.last_ping = 0.0
+        self.master, self.listed, self.upnp = master, listed, upnp
+        self.link = None            # rendezvous.MasterLink, with a master
+        self.router = None          # upnp.PortMapping, with upnp
+        self.public_info = {}       # info() as of the last tick, for other threads
+        self.adopted = queue.SimpleQueue()   # connections from punching or the relay
+        self.commands = queue.SimpleQueue()  # rule changes from the host's game
+        self.rules_path = self.data_dir / "rules.json"
+        self.rules, problems = load_rules(self.rules_path, self.world)
+        for problem in problems:
+            log(f"[server] rules.json: {problem}")
+        self._use_rules(self.rules)
+        try:
+            agreed = read_json(self.data_dir / "agreed.json", 4 * 1024 * 1024)
+        except (OSError, ValueError):
+            agreed = {}
+        self.agreed = agreed if isinstance(agreed, dict) else {}   # player id -> rules version
+        self.content = ContentStore(self.data_dir / "content", 100 * 1024 * 1024)
+        self.waiting = {}          # (kind, fp) -> players waiting for that content
+        self.common = {a.fingerprint for a in list_looks() + list_voices() if a.source == "builtin"}
+        self.common |= {a.fingerprint for kind in (LOOK, VOICE) for a in world_assets(self.world.root, kind)}
+        self.chat = ChatService(self)
+        self.mod = Moderation(self, self.data_dir, owner)
+        self.coop = BattleRelay(self)
+
+    # --- Starting and stopping ---
+
+    def start(self):
+        """Open the port. Raises OSError with a readable message if it can't."""
+        self.selector = selectors.DefaultSelector()
+        listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        if os.name != "nt":   # on Windows this would let two servers share a port
+            listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        try:
+            listener.bind((self.host, self.port))
+        except OSError as err:
+            listener.close()
+            raise OSError(f"Port {self.port} can't be used ({err.strerror or err}). "
+                          "Is another server running? Try another port.") from None
+        listener.listen(16)
+        listener.setblocking(False)
+        self.port = listener.getsockname()[1]
+        self.listener = listener
+        self.selector.register(listener, selectors.EVENT_READ, "listener")
+        if self.lan:
+            self._open_discovery()
+        self.log(f"[server] {self.name}: {self.world.info.name} on port {self.port}"
+                 + (", visible on the LAN" if self.discovery else ""))
+        if self.master:
+            key = identity.load_identity(self.data_dir / "server_key.json")
+            self.link = MasterLink(self, self.master, key, self.listed, self.log)
+        self.public_info = self.info()
+        if self.link is not None:
+            self.link.start()
+        if self.upnp:
+            self.router = PortMapping(self.port, log=self.log)
+            threading.Thread(target=self._open_router, name="upnp", daemon=True).start()
+
+    def _open_router(self):
+        if self.router.open() and self.link is not None:
+            self.link.recheck()   # the master can try reaching us directly now
+
+    def adopt(self, conn):
+        """Take a player's connection made some other way (hole punching, the relay).
+        Safe to call from any thread."""
+        self.adopted.put(conn)
+
+    def status_lines(self):
+        """How others can reach this server, for the PARTY tab."""
+        lines = []
+        if self.link is not None:
+            lines.append(self.link.status_text())
+        if self.router is not None:
+            lines.append(self.router.status_text())
+        return lines
+
+    def _open_discovery(self):
+        sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        try:
+            sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            sock.bind(("", DISCOVERY_PORT))
+        except OSError as err:
+            sock.close()
+            self.log(f"[server] LAN discovery is off: port {DISCOVERY_PORT} is busy ({err}). "
+                     "Players can still join by address.")
+            return
+        sock.setblocking(False)
+        self.discovery = sock
+        self.selector.register(sock, selectors.EVENT_READ, "discovery")
+
+    def run_in_background(self):
+        self.thread = threading.Thread(target=self.serve_forever, name="server", daemon=True)
+        self.thread.start()
+
+    def serve_forever(self):
+        try:
+            while not self.stopping:
+                self.step(0.02)
+        finally:
+            self._shut_down()
+
+    def stop(self, reason="The server was closed."):
+        """Ask the server to stop; everyone gets `reason`. Waits for the background thread."""
+        self.stop_reason = reason
+        self.stopping = True
+        if self.thread is not None and self.thread is not threading.current_thread():
+            self.thread.join(timeout=3)
+
+    def _shut_down(self):
+        reason = getattr(self, "stop_reason", "The server was closed.")
+        if self.link is not None:
+            self.link.stop()
+        while not self.adopted.empty():
+            self.adopted.get().close()
+        for player in list(self.players.values()):
+            player.conn.send({"t": "bye", "reason": reason})
+            player.conn.flush()
+            player.conn.close()
+        self.players.clear()
+        for sock in list(self.closing):
+            self._finish_close(sock)
+        for sock in (self.listener, self.discovery):
+            if sock is not None:
+                try:
+                    self.selector.unregister(sock)
+                except (KeyError, ValueError):
+                    pass
+                sock.close()
+        self.listener = self.discovery = None
+        if self.selector is not None:
+            self.selector.close()
+        if self.router is not None:
+            self.router.close()
+        self.log(f"[server] {self.name} stopped")
+
+    # --- The loop ---
+
+    def step(self, timeout=0.0):
+        while not self.adopted.empty():
+            self._adopt(self.adopted.get())
+        while not self.commands.empty():
+            self._set_rules(self.commands.get())
+        for key, events in self.selector.select(timeout):
+            if key.data == "listener":
+                self._accept()
+            elif key.data == "discovery":
+                self._answer_discovery()
+            elif key.data == "closing":
+                self._drain(key.fileobj)
+            else:
+                player = self.players.get(key.fileobj)
+                if player is None:
+                    continue
+                if events & selectors.EVENT_READ:
+                    self._read(player)
+                if events & selectors.EVENT_WRITE and not player.conn.closed:
+                    player.conn.flush()
+        now = time.monotonic()
+        for sock, (conn, deadline) in list(self.closing.items()):
+            if now > deadline:
+                self._finish_close(sock)
+        if now - self.last_tick >= TICK:
+            self.last_tick = now
+            self._send_moves()
+            self.public_info = self.info()
+            if self.router is not None and self.router.due():
+                threading.Thread(target=self.router.renew, name="upnp", daemon=True).start()
+        if now - self.last_ping >= PING_EVERY:
+            self.last_ping = now
+            for player in list(self.players.values()):
+                if player.status == "joined":
+                    player.conn.send({"t": "ping"})
+        for player in list(self.players.values()):
+            limit = TIMEOUT if player.status == "joined" else JOIN_TIMEOUT
+            if now - (player.seen if player.status == "joined" else player.connected_at) > limit:
+                self._drop(player, "Timed out.")
+            elif player.conn.closed:
+                self._drop(player, None)
+            else:
+                self._watch(player)
+
+    def next_id(self):
+        self._next_id += 1
+        return self._next_id
+
+    def _watch(self, player):
+        events = selectors.EVENT_READ | (selectors.EVENT_WRITE if player.conn.wants_write else 0)
+        try:
+            self.selector.modify(player.conn.sock, events)
+        except (KeyError, ValueError, OSError):
+            pass
+
+    def _accept(self):
+        while True:
+            try:
+                sock, address = self.listener.accept()
+            except (BlockingIOError, InterruptedError):
+                return
+            except OSError:
+                return
+            conn = Connection(sock, address)
+            if len(self.players) >= self.max_players * 2 + 8:   # half-open connections too
+                conn.send({"t": "refuse", "reason": "The server is busy. Try again soon."})
+                conn.close()
+                continue
+            player = Player(self, conn)
+            self.players[sock] = player
+            self.selector.register(sock, selectors.EVENT_READ)
+
+    def _adopt(self, conn):
+        if len(self.players) >= self.max_players * 2 + 8:
+            conn.send({"t": "refuse", "reason": "The server is busy. Try again soon."})
+            conn.close()
+            return
+        player = Player(self, conn)
+        self.players[conn.sock] = player
+        self.selector.register(conn.sock, selectors.EVENT_READ)
+        if conn.inbox:   # it may have said hello already
+            self._read(player)
+
+    def _answer_discovery(self):
+        while True:
+            try:
+                data, address = self.discovery.recvfrom(512)
+            except (BlockingIOError, InterruptedError):
+                return
+            except OSError:
+                return
+            if data.strip() == DISCOVER_MAGIC:
+                reply = json.dumps(self.info()).encode("utf-8")
+                try:
+                    self.discovery.sendto(reply, address)
+                except OSError:
+                    pass
+
+    def _read(self, player):
+        try:
+            messages = player.conn.receive()
+        except ProtocolError as err:
+            self._drop(player, f"Sent something the server couldn't read ({err}).")
+            return
+        now = time.monotonic()
+        player.recent = [t for t in player.recent if now - t < RATE_WINDOW]
+        player.recent += [now] * len(messages)
+        if len(player.recent) > RATE_MESSAGES:
+            self._drop(player, "Too many messages.")
+            return
+        for message in messages:
+            if player.conn.closed or player.conn.sock not in self.players:
+                return
+            player.seen = now
+            handler = getattr(self, f"_on_{message['t']}", None)
+            if handler is None or (player.status != "joined"
+                                   and message["t"] not in ("info", "rules", "hello", "prove", "bye")):
+                self._drop(player, f"Sent an unexpected message ({message['t'][:20]}).")
+                return
+            handler(player, message)
+
+    def _drop(self, player, reason):
+        """Disconnect a player (telling them why, if there's a reason)."""
+        sock = player.conn.sock
+        if self.players.get(sock) is not player:
+            return
+        if reason and not player.conn.closed:
+            player.conn.send({"t": "bye", "reason": reason})
+            player.conn.flush()
+        del self.players[sock]
+        try:
+            self.selector.unregister(sock)
+        except (KeyError, ValueError):
+            pass
+        self._linger(player.conn)
+        for item in list(player.wanted):   # what others were waiting for won't come now
+            player.wanted.discard(item)
+            self._give_up_waiting(item)
+        for waiters in self.waiting.values():
+            if player in waiters:
+                waiters.remove(player)
+        if player.status == "joined":
+            self._leave_room(player)
+            self.log(f"[server] {player.name} left" + (f" ({reason})" if reason else ""))
+            self._send_roster()
+            self.chat.left(player)
+            self.coop.left(player)
+
+    def drop(self, player, reason):
+        """Disconnect a player, telling them why (a kick or a ban)."""
+        self._drop(player, reason)
+
+    def _linger(self, conn):
+        """Close gently: stop sending, and read (and ignore) whatever the other side still
+        sends for a moment. Closing with unread data would reset the connection, and the
+        goodbye we just sent could be lost before the other side reads it."""
+        if conn.closed:
+            return
+        conn.flush()
+        try:
+            conn.sock.shutdown(socket.SHUT_WR)
+            self.selector.register(conn.sock, selectors.EVENT_READ, "closing")
+        except (OSError, ValueError, KeyError):
+            conn.close()
+            return
+        self.closing[conn.sock] = (conn, time.monotonic() + LINGER)
+
+    def _drain(self, sock):
+        while True:
+            try:
+                data = sock.recv(65536)
+            except (BlockingIOError, InterruptedError):
+                return
+            except OSError:
+                data = b""
+            if not data:
+                self._finish_close(sock)
+                return
+
+    def _finish_close(self, sock):
+        conn, _deadline = self.closing.pop(sock, (None, 0))
+        try:
+            self.selector.unregister(sock)
+        except (KeyError, ValueError):
+            pass
+        if conn is not None:
+            conn.close()
+
+    # --- Joining ---
+
+    def info(self):
+        joined = sum(1 for p in self.players.values() if p.status == "joined")
+        return {"t": "info", "name": self.name, "protocol": PROTOCOL, "game": GAME_VERSION,
+                "world": {"id": self.world.info.id, "name": self.world.info.name,
+                          "version": self.world.info.version, "hash": self.world_hash},
+                "players": joined, "max": self.max_players, "port": self.port,
+                "rules": None if self.rules.empty else self.rules_version,
+                **({"key": self.link.key.public_hex, "code": self.link.code} if self.link else {})}
+
+    def _on_info(self, player, _message):
+        player.conn.send(self.info())
+        player.conn.flush()
+        self._drop(player, None)
+
+    def _on_rules(self, player, _message):
+        """Someone choosing a character asks for the rules (so the picker can show them)."""
+        player.conn.send(self._rules_message())
+        if player.status != "joined":
+            player.conn.flush()
+            self._drop(player, None)
+
+    def _rules_message(self, **extra):
+        return dict({"t": "rules", "rules": self.rules.to_dict(), "version": self.rules_version}, **extra)
+
+    # --- Rules ---
+
+    def update_rules(self, rules):
+        """New rules from the host (any thread): saved, then in force for everyone."""
+        self.commands.put(rules)
+
+    def _use_rules(self, rules):
+        self.rules = rules
+        self.rules_version = rules.version
+        self.checker = Checker(rules.character_rule(self.world), self.world.root)
+        self.limits = rules.limits(self.world)
+
+    def _set_rules(self, rules):
+        try:
+            save_rules(self.rules_path, rules)
+        except OSError as err:
+            self.log(f"[server] couldn't save the rules: {err}")
+        self._use_rules(rules)
+        self.public_info = self.info()
+        if self.link is not None:
+            self.link.rules_changed()
+        self.log(f"[server] the rules changed ({len(rules.rules)} written rules)")
+        for player in [p for p in self.players.values() if p.status == "joined"]:
+            status, reasons, wear = self._judge(player.own)
+            if status == "blocked":
+                self._drop(player, "The host changed the rules. " + " ".join(reasons))
+                continue
+            player.agreed = rules.empty or self.agreed.get(player.player_id) == self.rules_version
+            player.conn.send(self._rules_message(agreed=player.agreed))
+            if wear != player.wear:
+                self._dress(player, wear)
+                player.conn.send({"t": "wear", "look": player.look, "voice": player.voice,
+                                  "portraits": player.portraits, "reasons": reasons})
+                self._ask_for_content(player)
+                for other in self._in_room(player.room) if player.room else []:
+                    if other is not player:
+                        other.conn.send({"t": "appear", "player": player.snapshot()})
+
+    def rules_for_master(self):
+        """The rules to give the master server (it hands them to players choosing a
+        character), or None if they're too big for it to keep."""
+        rules = self.rules.to_dict()
+        return rules if len(json.dumps(rules)) <= 32 * 1024 else None
+
+    def _judge(self, own):
+        """(status, reasons, wear) for a character's look, voice and portraits under the rules."""
+        checker = self.checker
+        wear = {"look": None, "voice": None, "portraits": True}
+        if checker.open:
+            return "ok", [], wear
+        reasons = []
+        look_ok = checker.allows_print(LOOK, own["look_fp"])
+        voice_ok = checker.allows_print(VOICE, own["voice_fp"])
+        if own["portraits"] and not checker.allows_print(PORTRAITS, own["portraits"]["fp"]):
+            wear["portraits"] = False
+        if not look_ok:
+            reasons.append("Your look isn't allowed on this server.")
+        if not voice_ok:
+            reasons.append("Your voice isn't allowed on this server.")
+        if not reasons:
+            if not wear["portraits"]:
+                return "stand_in", ["Your portraits aren't allowed here, so you show without them."], wear
+            return "ok", [], wear
+        if checker.rule.not_allowed == "block":
+            return "blocked", reasons + ["Pick a character whose look and voice are allowed."], wear
+        for ok, kind, key in ((look_ok, LOOK, "look"), (voice_ok, VOICE, "voice")):
+            if not ok:
+                asset = checker.stand_in(kind)
+                wear[key] = asset.name if asset is not None else ("player" if kind == LOOK else "default")
+                wear[f"{key}_fp"] = asset.fingerprint if asset is not None else None
+                reasons.append(f"Here you wear {asset.title if asset else 'a stand-in'} instead."
+                               if kind == LOOK else "Here you use a stand-in voice instead.")
+        if not wear["portraits"]:
+            reasons.append("Your portraits aren't allowed here, so you show without them.")
+        return "stand_in", reasons, wear
+
+    def _dress(self, player, wear):
+        """Put on the stand-ins in `wear` (or the player's own look, voice and portraits)."""
+        own = player.own
+        player.wear = wear
+        player.look = ({"name": wear["look"], "fp": wear.get("look_fp")} if wear["look"]
+                       else {"name": own["look"], "fp": own["look_fp"]})
+        player.voice = wear["voice"] or own["voice"]
+        player.voice_fp = wear.get("voice_fp") if wear["voice"] else own["voice_fp"]
+        player.portraits = own["portraits"] if wear.get("portraits", True) else None
+
+    # --- Sharing looks, voices and portraits (sharing.py) ---
+
+    def _worn_content(self, player):
+        """(kind, fp) of the player's own things others will want to see or hear."""
+        items = []
+        if not player.wear["look"] and player.look.get("fp"):
+            items.append((LOOK, player.look["fp"]))
+        if not player.wear["voice"] and player.voice_fp:
+            items.append((VOICE, player.voice_fp))
+        if player.portraits:
+            items.append((PORTRAITS, player.portraits["fp"]))
+        return [(k, fp) for k, fp in items if fp not in self.common and self.content.find(k, fp) is None]
+
+    def _ask_for_content(self, player):
+        new = [item for item in self._worn_content(player) if item not in player.wanted]
+        if new:
+            player.wanted.update(new)
+            player.conn.send({"t": "want", "items": [list(item) for item in new]})
+
+    def _on_content(self, player, message):
+        item = (message.get("kind"), message.get("fp"))
+        if item not in player.wanted:
+            return   # only what the server asked them for
+        player.wanted.discard(item)
+        try:
+            self.content.add(message)
+        except ShareError as err:
+            self.log(f"[server] {player.name}'s {item[0]} couldn't be used: {err}")
+            self._give_up_waiting(item)
+            return
+        for waiter in self.waiting.pop(item, []):
+            if waiter.status == "joined" and not waiter.conn.closed:
+                waiter.conn.send(self.content.message(*item))
+
+    def _on_fetch(self, player, message):
+        item = (message.get("kind"), message.get("fp"))
+        player.fetches += 1
+        if player.fetches > 500 or not isinstance(item[1], str):
+            return
+        if self.content.find(*item) is not None:
+            self.content.touch(*item)
+            player.conn.send(self.content.message(*item))
+        elif any(item in p.wanted for p in self.players.values() if p is not player):
+            waiters = self.waiting.setdefault(item, [])
+            if player not in waiters:
+                waiters.append(player)
+        else:
+            player.conn.send({"t": "missing", "kind": item[0], "fp": item[1]})
+
+    def _on_cant_share(self, player, message):
+        """The player can't send something we asked for (too big to share, say)."""
+        item = (message.get("kind"), message.get("fp"))
+        if item in player.wanted:
+            player.wanted.discard(item)
+            self._give_up_waiting(item)
+
+    def _give_up_waiting(self, item):
+        if any(item in p.wanted for p in self.players.values()):
+            return   # someone else may still send it
+        for waiter in self.waiting.pop(item, []):
+            if not waiter.conn.closed:
+                waiter.conn.send({"t": "missing", "kind": item[0], "fp": item[1]})
+
+    def _on_agree(self, player, message):
+        if message.get("version") != self.rules_version:
+            player.conn.send(self._rules_message(agreed=False))   # they changed meanwhile
+            return
+        player.agreed = True
+        self.agreed[player.player_id] = self.rules_version
+        try:
+            write_json_atomic(self.data_dir / "agreed.json", self.agreed)
+        except OSError as err:
+            self.log(f"[server] couldn't note that {player.name} agreed: {err}")
+        player.conn.send({"t": "agreed", "version": self.rules_version})
+
+    def _on_hello(self, player, message):
+        if player.status != "new":
+            return self._drop(player, "Said hello twice.")
+        problem = self._check_hello(message)
+        if problem:
+            return self._refuse(player, problem)
+        character = message["character"]
+        player.public = message["player"]
+        player.player_id = identity.player_id(player.public)
+        player.name = " ".join(clean_text(character["name"], MAX_NAME).split())
+        look = character.get("look") if isinstance(character.get("look"), dict) else {}
+        look_name = look.get("name") if isinstance(look.get("name"), str) and _ID.fullmatch(look["name"]) else "player"
+        fp = look.get("fp") if isinstance(look.get("fp"), str) and _FINGERPRINT.fullmatch(look["fp"]) else None
+        player.look = {"name": look_name, "fp": fp}
+        voice = character.get("voice")
+        player.voice = voice if isinstance(voice, str) and _ID.fullmatch(voice) else "default"
+        voice_fp = character.get("voice_fp")
+        voice_fp = voice_fp if isinstance(voice_fp, str) and _FINGERPRINT.fullmatch(voice_fp) else None
+        portraits = character.get("portraits")
+        if isinstance(portraits, dict) and isinstance(portraits.get("fp"), str) \
+                and _FINGERPRINT.fullmatch(portraits["fp"]) and isinstance(portraits.get("faces"), list):
+            faces = [f for f in portraits["faces"][:32] if isinstance(f, str) and _ID.fullmatch(f)]
+            portraits = {"fp": portraits["fp"], "faces": faces} if faces else None
+        else:
+            portraits = None
+        player.own = {"look_fp": fp, "voice_fp": voice_fp, "look": look_name, "voice": player.voice,
+                      "portraits": portraits}
+        status, reasons, wear = self._judge(player.own)
+        if status == "blocked":
+            return self._refuse(player, " ".join(reasons))
+        self._dress(player, wear)
+        player.wear_reasons = reasons
+        player.character = {"id": character["id"], "name": player.name,
+                            "bio": clean_text(character.get("bio", ""), MAX_BIO)
+                            if isinstance(character.get("bio", ""), str) else ""}
+        player.nonce = secrets.token_bytes(32)
+        player.status = "challenged"
+        player.conn.send({"t": "challenge", "nonce": player.nonce.hex()})
+
+    def _check_hello(self, message):
+        if message.get("protocol") != PROTOCOL:
+            return (f"This server runs a different version of Linked Reality "
+                    f"(server {GAME_VERSION}, yours {str(message.get('game'))[:12]}). Update so "
+                    "you both match.")
+        world = message.get("world") if isinstance(message.get("world"), dict) else {}
+        info = self.world.info
+        if world.get("id") != info.id:
+            return f"This server runs the world {info.name} ({info.id}), not the one you picked."
+        if world.get("hash") != self.world_hash:
+            return (f"Your copy of {info.name} is different from the server's (theirs "
+                    f"{self.world_hash[:10]}, yours {str(world.get('hash'))[:10]}). You both "
+                    "need the same version of the world.")
+        if not identity.valid_public(message.get("player")):
+            return "Your identity is missing or broken."
+        character = message.get("character")
+        if not isinstance(character, dict) or not isinstance(character.get("id"), str) \
+                or not _CHARACTER_ID.fullmatch(character["id"]):
+            return "Your character is missing or broken."
+        name = character.get("name")
+        if not isinstance(name, str) or not 0 < len(" ".join(clean_text(name, MAX_NAME * 4).split())) <= MAX_NAME:
+            return f"Character names must be 1 to {MAX_NAME} characters."
+        if sum(1 for p in self.players.values() if p.status == "joined") >= self.max_players:
+            return f"The server is full ({self.max_players} players)."
+        return None
+
+    def _refuse(self, player, reason):
+        player.conn.send({"t": "refuse", "reason": reason})
+        player.conn.flush()
+        self._drop(player, None)
+
+    def _on_prove(self, player, message):
+        if player.status != "challenged":
+            return self._drop(player, "Proved who they were before saying hello.")
+        signature = message.get("signature")
+        if not isinstance(signature, str) or not identity.verify(
+                player.public, JOIN_PREFIX + player.nonce, signature):
+            return self._refuse(player, "Your identity couldn't be checked.")
+        refusal = self.mod.refusal(player)
+        if refusal:
+            return self._refuse(player, refusal)
+        for other in list(self.players.values()):
+            if other is not player and other.status == "joined" and other.public == player.public:
+                self._drop(other, "You joined again from somewhere else.")
+        player.status = "joined"
+        player.seen = time.monotonic()
+        player.agreed = self.rules.empty or self.agreed.get(player.player_id) == self.rules_version
+        progress = self._load_progress(player)
+        player.conn.send({"t": "welcome", "you": player.id, "server": self.info(),
+                          "player_id": player.player_id, "progress": progress,
+                          "players": self._roster(), "rules": self.rules.to_dict(),
+                          "version": self.rules_version, "agreed": player.agreed,
+                          "role": self.mod.role(player), "can": self.mod.permissions(player),
+                          "wear": {"look": player.look if player.wear["look"] else None,
+                                   "voice": player.voice if player.wear["voice"] else None,
+                                   "portraits": player.portraits is not None,
+                                   "reasons": player.wear_reasons}})
+        self._ask_for_content(player)
+        self.log(f"[server] {player.name} joined (player {player.player_id[:8]})")
+        self._send_roster()
+        self.chat.joined(player)
+
+    # --- In the world ---
+
+    def _on_enter(self, player, message):
+        if not player.agreed:   # rules first (the game shows them; this stops a game that doesn't)
+            return
+        room_id = message.get("room")
+        x, y = _number(message.get("x")), _number(message.get("y"))
+        room = self.rooms.get(room_id) if isinstance(room_id, str) else None
+        if room is None or x is None or y is None or not room.contains(x, y):
+            if player.room is None:
+                return self._drop(player, "Tried to enter a room this world doesn't have.")
+            return self._correct(player)
+        self._leave_room(player)
+        player.room = room_id
+        player.x, player.y = x, y
+        player.facing = message.get("facing") if message.get("facing") in FACINGS else "down"
+        player.walking = player.running = False
+        player.action = None
+        player.moved_at = time.monotonic()
+        others = [p for p in self._in_room(room_id) if p is not player]
+        player.conn.send({"t": "room", "room": room_id, "players": [p.snapshot() for p in others]})
+        for other in others:
+            other.conn.send({"t": "appear", "player": player.snapshot()})
+        self._send_roster()
+
+    def _on_move(self, player, message):
+        if player.room is None or not player.agreed:
+            return
+        x, y = _number(message.get("x")), _number(message.get("y"))
+        room = self.rooms[player.room]
+        now = time.monotonic()
+        if x is None or y is None or not room.contains(x, y):
+            return self._correct(player)
+        if message.get("jump") is not True:
+            elapsed = min(max(now - player.moved_at, 0.0), 1.0)
+            if math.hypot(x - player.x, y - player.y) > RUN_SPEED * elapsed * 1.25 + MOVE_SLACK:
+                return self._correct(player)
+        if player.afk is not None and math.hypot(x - player.x, y - player.y) > 2:
+            self.chat.back(player)   # walking about: not away any more
+        player.x, player.y = x, y
+        player.moved_at = now
+        player.facing = message.get("facing") if message.get("facing") in FACINGS else player.facing
+        player.walking = message.get("walking") is True
+        player.running = message.get("running") is True
+        action = message.get("action")
+        player.action = action if isinstance(action, str) and _ID.fullmatch(action) else None
+        player.dirty = True
+
+    def _correct(self, player):
+        player.conn.send({"t": "correct", "room": player.room, "x": player.x, "y": player.y})
+        player.moved_at = time.monotonic()
+
+    def _on_save(self, player, message):
+        now = time.monotonic()
+        if now - player.last_save < SAVE_EVERY:
+            player.conn.send({"t": "saved", "ok": False, "error": "Saving too often."})
+            return
+        player.last_save = now
+        try:
+            progress = progress_from_dict(dict(message, format=1))
+            if progress.room not in self.rooms:
+                raise ValueError("that room isn't in this world")
+            state = GameState.from_dict(progress.state, self.world.stat_rules())
+            state.limit(self.limits)   # items that aren't allowed go, stats keep their limits
+            state = state.to_dict()
+            data = {"format": 1, "world": self.world.info.id, "saved_at": time.time(),
+                    "play_time": round(progress.play_time, 1), "room": progress.room,
+                    "x": progress.x, "y": progress.y, "facing": progress.facing,
+                    "character": player.character, "state": state}
+            write_json_atomic(self._progress_path(player), data)
+        except (ValueError, OSError) as err:
+            self.log(f"[server] couldn't save {player.name}: {err}")
+            player.conn.send({"t": "saved", "ok": False, "error": f"The server couldn't save ({err})."})
+            return
+        player.conn.send({"t": "saved", "ok": True})
+
+    def _on_chat(self, player, message):
+        self.chat.on_chat(player, message)
+
+    def _on_status(self, player, message):
+        """In a battle or out of one (battles run in the player's own game)."""
+        battle = message.get("battle") is True
+        if battle != player.battle:
+            player.battle = battle
+            for other in self._in_room(player.room) if player.room else []:
+                if other is not player:
+                    other.conn.send({"t": "status", "id": player.id, "battle": battle})
+
+    def _on_coop(self, player, message):
+        """Co-op battles: who's in which, and passing their messages along (battlerelay.py)."""
+        self.coop.on_message(player, message)
+
+    def _on_mod(self, player, message):
+        self.mod.on_message(player, message)
+
+    def _on_set_rules(self, player, message):
+        """An admin changed the rules on the Rules screen."""
+        if not self.mod.can(player, "rules"):
+            return self.chat.reply(player, "Only the owner and admins can change the rules.")
+        if not self.rules.editing:
+            return self.chat.reply(player, "This server's rules can only be changed in its rules.json.")
+        rules, problems = parse_rules(message.get("rules"), self.world)
+        if problems:
+            return self.chat.reply(player, "The rules weren't changed: " + "; ".join(problems[:3]))
+        rules.editing = True
+        self._set_rules(rules)
+        self.mod.note_rules(player)
+
+    def _on_ping(self, player, _message):
+        player.conn.send({"t": "pong"})
+
+    def _on_pong(self, player, _message):
+        pass
+
+    def _on_bye(self, player, _message):
+        self._drop(player, None)
+
+    # --- Helpers ---
+
+    def _in_room(self, room_id):
+        return [p for p in self.players.values() if p.status == "joined" and p.room == room_id]
+
+    def _leave_room(self, player):
+        if player.room is None:
+            return
+        for other in self._in_room(player.room):
+            if other is not player:
+                other.conn.send({"t": "vanish", "id": player.id})
+        player.room = None
+
+    def _send_moves(self):
+        rooms = {}
+        for player in self.players.values():
+            if player.dirty and player.room is not None:
+                rooms.setdefault(player.room, []).append(player)
+                player.dirty = False
+        for room_id, movers in rooms.items():
+            for viewer in self._in_room(room_id):
+                moves = [p.motion() for p in movers if p is not viewer]
+                if moves:
+                    viewer.conn.send({"t": "moves", "players": moves})
+
+    def _roster(self):
+        return [{"id": p.id, "name": p.name, "room": p.room, "role": self.mod.role(p), "afk": p.afk}
+                for p in self.players.values() if p.status == "joined"]
+
+    def send_roster(self):
+        self._send_roster()
+
+    def _send_roster(self):
+        roster = {"t": "roster", "players": self._roster()}
+        for player in self.players.values():
+            if player.status == "joined":
+                player.conn.send(roster)
+
+    def _progress_path(self, player):
+        return self.data_dir / "progress" / player.player_id / f"{player.character['id']}.json"
+
+    def _load_progress(self, player):
+        path = self._progress_path(player)
+        if not path.exists():
+            return None
+        try:
+            data = read_json(path, 4 * 1024 * 1024)
+            progress_from_dict(data)   # still valid?
+            return {k: data[k] for k in ("room", "x", "y", "facing", "state", "play_time", "saved_at")
+                    if k in data}
+        except (OSError, ValueError) as err:
+            self.log(f"[server] {player.name}'s progress couldn't be read ({err}); starting fresh")
+            return None
+
+
+def _number(value):
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
+        return None
+    return float(value)
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description="Run a Linked Reality server.")
+    parser.add_argument("--world", required=True, help="the world's id, e.g. sandbox")
+    parser.add_argument("--port", type=int, default=DEFAULT_PORT)
+    parser.add_argument("--name", default="Linked Reality server")
+    parser.add_argument("--max", type=int, default=DEFAULT_MAX_PLAYERS, dest="max_players")
+    parser.add_argument("--data", default="server_data", help="where progress is kept")
+    parser.add_argument("--no-lan", action="store_true", help="don't answer LAN discovery")
+    parser.add_argument("--master", default="", help="a master server's address, to get a join code")
+    parser.add_argument("--listed", action="store_true", help="appear on the master's public list")
+    parser.add_argument("--upnp", action="store_true",
+                        help="ask the router to open the port (anyone can then try to connect)")
+    parser.add_argument("--owner", default=None,
+                        help="the owner's player id (Settings > Copy my player ID); staff.json can list more")
+    args = parser.parse_args(argv)
+    try:
+        master = master_address(args.master)
+    except ValueError as err:
+        print(f"Can't start: --master: {err}")
+        return 1
+    if args.listed and not master:
+        print("Can't start: --listed needs --master")
+        return 1
+    try:
+        if args.owner is not None and not re.fullmatch(r"[0-9a-f]{24}", args.owner.strip().lower()):
+            print("Can't start: --owner must be a player id (24 letters and digits, from "
+                  "Settings > Copy my player ID)")
+            return 1
+        server = Server(args.world, args.port, args.name, args.data, args.max_players,
+                        lan=not args.no_lan, master=master, listed=args.listed, upnp=args.upnp,
+                        owner=args.owner.strip().lower() if args.owner else None)
+        server.start()
+    except (WorldError, OSError) as err:
+        print(f"Can't start: {err}")
+        return 1
+    print("Running. Press Ctrl+C to stop.")
+    server.stop_reason = "The server was stopped."
+    if hasattr(signal, "SIGTERM"):   # how systemd stops a service
+        signal.signal(signal.SIGTERM, lambda _signum, _frame: setattr(server, "stopping", True))
+    try:
+        server.serve_forever()   # tells everyone and closes, however it ends
+    except KeyboardInterrupt:
+        pass
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

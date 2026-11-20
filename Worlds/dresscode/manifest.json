@@ -1,0 +1,15 @@
+{
+    "format_version": 1,
+    "id": "dresscode",
+    "name": "Dress Code",
+    "author": "Linked Reality",
+    "version": "1.0",
+    "description": "A tiny world with a house uniform. It shows how a world (and later a server) can set rules for the looks people wear.",
+    "start_room": "lobby",
+    "start_spawn": "start",
+    "characters": {
+        "looks": "world",
+        "not_allowed": "stand_in",
+        "stand_in_look": "uniform"
+    }
+}

@@ -1,0 +1,385 @@
+{
+    "guide_hello": [
+        {
+            "if": "met_pip",
+            "then": [
+                {
+                    "do": "goto",
+                    "script": "guide_again"
+                }
+            ]
+        },
+        {
+            "do": "set",
+            "flag": "met_pip"
+        },
+        {
+            "face": "guide",
+            "voice": "guide",
+            "text": "* Oh![pause] A new face![pause] Welcome to the [yellow]sandbox[/yellow]."
+        },
+        {
+            "face": "guide_happy",
+            "text": "* I'm Pip.[pause] I test things here.[pause] Mostly by walking into walls."
+        },
+        {
+            "face": "guide",
+            "text": "* Want the tour?",
+            "choices": [
+                {
+                    "text": "Sure!",
+                    "next": "guide_tour"
+                },
+                {
+                    "text": "Maybe later",
+                    "next": "guide_later"
+                }
+            ]
+        }
+    ],
+    "guide_again": [
+        {
+            "face": "guide",
+            "voice": "guide",
+            "text": "* Back again?[pause] What's up?",
+            "choices": [
+                {
+                    "text": "The tour",
+                    "next": "guide_tour"
+                },
+                {
+                    "text": "The gate",
+                    "if": "!gate_open",
+                    "next": "guide_gate_hint"
+                },
+                {
+                    "text": "Practice fight",
+                    "next": "guide_practice"
+                },
+                {
+                    "text": "Nothing"
+                }
+            ]
+        }
+    ],
+    "guide_tour": [
+        {
+            "do": "animate",
+            "who": "guide",
+            "animation": "beep"
+        },
+        {
+            "face": "guide",
+            "voice": "guide",
+            "text": "* Press [yellow]Z[/yellow] to talk and to move on.[pause] Press [yellow]X[/yellow] to skip ahead.[pause] [yellow]C[/yellow] opens your menu."
+        },
+        "* Text can be [red]red[/red], [blue]blue[/blue], [wave]wavy[/wave],[pause 0.4] or [shake]very, very nervous[/shake].",
+        "* It can go [speed 0.4]sloooow...[/speed][pause] or [speed 3]really really really really fast[/speed]!",
+        {
+            "face": "guide_happy",
+            "text": "* The door up north is a closet.[pause] The path east goes to the hall.[pause] The signs have more to say."
+        },
+        {
+            "if": "!got_battery",
+            "then": [
+                {
+                    "face": "guide",
+                    "text": "* Oh,[pause] and take this.[pause] Everyone needs a spare."
+                },
+                {
+                    "do": "give",
+                    "item": "battery"
+                },
+                {
+                    "do": "set",
+                    "flag": "got_battery"
+                },
+                {
+                    "do": "sound",
+                    "name": "click"
+                },
+                {
+                    "face": null,
+                    "voice": "default",
+                    "text": "* (You got a [yellow]Battery[/yellow].)"
+                }
+            ]
+        },
+        {
+            "face": "guide_happy",
+            "voice": "guide",
+            "text": "* That's the tour![pause] Go explore!"
+        }
+    ],
+    "guide_later": [
+        {
+            "face": "guide",
+            "voice": "guide",
+            "text": "* No rush.[pause] I'll be right here.[pause 0.6] Walking into walls."
+        }
+    ],
+    "guide_gate_hint": [
+        {
+            "face": "guide",
+            "voice": "guide",
+            "text": "* The gate in the hall?[pause] The key's in the closet,[pause] I think."
+        },
+        {
+            "face": "guide_happy",
+            "text": "* In a crate.[pause] In another crate.[pause] Possibly in a third crate."
+        }
+    ],
+    "use_battery": [
+        {
+            "voice": "default",
+            "text": "* (You hold the battery up to the light.)[pause] (It's a battery.)"
+        }
+    ],
+    "closet_crate": [
+        {
+            "if": "searched_crate",
+            "then": [
+                {
+                    "voice": "low",
+                    "text": "* (It's still a crate full of smaller crates.)"
+                },
+                {
+                    "do": "end"
+                }
+            ]
+        },
+        {
+            "voice": "low",
+            "text": "* (It's a crate full of smaller crates.)[pause] Look inside?",
+            "choices": [
+                {
+                    "text": "Yes",
+                    "then": [
+                        {
+                            "do": "set",
+                            "flag": "searched_crate"
+                        },
+                        {
+                            "do": "give",
+                            "item": "old_key"
+                        },
+                        {
+                            "do": "sound",
+                            "name": "click"
+                        },
+                        "* (Under the smallest crate is an [yellow]Old Key[/yellow].)",
+                        {
+                            "do": "stat",
+                            "stat": "hp",
+                            "add": -3
+                        },
+                        "* (Ouch![pause] A splinter.)[pause] ([red]-3 HP[/red])"
+                    ]
+                },
+                {
+                    "text": "No"
+                }
+            ]
+        }
+    ],
+    "hall_gate": [
+        {
+            "if": "item:old_key",
+            "then": [
+                {
+                    "voice": "low",
+                    "text": "* (The gate has a big, rusty lock.)[pause] Use the Old Key?",
+                    "choices": [
+                        {
+                            "text": "Yes",
+                            "then": [
+                                {
+                                    "do": "take",
+                                    "item": "old_key"
+                                },
+                                {
+                                    "do": "set",
+                                    "flag": "gate_open"
+                                },
+                                {
+                                    "do": "sound",
+                                    "name": "click"
+                                },
+                                "* (The gate creaks open.)"
+                            ]
+                        },
+                        {
+                            "text": "Not yet"
+                        }
+                    ]
+                }
+            ],
+            "else": [
+                {
+                    "voice": "low",
+                    "text": "* (A locked gate.)[pause] (There's a big, rusty keyhole.)"
+                }
+            ]
+        }
+    ],
+    "vault_enter": [
+        {
+            "if": "!saw_vault",
+            "then": [
+                {
+                    "do": "set",
+                    "flag": "saw_vault"
+                },
+                {
+                    "do": "wait",
+                    "seconds": 0.4
+                },
+                {
+                    "voice": "default",
+                    "text": "* (A small, quiet room.)[pause] (It smells like batteries.)"
+                }
+            ]
+        }
+    ],
+    "vault_statue": [
+        {
+            "voice": "default",
+            "text": "* (A statue of Pip.)[pause] (Pip made it.)"
+        },
+        "* (The plaque reads: [yellow]You carry {item:battery} battery.[/yellow])"
+    ],
+    "pond_still": [
+        {
+            "voice": "default",
+            "text": "* (The pond is very, very still.)"
+        }
+    ],
+    "vault_chest": [
+        {
+            "voice": "default",
+            "text": "* (A wooden chest.)[pause] Open it?",
+            "choices": [
+                {
+                    "text": "Open",
+                    "then": [
+                        {
+                            "do": "set",
+                            "flag": "opened_chest"
+                        },
+                        {
+                            "do": "sound",
+                            "name": "click"
+                        },
+                        {
+                            "do": "give",
+                            "item": "practice_sword"
+                        },
+                        {
+                            "do": "give",
+                            "item": "patched_scarf"
+                        },
+                        {
+                            "do": "give",
+                            "item": "pond_berry",
+                            "count": 2
+                        },
+                        {
+                            "do": "stat",
+                            "stat": "money",
+                            "add": 25
+                        },
+                        "* (Inside: a [yellow]Practice Sword[/yellow], a [yellow]Patched Scarf[/yellow] and two [yellow]Pond Berries[/yellow].)",
+                        "* (And 25 G.)[pause] (Press [yellow]C[/yellow] to equip things.)",
+                        {
+                            "do": "stat",
+                            "stat": "exp",
+                            "add": 12
+                        },
+                        "* (Finding all this taught you something.)[pause] ([yellow]+12 EXP[/yellow])",
+                        {
+                            "if": "stat:lv >= 2",
+                            "then": [
+                                "* (Your LV went up to {stat:lv}!)"
+                            ]
+                        }
+                    ]
+                },
+                {
+                    "text": "Leave it"
+                }
+            ]
+        }
+    ],
+    "vault_chest_empty": [
+        {
+            "voice": "default",
+            "text": "* (The chest is empty.)"
+        }
+    ],
+    "bench": [
+        {
+            "voice": "default",
+            "text": "* (A bench, warm from the sun.)[pause] Sit down?",
+            "choices": [
+                {
+                    "text": "Sit",
+                    "then": [
+                        {
+                            "do": "place",
+                            "x": 422,
+                            "y": 215,
+                            "facing": "down"
+                        },
+                        {
+                            "do": "animate",
+                            "animation": "sit"
+                        },
+                        "* (You sit for a while.)[pause] (Walk to stand up.)"
+                    ]
+                },
+                {
+                    "text": "Not now"
+                }
+            ]
+        }
+    ],
+    "guide_practice": [
+        {
+            "face": "guide",
+            "voice": "guide",
+            "text": "* A practice round?[pause] I'll back you up!"
+        },
+        {
+            "do": "battle",
+            "battle": "practice",
+            "won": [
+                {
+                    "face": "guide_happy",
+                    "voice": "guide",
+                    "text": "* Nice moves![pause] The dummy will live."
+                }
+            ],
+            "spared": [
+                {
+                    "face": "guide_happy",
+                    "voice": "guide",
+                    "text": "* You talked a dummy down.[pause] Very kind."
+                }
+            ],
+            "fled": [
+                {
+                    "face": "guide",
+                    "voice": "guide",
+                    "text": "* We ran?[pause] From a dummy?"
+                }
+            ],
+            "lost": [
+                {
+                    "face": "guide",
+                    "voice": "guide",
+                    "text": "* Ouch.[pause] Let's take a break."
+                }
+            ]
+        }
+    ]
+}
