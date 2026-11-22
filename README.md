@@ -164,7 +164,7 @@ The `sandbox` world in `Worlds/` is a small working example of all of it.
 
 ## ✦ Credits
 
-Made by **.rayiscool**.
+Made by **.rayiscool**. Assisted by AI.
 
 Linked Reality is a fan project inspired by DELTARUNE and UNDERTALE. It is not affiliated
 with or endorsed by Toby Fox or the DELTARUNE team.
