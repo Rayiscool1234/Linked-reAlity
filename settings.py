@@ -35,6 +35,8 @@ DEFAULTS = {
     "chat_boxes": False,   # show every IC chat line as a Deltarune-style box, not a bubble
     "chat_logs": False,    # keep a copy of chat in UserData/chatlogs/
     "word_filter": False,  # star out words on UserData/wordfilter.txt in chat (wordfilter.py)
+    "trade_requests": "everyone",   # (16e) who may ask you to trade: "everyone" or "nobody"
+    "last_import_world": "",       # (17b) the world the one Import put something into last ("world:<id>")
 }
 
 VOLUME_KEYS = ("master", "music", "sfx")
@@ -146,6 +148,8 @@ def _coerce(key, value):
     if isinstance(default, bool):
         return value if isinstance(value, bool) else default
 
+    if key == "trade_requests":
+        return value if value in ("everyone", "nobody") else default
     if isinstance(default, str):
         return value if isinstance(value, str) else default
 
@@ -156,4 +160,4 @@ def _coerce(key, value):
         return default
     if key in VOLUME_KEYS:
         return float(min(1.0, max(0.0, value)))
-    return value
+    return value

@@ -26,6 +26,7 @@ import pygame
 
 from battlescreen import _heart, _move
 from bullets import EDGE_OUT, HIT_SCALE, SOUL_RADIUS, STEP, Wave
+from editorkit import EditorParts, Hot, clamp, held_shift, num, show, snap, tail
 from patternlib import (DEFAULTS, LATE, analyse, check_name, clean, color_value, drop_draft, save_draft,
                         save_pattern)
 from patterns import (BOX_MAX, BOX_MIN, COLORS, KINDS, MAX_NAME, MAX_SPAWNER_NAME, MAX_SPAWNERS, ORIGINS,
@@ -132,17 +133,9 @@ TOGGLES = {
 }
 
 
-class Hot:
-    """Something on screen the mouse can use."""
-    __slots__ = ("rect", "click", "help", "right")
-
-    def __init__(self, rect, click=None, help="", right=None):
-        rect = rect if isinstance(rect, pygame.Rect) else pygame.Rect(*[round(v) for v in rect])
-        self.rect, self.click, self.help, self.right = rect, click, help, right
-
-
-class PatternEditor:
+class PatternEditor(EditorParts):
     clipboard = None   # a copied spawner (kept while the game runs)
+    flash_area = AREA
 
     def __init__(self, font, small):
         self.font, self.small = font, small
@@ -603,14 +596,7 @@ class PatternEditor:
         if self.dirty and now - self.last_draft >= DRAFT_EVERY:
             self.last_draft = now
             save_draft(self.place, self.pattern_id, self.model)
-        item = self._hot_at(pygame.mouse.get_pos())
-        same = (item is not None and self.help_item is not None and item.help == self.help_item.help
-                and tuple(item.rect) == tuple(self.help_item.rect))
-        if item is not None and item.help and same:
-            self.help_item = item
-            self.help_time += dt
-        else:
-            self.help_item, self.help_time = item, 0.0
+        self._hover(dt)
 
     def _analyse(self):
         self.analysis_due = 0.0
@@ -786,12 +772,6 @@ class PatternEditor:
             moved = True
         if moved:
             self._changed(merge="nudge")
-
-    def _hot_at(self, pos):
-        for item in reversed(self.hot):
-            if item.rect.collidepoint(pos):
-                return item
-        return None
 
     def _press(self, pos, button):
         item = self._hot_at(pos)
@@ -1072,9 +1052,6 @@ class PatternEditor:
 
     # --- Messages ---
 
-    def _flash(self, text, color=WHITE):
-        self.flash_text = (text, color, time.time() + 5.0)
-
     # --- Drawing ---
 
     def draw(self, surface):
@@ -1091,32 +1068,7 @@ class PatternEditor:
         pygame.draw.line(surface, DARK, (PANEL.left - 6, TOP.bottom), (PANEL.left - 6, TIMELINE.top - 4))
         pygame.draw.line(surface, DARK, (0, TIMELINE.top - 2), (1279, TIMELINE.top - 2))
         self._draw_flash(surface)
-        self._draw_help(surface)
-
-    def _text(self, surface, text, pos, color=WHITE, font=None, center=False, right=False):
-        font = font or self.small
-        image = font.render(text, True, color)
-        x, y = pos
-        if center:
-            x -= image.get_width() // 2
-        elif right:
-            x -= image.get_width()
-        surface.blit(image, (x, y))
-        return image.get_width()
-
-    def _button(self, surface, rect, text, click, help="", enabled=True, active=False, font=None):
-        rect = pygame.Rect(rect)
-        font = font or self.small
-        hovered = enabled and rect.collidepoint(pygame.mouse.get_pos())
-        if hovered:
-            pygame.draw.rect(surface, HOVER_BG, rect, border_radius=4)
-        color = YELLOW if (hovered or active) and enabled else WHITE if enabled else DARK
-        image = font.render(fit_text(font, text, rect.width - 6), True, color)
-        surface.blit(image, (rect.centerx - image.get_width() // 2, rect.centery - image.get_height() // 2))
-        self.hot.append(Hot(rect, click if enabled else None, help))
-
-    def _width(self, text, font=None):
-        return (font or self.small).size(text)[0]
+        self._draw_help(surface, dragging=self.drag is not None)
 
     # The top bar
 
@@ -1707,43 +1659,6 @@ class PatternEditor:
                 surface.fill(color, (round(x1) - 1, cy - 12, 3, 24))
             self.hot.append(Hot(rect.inflate(12, 4), None, help))
 
-    def _draw_flash(self, surface):
-        if self.flash_text is None:
-            return
-        text, color, until = self.flash_text
-        if time.time() > until:
-            self.flash_text = None
-            return
-        lines = wrap_text(self.small, text, 760)
-        height = len(lines) * 26 + 12
-        rect = pygame.Rect(0, 0, max(self._width(l) for l in lines) + 24, height)
-        rect.midtop = (AREA.centerx, AREA.top + 6)
-        surface.fill((0, 0, 0), rect)
-        pygame.draw.rect(surface, color, rect, width=2)
-        for i, line in enumerate(lines):
-            self._text(surface, line, (rect.centerx, rect.y + 6 + i * 26), color, center=True)
-
-    def _draw_help(self, surface):
-        item = self.help_item
-        if item is None or not item.help or self.help_time < HELP_DELAY or self.drag is not None:
-            return
-        lines = []
-        for paragraph in item.help.split("\n"):
-            lines += wrap_text(self.tiny, paragraph, 330)
-        width = max(self._width(l, self.tiny) for l in lines) + 20
-        height = len(lines) * 19 + 14
-        mx, my = pygame.mouse.get_pos()
-        rect = pygame.Rect(mx + 14, my + 18, width, height)
-        if rect.right > 1276:
-            rect.right = mx - 8
-        if rect.bottom > 716:
-            rect.bottom = my - 10
-        surface.fill((0, 0, 0), rect)
-        pygame.draw.rect(surface, WHITE, rect, width=2)
-        for i, line in enumerate(lines):
-            self._text(surface, line, (rect.x + 10, rect.y + 7 + i * 19), WHITE, font=self.tiny)
-
-
 # --- Helpers ---
 
 def _normal(data):
@@ -1772,32 +1687,4 @@ def _plain(problem):
     return problem
 
 
-def _snap(value, step):
-    return round(round(value / step) * step, 3)
-
-
-def _clamp(value, low, high):
-    return max(low, min(high, value))
-
-
-def _num(value, whole):
-    if whole:
-        return int(round(value))
-    value = round(value, 3)
-    return int(value) if value == int(value) else value
-
-
-def _show(value):
-    if isinstance(value, float):
-        return f"{value:g}"
-    return str(value)
-
-
-def _tail(font, text, width):
-    while text and font.size(text)[0] > width:
-        text = text[1:]
-    return text
-
-
-def _held_shift():
-    return bool(pygame.key.get_mods() & getattr(pygame, "KMOD_SHIFT", 0))
+_snap, _clamp, _num, _show, _tail, _held_shift = snap, clamp, num, show, tail, held_shift   # (editorkit.py)

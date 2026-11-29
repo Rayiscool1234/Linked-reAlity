@@ -123,6 +123,15 @@ class Moderation:
         return (f"You're banned from this server {_how_long(ban['until'], 'for good')}. "
                 f"Reason: {ban['reason']}")
 
+    def ban_note(self, player):
+        """(17a) Why this player can't have anything from the server (they're banned), or None,
+        without noting that they came (they haven't joined: downloading the world, say)."""
+        ban = self._active(self.bans, "bans.json", player.player_id)
+        if ban is None or player.player_id in self.owners:
+            return None
+        return (f"You're banned from this server {_how_long(ban['until'], 'for good')}. "
+                f"Reason: {ban['reason']}")
+
     def mute_note(self, player):
         mute = self._active(self.mutes, "mutes.json", player.player_id)
         if mute is None:
@@ -252,6 +261,58 @@ class Moderation:
         """An admin changed the rules (from their Rules screen)."""
         self._record("rules", staff, Target("", "the rules"))
 
+    def note_live(self, player, what):
+        """(16c.5) Someone placed, changed or removed something live (liveplace.py). It goes
+        in the admin log, without a chat line to the staff each time."""
+        entry = {"time": round(time.time()), "action": "live", "by": player.player_id if player else "",
+                 "by_name": player.name if player else "the server", "by_role": self.role(player) if player else None,
+                 "target": "", "target_name": "", "reason": what, "until": None}
+        self._append("adminlog.jsonl", entry)
+        self.server.log(f"[live] {describe(entry)}")
+        self._refresh_staff()
+
+    def note_sale(self, seller, customer, what):
+        """(16d) A sale in a player's shop (playershops.py): in the admin log, no chat line."""
+        entry = {"time": round(time.time()), "action": "sale", "by": customer.player_id, "by_name": customer.name,
+                 "by_role": self.role(customer), "target": seller.player_id, "target_name": seller.name,
+                 "reason": what, "until": None}
+        self._append("adminlog.jsonl", entry)
+        self.server.log(f"[shop] {what} ({seller.name}'s shop)")
+        self._refresh_staff()
+
+    def note_trade(self, a, b, what):
+        """(16e) A trade between two players (trades.py): in the admin log, no chat line."""
+        entry = {"time": round(time.time()), "action": "trade", "by": a.player_id, "by_name": a.name,
+                 "by_role": self.role(a), "target": b.player_id, "target_name": b.name,
+                 "reason": what, "until": None}
+        self._append("adminlog.jsonl", entry)
+        self.server.log(f"[trade] {what}")
+        self._refresh_staff()
+
+    def report_placed(self, player, thing, room_id, reason):
+        """(16c.5) A report about something placed live (F > Report). Returns what to tell them."""
+        if not reason:
+            return "Say what's wrong with it."
+        now = time.time()
+        recent = [t for t in self.report_times.get(player.player_id, []) if now - t < 60]
+        if len(recent) >= REPORTS_PER_MINUTE:
+            return "You've sent a few reports just now. Wait a minute, then try again."
+        self.report_times[player.player_id] = recent + [now]
+        kind = {"person": "person", "sign": "sign", "decoration": "decoration"}.get(thing.get("kind"), "thing")
+        said = [page.get("text", "") for page in (thing.get("talk") or {}).get("pages", [])][:6]
+        entry = {"time": round(now), "from": player.player_id, "from_name": player.name,
+                 "target": thing.get("by", ""), "target_name": thing.get("by_name", "?"),
+                 "reason": f"their {kind} in {room_id}: {reason}",
+                 "lines": [f"It says: {text}" for text in said if text]}
+        self._append("reports.jsonl", entry)
+        staff = [p for p in self._online() if self.can(p, "reports")]
+        for member in staff:
+            self.server.chat.reply(member, f"Report from {player.name} about {entry['target_name']}'s {kind} "
+                                           f"in {room_id}: {reason}", staff=True)
+        self._refresh_staff()
+        self.server.log(f"[staff] {player.name} reported a placed {kind} in {room_id}: {reason}")
+        return "Thanks. Your report was sent to the staff." if staff else "Thanks. Your report was saved for the staff."
+
     # --- What staff see ---
 
     def staff_info(self, player):
@@ -262,7 +323,8 @@ class Moderation:
         for p in self._online():
             mute = self._active(self.mutes, "mutes.json", p.player_id)
             players.append({"id": p.id, "pid": p.player_id, "name": p.name, "role": self.role(p),
-                            "afk": p.afk, "muted": None if mute is None else (mute["until"] or "lifted")})
+                            "afk": p.afk, "muted": None if mute is None else (mute["until"] or "lifted"),
+                            "placed": self._placed(p.player_id)})
         info = {"t": "staff_info", "role": role, "can": self.permissions(player), "players": players,
                 "log": [dict(e, text=describe(e)) for e in reversed(self._tail("adminlog.jsonl", SHOWN_LOG))]}
         if self.can(player, "reports"):
@@ -270,9 +332,14 @@ class Moderation:
         if self.can(player, "ban"):
             for pid in list(self.bans):
                 self._active(self.bans, "bans.json", pid)
-            info["bans"] = sorted(({"pid": pid, **e} for pid, e in self.bans.items()),
+            info["bans"] = sorted(({"pid": pid, **e, "placed": self._placed(pid)} for pid, e in self.bans.items()),
                                   key=lambda e: -e.get("at", 0))[:200]
         return info
+
+    def _placed(self, pid):
+        """(16c.5) How many things this player has placed live."""
+        live = getattr(self.server, "live", None)
+        return live.placed_by(pid) if live is not None else 0
 
     def on_message(self, player, message):
         """A request from the Players screen: {"action": "list" | "report" | "mute" | "unmute" |
@@ -568,6 +635,13 @@ def describe(entry):
         return f"{who} changed {target}'s role: {reason}"
     elif action == "rules":
         return f"{who} changed the rules"
+    elif action == "live":   # (16c.5) placing things live: players do it too
+        role = ROLE_NAMES.get(entry.get("by_role"))
+        return f"{entry.get('by_name', '?')}" + (f" ({role})" if role else "") + f" {reason}"
+    elif action == "sale":   # (16d) a sale in a player's shop
+        return f"In {entry.get('target_name', '?')}'s shop: {reason}"
+    elif action == "trade":   # (16e) a trade between two players
+        return f"Trade: {reason}"
     else:
         text = f"{who}: {action} {target}"
     return f"{text}: {reason}" if reason else text

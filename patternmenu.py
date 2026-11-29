@@ -237,11 +237,11 @@ class PatternScreen:
             return
         self._choose_start()
 
-    def new_attack(self, on_cancel):
+    def new_attack(self, on_cancel, place_key="yours"):
         """The character editor's New attack: a new pattern of yours (what to start from first;
-        Back runs on_cancel)."""
+        Back runs on_cancel). The enemy editor's New pattern: one in its world (place_key)."""
         self.places = lib.places()
-        self.place = self.places[0]
+        self.place = next((p for p in self.places if p.key == place_key), self.places[0])
         self.flow_cancel = on_cancel
         self._choose_start()
 

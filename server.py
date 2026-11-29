@@ -19,6 +19,11 @@ What the server checks
                character, and a signed challenge proving the player's identity
                (identity.py). Joining again with the same identity replaces the old
                connection (after a crash, say).
+    Versions:  (16b.5) each player's game version (versions.py) is kept, logged when it
+               differs from the server's and passed on in the roster. Another version is
+               let in unless the rules turn other versions away; a message type the
+               server doesn't know is ignored from a player on another version (it may
+               be from a newer game) instead of dropping them.
     Moving:    rooms must exist; positions must be inside the room and no faster than
                running (a script's "place" is marked as a jump and only bounds-checked).
                A move that fails is answered with "correct", and the game snaps back.
@@ -39,6 +44,18 @@ What the server checks
                stand-in everyone sees); players must agree to the written rules before
                they can move; saves lose items that aren't allowed and keep stats in
                their limits. Changing the rules tells everyone online at once.
+    Placing:   (16c.5) things placed in rooms while the server runs (liveplace.py): who
+               may place what (the rules' "live" part), one editor per room, the
+               admin log, reports, and each room's last saves in <data>/live/; (16d)
+               the server's own shops in <data>/live/shops/.
+    Shops:     (16d) players' own shops (/shop, playershops.py): who may open one (the
+               rules' "shops" part), one customer at a time, and every sale checked and
+               held by both games before it's finished; sales go in the admin log.
+    Sharing:   (17a) players who don't have the world (or have another copy) download it
+               from the server, on a connection of their own, file by file (worldshare.py).
+    Trades:    (16e) two players swap items and money (trades.py): Z on someone or /trade,
+               who may ask (the rules' "trades" part), both confirm, and the swap is held
+               by both games before it's finished; trades go in the admin log.
 Scripts still run in each player's game, but whatever a modified game gives itself is
 cleaned out by the rules when it saves.
 """
@@ -65,14 +82,19 @@ from moderation import Moderation
 from assets import LOOK, PORTRAITS, VOICE, Checker, list_looks, list_voices, world_assets
 from characters import MAX_BIO, MAX_NAME, clean_text
 from gamestate import GameState
-from netproto import (DEFAULT_PORT, DISCOVER_MAGIC, DISCOVERY_PORT, FACINGS, GAME_VERSION,
-                      JOIN_PREFIX, PROTOCOL, Connection, ProtocolError)
+from liveplace import LiveRooms
+from playershops import PlayerShops
+from trades import Trades
+from worldshare import WorldShare
+from netproto import (DEFAULT_PORT, DISCOVER_MAGIC, DISCOVERY_PORT, FACINGS, JOIN_PREFIX, PROTOCOL,
+                      Connection, ProtocolError)
 from rendezvous import MasterLink, master_address
 from upnp import PortMapping
+from versions import VERSION, clean as clean_version, note as version_note, shown as shown_version
 from saves import progress_from_dict, read_json, write_json_atomic
 from serverrules import load_rules, parse_rules, save_rules
 from sharing import ContentStore, ShareError
-from world_library import content_hash
+from world_library import file_list, list_hash
 from worlds import WorldError, open_world
 
 TICK = 1 / 15              # how often moves are sent on
@@ -142,12 +164,22 @@ class Player:
         self.afk = None            # away (/afk): the reason ("" for none), or None
         self.last_msg_from = None  # who sent them a private message last (for /reply)
         self.battle = False        # in a battle (others see it on their name tag)
+        self.editing = None        # (16c.5) the room they're editing live (name tag: "(editing)")
+        self.shop = None           # (16d) their open shop's setup (name tag: "(shop)"), playershops.py
+        self.shopping = None       # (16d) the Player whose shop they're in (name tag: "(shopping)")
+        self.customer = None       # (16d) who's in their shop
+        self.trading = None        # (16e) the trade they're in (name tag: "(trading)"), trades.py
+        self.purpose = "join"      # (17a) or "download": a connection only fetching the world
+        self.download = None       # (17a) worldshare.Download
+        self.version = None        # their game's version, as their hello said (16b.5)
 
     def snapshot(self):
         return {"id": self.id, "name": self.name, "look": self.look, "voice": self.voice,
                 "voice_fp": self.voice_fp, "portraits": self.portraits, "x": self.x, "y": self.y,
                 "facing": self.facing, "walking": self.walking, "running": self.running,
-                "action": self.action, "battle": self.battle}
+                "action": self.action, "battle": self.battle, "editing": self.editing is not None,
+                "shop": self.shop is not None, "shopping": self.shopping is not None,
+                "trading": self.trading is not None}
 
     def motion(self):
         return {"id": self.id, "x": self.x, "y": self.y, "facing": self.facing,
@@ -162,7 +194,10 @@ class Server:
         server to check in with; listed: on its public list; upnp: ask the router to open
         the port. owner: the player id of whoever hosts it (staff.json can name more)."""
         self.world = open_world(world_id)
-        self.world_hash = content_hash(self.world.root)
+        files = file_list(self.world.root)   # (17a: shared file by file with joiners, worldshare.py)
+        self.world_hash = list_hash(files)
+        self.share = WorldShare(self)
+        self.share.list_files(files)
         self.rooms = {}
         for room_id in self.world.room_ids():
             try:
@@ -208,6 +243,9 @@ class Server:
         self.chat = ChatService(self)
         self.mod = Moderation(self, self.data_dir, owner)
         self.coop = BattleRelay(self)
+        self.live = LiveRooms(self, self.data_dir)   # (16c.5) things placed while it runs
+        self.shops = PlayerShops(self)   # (16d) players' own shops (/shop)
+        self.trades = Trades(self)       # (16e) trades between two players (/trade)
 
     # --- Starting and stopping ---
 
@@ -231,7 +269,7 @@ class Server:
         if self.lan:
             self._open_discovery()
         self.log(f"[server] {self.name}: {self.world.info.name} on port {self.port}"
-                 + (", visible on the LAN" if self.discovery else ""))
+                 + (", visible on the LAN" if self.discovery else "") + f" (game version {VERSION})")
         if self.master:
             key = identity.load_identity(self.data_dir / "server_key.json")
             self.link = MasterLink(self, self.master, key, self.listed, self.log)
@@ -348,17 +386,21 @@ class Server:
         if now - self.last_tick >= TICK:
             self.last_tick = now
             self._send_moves()
+            self.shops.tick()   # (16d: sales nobody answered are called off)
+            self.trades.tick()  # (16e: likewise trade requests and swaps)
             self.public_info = self.info()
             if self.router is not None and self.router.due():
                 threading.Thread(target=self.router.renew, name="upnp", daemon=True).start()
         if now - self.last_ping >= PING_EVERY:
             self.last_ping = now
             for player in list(self.players.values()):
-                if player.status == "joined":
+                if player.status in ("joined", "download"):   # (17a: downloads are kept alive too)
                     player.conn.send({"t": "ping"})
+        self.share.pump()   # (17a: world downloads, paced)
         for player in list(self.players.values()):
-            limit = TIMEOUT if player.status == "joined" else JOIN_TIMEOUT
-            if now - (player.seen if player.status == "joined" else player.connected_at) > limit:
+            settled = player.status in ("joined", "download")
+            limit = TIMEOUT if settled else JOIN_TIMEOUT
+            if now - (player.seen if settled else player.connected_at) > limit:
                 self._drop(player, "Timed out.")
             elif player.conn.closed:
                 self._drop(player, None)
@@ -391,7 +433,20 @@ class Server:
                 continue
             player = Player(self, conn)
             self.players[sock] = player
-            self.selector.register(sock, selectors.EVENT_READ)
+            self._register(sock)
+
+    def _register(self, sock):
+        """Watch a new connection. One that closed earlier in this step is still watched until
+        the step ends, and the system may already have given its number to this one: let that
+        player go first (otherwise the server would stop)."""
+        stale = self.selector.get_map().get(sock.fileno())
+        if stale is not None and stale.fileobj is not sock:
+            old = self.players.get(stale.fileobj)
+            if old is not None:
+                self._drop(old, None)
+            else:
+                self._finish_close(stale.fileobj)
+        self.selector.register(sock, selectors.EVENT_READ)
 
     def _adopt(self, conn):
         if len(self.players) >= self.max_players * 2 + 8:
@@ -400,7 +455,7 @@ class Server:
             return
         player = Player(self, conn)
         self.players[conn.sock] = player
-        self.selector.register(conn.sock, selectors.EVENT_READ)
+        self._register(conn.sock)
         if conn.inbox:   # it may have said hello already
             self._read(player)
 
@@ -436,8 +491,11 @@ class Server:
                 return
             player.seen = now
             handler = getattr(self, f"_on_{message['t']}", None)
+            if handler is None and player.status == "joined" and player.version != VERSION:
+                continue   # (16b.5: a game of another version may send what this one doesn't know)
             if handler is None or (player.status != "joined"
-                                   and message["t"] not in ("info", "rules", "hello", "prove", "bye")):
+                                   and message["t"] not in ("info", "rules", "hello", "prove", "bye",
+                                                            "getworld", "want", "pong")):
                 self._drop(player, f"Sent an unexpected message ({message['t'][:20]}).")
                 return
             handler(player, message)
@@ -462,12 +520,16 @@ class Server:
         for waiters in self.waiting.values():
             if player in waiters:
                 waiters.remove(player)
+        self.share.leaving(player)   # (17a: a download, or its place in line)
         if player.status == "joined":
+            self.shops.leaving(player, game=True)   # (16d: their shop closes; a customer leaves it)
+            self.trades.leaving(player, game=True)  # (16e: their trade or request ends)
             self._leave_room(player)
             self.log(f"[server] {player.name} left" + (f" ({reason})" if reason else ""))
             self._send_roster()
             self.chat.left(player)
             self.coop.left(player)
+            self.live.left(player)
 
     def drop(self, player, reason):
         """Disconnect a player, telling them why (a kick or a ban)."""
@@ -513,11 +575,13 @@ class Server:
 
     def info(self):
         joined = sum(1 for p in self.players.values() if p.status == "joined")
-        return {"t": "info", "name": self.name, "protocol": PROTOCOL, "game": GAME_VERSION,
+        return {"t": "info", "name": self.name, "protocol": PROTOCOL, "game": VERSION,
                 "world": {"id": self.world.info.id, "name": self.world.info.name,
                           "version": self.world.info.version, "hash": self.world_hash},
                 "players": joined, "max": self.max_players, "port": self.port,
                 "rules": None if self.rules.empty else self.rules_version,
+                "other_versions": self.rules.other_versions,
+                "share": self.rules.share_world, "size": self.share.total,   # (17a)
                 **({"key": self.link.key.public_hex, "code": self.link.code} if self.link else {})}
 
     def _on_info(self, player, _message):
@@ -703,6 +767,7 @@ class Server:
         if problem:
             return self._refuse(player, problem)
         character = message["character"]
+        player.version = clean_version(message.get("game"))
         player.public = message["player"]
         player.player_id = identity.player_id(player.public)
         player.name = " ".join(clean_text(character["name"], MAX_NAME).split())
@@ -738,8 +803,12 @@ class Server:
     def _check_hello(self, message):
         if message.get("protocol") != PROTOCOL:
             return (f"This server runs a different version of Linked Reality "
-                    f"(server {GAME_VERSION}, yours {str(message.get('game'))[:12]}). Update so "
+                    f"(server {VERSION}, yours {str(message.get('game'))[:12]}). Update so "
                     "you both match.")
+        theirs = clean_version(message.get("game"))
+        if self.rules.other_versions == "turn_away" and theirs != VERSION:
+            return (f"{self.name} only lets in players on {shown_version(VERSION)}. "
+                    f"You have {shown_version(theirs)}.")
         world = message.get("world") if isinstance(message.get("world"), dict) else {}
         info = self.world.info
         if world.get("id") != info.id:
@@ -766,6 +835,31 @@ class Server:
         player.conn.flush()
         self._drop(player, None)
 
+    def _on_getworld(self, player, message):
+        """(17a) Someone wants the world's files (worldshare.py): who are they?"""
+        if player.status != "new":
+            return self._drop(player, "Asked for the world twice.")
+        theirs = clean_version(message.get("game"))
+        if self.rules.other_versions == "turn_away" and theirs != VERSION:
+            return self._refuse(player, f"{self.name} only lets in players on {shown_version(VERSION)}. "
+                                        f"You have {shown_version(theirs)}.")
+        problem = self.share.getworld(player, message)
+        if problem is None and not identity.valid_public(message.get("player")):
+            problem = "Your identity is missing or broken."
+        if problem:
+            return self._refuse(player, problem)
+        player.purpose = "download"
+        player.version = theirs
+        player.public = message["player"]
+        player.player_id = identity.player_id(player.public)
+        player.nonce = secrets.token_bytes(32)
+        player.status = "challenged"
+        player.conn.send({"t": "challenge", "nonce": player.nonce.hex()})
+
+    def _on_want(self, player, message):
+        """(17a) Which of the world's files they need."""
+        self.share.want(player, message)
+
     def _on_prove(self, player, message):
         if player.status != "challenged":
             return self._drop(player, "Proved who they were before saying hello.")
@@ -773,6 +867,11 @@ class Server:
         if not isinstance(signature, str) or not identity.verify(
                 player.public, JOIN_PREFIX + player.nonce, signature):
             return self._refuse(player, "Your identity couldn't be checked.")
+        if player.purpose == "download":   # (17a: banned players get nothing)
+            refusal = self.mod.ban_note(player)
+            if refusal:
+                return self._refuse(player, refusal)
+            return self.share.proved(player)
         refusal = self.mod.refusal(player)
         if refusal:
             return self._refuse(player, refusal)
@@ -793,9 +892,14 @@ class Server:
                                    "portraits": player.portraits is not None,
                                    "reasons": player.wear_reasons}})
         self._ask_for_content(player)
-        self.log(f"[server] {player.name} joined (player {player.player_id[:8]})")
+        self.live.welcome(player)
+        other = version_note(player.version)
+        self.log(f"[server] {player.name} joined (player {player.player_id[:8]}"
+                 + (f", on an {other}" if other and other[0] in "aeiou" else f", on a {other}" if other else "")
+                 + ")")
         self._send_roster()
         self.chat.joined(player)
+        self.live.joined(player)   # (16c.5: an older copy is told it can't show live things)
 
     # --- In the world ---
 
@@ -809,6 +913,9 @@ class Server:
             if player.room is None:
                 return self._drop(player, "Tried to enter a room this world doesn't have.")
             return self._correct(player)
+        if player.room is not None and room_id != player.room:
+            self.shops.leaving(player)   # (16d: a shop doesn't follow you to another room)
+            self.trades.leaving(player)  # (16e: nor a trade)
         self._leave_room(player)
         player.room = room_id
         player.x, player.y = x, y
@@ -881,9 +988,17 @@ class Server:
         battle = message.get("battle") is True
         if battle != player.battle:
             player.battle = battle
-            for other in self._in_room(player.room) if player.room else []:
-                if other is not player:
-                    other.conn.send({"t": "status", "id": player.id, "battle": battle})
+            self.send_status(player)
+
+    def send_status(self, player):
+        """Everyone else in their room sees their name tag's note: (in battle), (editing),
+        (16d) (shop), (shopping), (16e) (trading)."""
+        message = {"t": "status", "id": player.id, "battle": player.battle, "editing": player.editing is not None,
+                   "shop": player.shop is not None, "shopping": player.shopping is not None,
+                   "trading": player.trading is not None}
+        for other in self._in_room(player.room) if player.room else []:
+            if other is not player:
+                other.conn.send(message)
 
     def _on_coop(self, player, message):
         """Co-op battles: who's in which, and passing their messages along (battlerelay.py)."""
@@ -891,6 +1006,21 @@ class Server:
 
     def _on_mod(self, player, message):
         self.mod.on_message(player, message)
+
+    def _on_live(self, player, message):
+        """(16c.5) Placing things in rooms while the server runs (liveplace.py)."""
+        if player.agreed:
+            self.live.on_message(player, message)
+
+    def _on_shop(self, player, message):
+        """(16d) Players' own shops, and every sale in them (playershops.py)."""
+        if player.agreed:
+            self.shops.on_message(player, message)
+
+    def _on_trade(self, player, message):
+        """(16e) Trades between two players (trades.py)."""
+        if player.agreed:
+            self.trades.on_message(player, message)
 
     def _on_set_rules(self, player, message):
         """An admin changed the rules on the Rules screen."""
@@ -940,8 +1070,8 @@ class Server:
                     viewer.conn.send({"t": "moves", "players": moves})
 
     def _roster(self):
-        return [{"id": p.id, "name": p.name, "room": p.room, "role": self.mod.role(p), "afk": p.afk}
-                for p in self.players.values() if p.status == "joined"]
+        return [{"id": p.id, "name": p.name, "room": p.room, "role": self.mod.role(p), "afk": p.afk,
+                 "version": p.version} for p in self.players.values() if p.status == "joined"]
 
     def send_roster(self):
         self._send_roster()

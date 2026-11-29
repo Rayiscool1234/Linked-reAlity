@@ -5,8 +5,9 @@
     screen.tick() every frame while it's open (it picks up new lists from the server)
     screen.menu goes in the game's list of menus
 
-Everyone sees who's on, with their room, staff badge and whether they're away, and can
-report someone (with a reason) or start a private message. Staff also see each player's
+Everyone sees who's on, with their room, staff badge and whether they're away (and, since
+16b.5, a note when they play another version of the game than the server: "older version
+(16a)"), and can report someone (with a reason) or start a private message. Staff also see each player's
 id and mute, and get Mute / Unmute and Kick; those who can also get Ban (for how long,
 with a reason) and roles. More tabs for staff: Reports (with the chat lines saved with
 each one) and the Admin log; those who can ban also get Bans, to lift one. What staff
@@ -15,6 +16,7 @@ may do is the server's decision (moderation.py); this only offers it.
 import time
 
 from rulesmenu import Stack
+from versions import note as version_note
 from ui import GREY, WHITE, YELLOW, Button, Cycle, Label, ListBox, Menu, Row, TextBlock, TextField
 
 BODY = (940, 400)
@@ -60,6 +62,7 @@ class PlayersScreen:
         self.ban_button = Button("Ban", s, (0, 0), self._ban)
         self.role_choice = Cycle("Role", s, list(ROLE_NAMES), "moderator", names=ROLE_NAMES)
         self.role_button = Button("Set role", s, (0, 0), self._set_role)
+        self.unplace_button = Button("Remove what they placed", s, (0, 0), self._unplace)   # (16c.5)
         # Reports
         self.report_list = ListBox(s, s, BODY[0], rows=2, on_select=self._show_report,
                                    empty_text="No reports. They show here when players send them.")
@@ -67,6 +70,7 @@ class PlayersScreen:
         # Bans
         self.ban_list = ListBox(s, s, BODY[0], rows=3, empty_text="No one is banned.")
         self.unban_button = Button("Unban", s, (0, 0), self._unban)
+        self.unplace_banned_button = Button("Remove what they placed", s, (0, 0), self._unplace_banned)
         # Admin log
         self.log_list = ListBox(s, s, BODY[0], rows=4, on_select=self._show_log,
                                 empty_text="Nothing yet. Every staff action is written here.")
@@ -151,7 +155,7 @@ class PlayersScreen:
         for entry in self.session.roster:
             if isinstance(entry, dict) and isinstance(entry.get("name"), str):
                 players.append(dict(entry, **{k: v for k, v in staff.get(entry.get("id"), {}).items()
-                                              if k in ("pid", "muted")}))
+                                              if k in ("pid", "muted", "placed")}))
         return sorted(players, key=lambda p: p["name"].lower())
 
     def _players_tab(self):
@@ -165,8 +169,13 @@ class PlayersScreen:
             bits = [f"In {p.get('room') or 'the world'}"]
             if p.get("afk") is not None:
                 bits.append("away" + (f": {p['afk']}" if p["afk"] else ""))
+            other = version_note(p.get("version"), session.server_version)
+            if other:
+                bits.append(other)
             if p.get("pid"):
                 bits.append(f"ID {p['pid'][:8]}")
+            if p.get("placed"):
+                bits.append(f"placed {p['placed']}")
             muted = p.get("muted")
             if muted == "lifted":
                 bits.append("muted until lifted")
@@ -189,6 +198,8 @@ class PlayersScreen:
             roles = ["none", "moderator"] + (["admin"] if session.can("admins") else [])
             self.role_choice.set_options(roles, self.role_choice.value, ROLE_NAMES)
             second += [self.role_choice, self.role_button]
+        if session.role is not None and session.server_has("live_placing"):
+            second.append(self.unplace_button)
         if second:
             widgets.append(Row(second, spacing=22))
         self._refresh_buttons()
@@ -208,6 +219,7 @@ class PlayersScreen:
         for button in (self.report_button, self.message_button, self.mute_button, self.unmute_button,
                        self.kick_button, self.ban_button, self.role_button):
             button.enabled = other
+        self.unplace_button.enabled = target is not None and bool(target.get("placed"))
 
     def _reason(self):
         return " ".join(self.reason.text.split())
@@ -301,10 +313,32 @@ class PlayersScreen:
         bans = [b for b in (self.session.staff_info or {}).get("bans", []) if isinstance(b, dict)]
         self.bans = bans
         self.ban_list.set_items(
-            [(f"{b.get('name', '?')}  ·  {'for good' if b.get('until') is None else 'until ' + _when(b['until'])}",
+            [(f"{b.get('name', '?')}  ·  {'for good' if b.get('until') is None else 'until ' + _when(b['until'])}"
+              + (f"  ·  placed {b['placed']}" if b.get("placed") else ""),
               f"{b.get('reason', '')}  ·  by {b.get('by_name', '?')}, {_when(b.get('at'))}", WHITE) for b in bans],
             self.ban_list.selected)
-        return [self.ban_list, Row([self.unban_button])]
+        buttons = [self.unban_button]
+        if self.session.server_has("live_placing"):
+            buttons.append(self.unplace_banned_button)
+        return [self.ban_list, Row(buttons, spacing=34)]
+
+    def _unplace(self):
+        """(16c.5) Remove everything they placed in rooms, everywhere."""
+        target = self._target()
+        if target is None or not target.get("pid"):
+            return
+        self.session.send_live("removeall", player=target["pid"])
+        self._say(f"Removing what {target['name']} placed...", GREY)
+
+    def _unplace_banned(self):
+        index = self.ban_list.selected
+        if index is None or index >= len(self.bans):
+            return self._say("Pick a ban first.", WARN_COLOR)
+        ban = self.bans[index]
+        if not ban.get("placed"):
+            return self._say(f"{ban.get('name', 'They')} placed nothing.", GREY)
+        self.session.send_live("removeall", player=ban.get("pid"))
+        self._say(f"Removing what {ban.get('name', 'they')} placed...", GREY)
 
     def _unban(self):
         index = self.ban_list.selected

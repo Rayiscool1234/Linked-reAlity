@@ -52,6 +52,7 @@ from paths import USER_DIR
 from portraits import load_portraits
 from textbox import TextBox
 from ui import DISABLED, GREY, WHITE, YELLOW, fit_text, play_sound, wrap_text
+from versions import FEATURES, shown as shown_version
 
 SAY_COLOR = WHITE
 SHOUT_COLOR = (255, 225, 90)
@@ -233,12 +234,26 @@ class Chat:
         if pose and self.on_pose is not None and pose.group(1).lower() not in self.session_commands \
                 and self.on_pose(pose.group(1).lower()):
             return   # /sit and such: a pose your look has, played here (others see it as you move)
+        word = re.match(r"/([A-Za-z]+)", text)
+        if (word and word.group(1).lower() in ("place", "unstuck")
+                and not self.session.server_has("live_placing")):   # (16c.5: say why, not "no such command")
+            self.report(f"This server's version ({shown_version(self.session.server_version)}) can't take placed "
+                        f"things: placing needs {shown_version(FEATURES['live_placing'])} or newer on the server.")
+            return
+        if word and word.group(1).lower() == "shop" and not self.session.server_has("shops"):   # (16d)
+            self.report(f"This server's version ({shown_version(self.session.server_version)}) has no player "
+                        f"shops: they need {shown_version(FEATURES['shops'])} or newer on the server.")
+            return
+        if word and word.group(1).lower() == "trade" and not self.session.server_has("trades"):   # (16e)
+            self.report(f"This server's version ({shown_version(self.session.server_version)}) can't do "
+                        f"trades: they need {shown_version(FEATURES['trades'])} or newer on the server.")
+            return
         self.session.send_chat(text, ooc, face)
 
     # Names the server uses for commands (never taken as poses)
     session_commands = {"me", "shout", "whisper", "w", "ooc", "msg", "pm", "tell", "reply", "r", "roll",
                         "dice", "flip", "afk", "who", "help", "report", "mute", "unmute", "kick", "ban",
-                        "unban", "role", "reports", "adminlog"}
+                        "unban", "role", "reports", "adminlog", "place", "unstuck", "shop", "trade"}
 
     def _clean(self, text):
         """Text as you see it: with the word filter on, listed words are starred out."""

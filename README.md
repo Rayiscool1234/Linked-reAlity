@@ -8,7 +8,7 @@
 <p align="center">
   <img alt="Python 3.13" src="https://img.shields.io/badge/python-3.13-3776AB?logo=python&logoColor=white">
   <img alt="pygame 2.6" src="https://img.shields.io/badge/pygame-2.6-2E8B57">
-  <img alt="Progress: 15 of 17 steps" src="https://img.shields.io/badge/progress-15%20of%2017%20steps-FFD700">
+  <img alt="Progress: 17 of 17 steps" src="https://img.shields.io/badge/progress-17%20of%2017%20steps-FFD700">
   <img alt="Status: in development" src="https://img.shields.io/badge/status-in%20development-orange">
 </p>
 
@@ -37,9 +37,18 @@ from other people are safe to play.
 | 🗺️ **Worlds** | Rooms made in [Tiled](https://www.mapeditor.org/), warps, NPCs, triggers, music, and scripts with dialogue, choices, flags, items and stats |
 | 🧍 **Characters** | Your own characters with looks, voices, portraits and a bio; progress is saved per character and per world; export a character as a `.zip` to share it |
 | ⚔️ **Battles** | FIGHT, ACT, MAGIC, ITEM, SPARE and DEFEND with a timing bar, TP, spells and mercy; bullet patterns as files, including blue and orange bullets |
-| 🤝 **Together** | Co-op battles (others nearby can join yours) and friendly one-on-one battles between players |
+| 🤝 **Together** | Co-op battles (others nearby can ask to join yours) and friendly one-on-one battles between players |
 | 🎨 **Pattern editor** | Make bullet patterns in the game: a timeline, a live preview, test them with your own heart, fairness warnings; use them as your own attacks |
-| 🌐 **Multiplayer** | Host or join on your network or online: join codes, a public game list, a relay when routers get in the way |
+| 👾 **Enemy and battle editors** | Make a world's enemies (**Create > Enemies**): stats, looks (import a sprite sheet), attacks, words, ACTs with effects, item drops, sounds and music, balance warnings. Put them in battles (**Create > Battles**) with allies, a background, music and their own rules. Fight either straight away |
+| 🏠 **Room editor** | Fill a world's rooms in the game (**Create > Rooms**): people with pages, choices and effects, signs, chests, doors (locked ones too), spawn points, triggers, enemies to bump into, walls and decorations. Drag them into place, pick looks from a sprite library, change what was made in Tiled without touching the map, and walk around the room to try it |
+| 📍 **Live placing** | On a server, place things while you play: **/place** puts one in front of you, and staff can **Pause > Edit this room**. Everyone sees changes at once. **F** on a placed thing to edit, move, remove or report it, **/unstuck** if you're stuck, and each room's last 20 saves can be put back. The rules say who may place: off, staff, or everyone |
+| 🎒 **Items** | Make a world's items in the game (**Create > Items**): healing, weapons, armor and key items, what they're worth, and what using one does |
+| 🛒 **Shops** | DELTARUNE-style shops (**Create > Shops**): what they sell and for how much, stock that refills, what they buy back, talk topics and the shopkeeper's lines, a background and music. Put the shopkeeper in a room with the room editor, and try a shop as any character with pretend money |
+| 🏪 **Player shops** | On a server, **/shop** opens your own shop: sell from your bag and buy from others at your prices. Others press **Z** on you to shop; every sale is checked by the server and both games. The rules say who may open one: off, staff, or everyone |
+| 🤝 **Trades** | On a server, press **Z** on someone and pick **Trade** (or type **/trade** and their name): both put items and money on the table, both confirm, and the server swaps them, checked by both games. **Settings > Chat** says who may ask you; the rules say who may trade |
+| 🌐 **Multiplayer** | Host or join on your network or online: join codes, a public game list, a relay when routers get in the way; a warning before you join a server on another version of the game |
+| 📥 **World downloads** | Join a server whose world you don't have and the game offers to download it (after a small change, only what changed). Downloaded worlds are kept apart from your own, checked before they're used, and listed in **Worlds**; hosts can turn sharing off in the rules |
+| 📦 **Sharing by hand** | One **Import** for everything (**Create > Import**, or drop the file on the window): worlds, characters, patterns, enemies, battles and shops are told apart by what's inside, and you're asked which of your worlds it goes into. Export a whole world as one `.zip`, or a shop with its items. **Worlds > Duplicate** makes any world (built-in or downloaded too) into one of your own to change |
 | 💬 **Chat** | In-character speech bubbles and text boxes, OOC, `/me`, whispers, private messages and dice rolls |
 | 🛡️ **Servers** | Rules players agree to, limits on looks, items, stats and battles, staff roles, reports, mutes, kicks and bans |
 
@@ -53,19 +62,39 @@ python main.py              # or: uv run main.py
 ```
 
 The first time it starts, the game makes a `UserData/` folder for your settings,
-characters and saves.
+characters and saves. If the game ever crashes, what happened is written to
+`UserData/crash.log`.
+
+### Making a release
+
+A release is one folder people unzip and run: no Python, no install, no `.py` files.
+Build it on the system it's for (on Windows for Windows players):
+
+```bash
+uv add --dev pyinstaller                 # once (or: python -m pip install pyinstaller)
+python release/build_release.py --check  # shows what would go in; builds nothing
+python release/build_release.py          # asks, then makes release/Linked Reality <version>.zip
+```
+
+It holds `Linked Reality.exe` with its `_internal` folder, `Assets/`, `Fonts/`, `Worlds/`,
+a `Read me.txt` for players and a `licences/` folder. `UserData/` is never in it: each
+player's game makes its own next to the .exe. The build stops if it finds anything
+private (like `identity.json`) or any of the game's source code in what it made.
+Unzip the result somewhere new and play it before sharing it. The font's licence
+(CC BY-NC-SA 3.0) means a release may not be sold.
 
 ## ✦ Controls
 
 | Key | In the world | In a battle |
 |---|---|---|
 | **Arrow keys** / **WASD** | Walk | Pick a command; move your heart |
-| **Z** / **Enter** | Talk, confirm | Confirm, hit the timing bar |
+| **Z** / **Enter** | Talk, confirm; on a server, trade with, shop with or challenge another player | Confirm, hit the timing bar |
 | **X** / **Shift** | Hold to run, skip text | Go back |
 | **T** | Chat (**/** starts a command) | Chat |
 | **L** | Chat log | Chat log |
 | **C** | Character menu | |
 | **E** | Poses | |
+| **F** | On a server: edit, move, remove or report the placed thing in front of you | |
 | **Esc** | Pause | Pause |
 
 <details>
@@ -79,6 +108,21 @@ characters and saves.
 | **Delete** | Remove a spawner |
 | **Ctrl+S** | Save |
 | **Arrow keys** | Nudge the picked spawner |
+
+</details>
+
+<details>
+<summary><b>Enemy and battle editor keys</b></summary>
+
+| Key | Does |
+|---|---|
+| **Ctrl+Z** / **Ctrl+Y** | Undo / redo |
+| **Ctrl+S** | Save |
+| **Shift+Enter** | A new line, while typing a text |
+| **Space** | Stop an attack's preview |
+| **Esc** | Back (stop a preview, or leave the editor) |
+
+Drag a PNG onto the window: in the enemy editor it becomes a look; in the battle editor, the background.
 
 </details>
 
@@ -110,6 +154,10 @@ python server.py --world sandbox --name "My server" --data server_data
 | `--owner <player id>` | Who owns it (**Settings > Copy my player ID**) |
 | `--no-lan` | Don't show up on the local network |
 
+A server keeps what was placed on it live in `live/` in its data folder, in the same
+format as a world's `placed/` folder, so it can be copied into the world by hand. When you
+host from the game, **Create > Rooms > From your server** copies it into your world.
+
 The master server and relay (join codes, the public list, and connections through
 strict routers) are set up as described in [`Deploy/SETUP.md`](Deploy/SETUP.md).
 
@@ -123,14 +171,16 @@ A world is a folder in `Worlds/` (or `UserData/worlds/` for ones you add):
 my_world/
 ├── manifest.json        name, author, version, where you start
 ├── rooms/               one Tiled map (.tmj) per room
+├── placed/              what the room editor placed in each room (laid over its map)
 ├── tilesets/            what the maps are drawn with
 ├── sprites/             NPC and enemy looks (.png + .json)
 ├── dialogue/            scripts: what happens when you talk or step somewhere
-├── enemies/             one .json per enemy
-├── battles/             which enemies fight together
+├── enemies/             one .json per enemy (or make them with the enemy editor)
+├── battles/             which enemies fight together (or make them with the battle editor)
 ├── patterns/            bullet patterns (or make them with the pattern editor)
 ├── bullets/             pictures for bullets
-├── items.json           what can be carried
+├── shops/               one .json per shop (or make them with the shop editor)
+├── items.json           what can be carried (or make them with the item editor)
 ├── stats.json           extra stats
 └── music/  sounds/  faces/  voices/  backgrounds/
 ```
@@ -140,9 +190,17 @@ Every format is explained at the top of the file that reads it:
 | To learn about | Read |
 |---|---|
 | Worlds and how to build rooms in Tiled | [`worlds.py`](worlds.py) |
+| What the room editor places in rooms | [`placelib.py`](placelib.py) |
+| Placing things live on a server | [`liveplace.py`](liveplace.py) |
 | Scripts, conditions and actions | [`events.py`](events.py), [`gamestate.py`](gamestate.py) |
 | Dialogue, faces and voices | [`dialogue.py`](dialogue.py), [`textmarkup.py`](textmarkup.py) |
 | Items and stats | [`items.py`](items.py), [`stats.py`](stats.py) |
+| Shops | [`shoplib.py`](shoplib.py) |
+| Players' shops on a server | [`playershops.py`](playershops.py) |
+| Trades between players | [`trades.py`](trades.py) |
+| Sharing a server's world, and downloaded worlds | [`worldshare.py`](worldshare.py), [`downloads.py`](downloads.py) |
+| What the one Import recognises, and how | [`importer.py`](importer.py) |
+| Making a release, and crash reports | [`release/build_release.py`](release/build_release.py), [`crashlog.py`](crashlog.py) |
 | Enemies and battles | [`battle.py`](battle.py) |
 | Bullet patterns | [`patterns.py`](patterns.py) |
 | Sprites and animations | [`sprites.py`](sprites.py) |
@@ -159,8 +217,15 @@ The `sandbox` world in `Worlds/` is a small working example of all of it.
 - [x] DELTARUNE-style battles, bullet patterns as files
 - [x] Co-op battles and friendly battles between players
 - [x] An in-game pattern editor, with your own patterns as attacks
-- [ ] NPCs, shops and trades made by players, and an enemy editor
-- [ ] Content sharing: worlds, patterns, characters and shops sent between players
+- [x] In-game enemy and battle editors (Create > Enemies and Battles)
+- [x] Version checks: warnings when players and servers run different versions
+- [x] An in-game room editor: people, chests, doors, enemies and more (Create > Rooms)
+- [x] Live placing on servers: /place, Edit this room, and staff tools for what players place
+- [x] Shops: item and shop editors, shopkeepers in rooms, and players' own shops (/shop)
+- [x] Trades between players (Z > Trade, /trade)
+- [x] World downloads when joining a server (17a)
+- [x] One Import for everything, world and shop exports, and duplicating worlds (17b)
+- [x] Releases: a folder people unzip and run, with no Python needed
 
 ## ✦ Credits
 

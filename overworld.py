@@ -116,6 +116,10 @@ class RemotePlayer:
         self.walking = self.running = False
         self.action = None
         self.battle = False       # in a battle (shown on the name tag)
+        self.editing = False      # (16c.5) editing a room live (shown on the name tag too)
+        self.shop = False         # (16d) their shop is open ("(shop)"), or they're in someone's
+        self.shopping = False
+        self.trading = False      # (16e) in a trade ("(trading)")
         self.anim = self.action_time = self.idle_time = 0.0
         self.apply(data)
         self.draw_x, self.draw_y = self.x, self.y
@@ -134,6 +138,11 @@ class RemotePlayer:
             self.action, self.action_time = action, 0.0
         if "battle" in data:
             self.battle = data["battle"] is True
+        if "editing" in data:
+            self.editing = data["editing"] is True
+        for key in ("shop", "shopping", "trading"):   # (16d, 16e)
+            if key in data:
+                setattr(self, key, data[key] is True)
 
     def update(self, dt):
         dx, dy = self.x - self.draw_x, self.y - self.draw_y
@@ -193,6 +202,7 @@ class Overworld:
         self.talking_to = None    # the Actor turned to face the player, if any
         self.others = {}          # other players in this room (online), by their id
         self.on_battle = None     # on_battle(args, done): starts a script's battle (main.py)
+        self.on_shop = None       # (16d) on_shop(args, done): opens a script's shop (main.py)
         self.on_join = None       # on_join(other): Z on another player who's in a battle (co-op)
         self.on_player = None     # on_player(other): Z on another player who isn't (a challenge)
         self.name_font = name_font
@@ -203,6 +213,9 @@ class Overworld:
         self.fading = -1          # -1 fading in, +1 fading out, 0 none
         self.pending = None       # warp waiting for the fade-out to finish
         self.warp_lock = set()    # warps the player is standing in and must leave first
+        self.arrived = None       # (16c.5) the spawn point the player came into this room by
+        self.refresh_wanted = False   # (16c.5) the room's live things changed: refresh once free
+        self.carrying = None      # (16c.5) F > Move: (sheet or None, size) shown where it'll go
         if start is None or not self._resume(start):
             self.enter(world.info.start_room, world.info.start_spawn)
 
@@ -215,6 +228,7 @@ class Overworld:
         if spawn is None:
             raise WorldError(f"room '{room_id}' has no spawn named '{spawn_name}'")
         self._arrive(room, spawn.x, spawn.y, spawn.facing)
+        self.arrived = spawn_name
 
     def _resume(self, start):
         """Carry on from a saved spot. False if it can't be used (the room or the spot
@@ -232,6 +246,7 @@ class Overworld:
                         "(with everything you had)")
             return False
         self._arrive(room, start.x, start.y, start.facing)
+        self.arrived = None
         return True
 
     def snapshot(self):
@@ -426,6 +441,15 @@ class Overworld:
             return
         self.on_battle(args, done)
 
+    def shop(self, args, done):
+        """(16d) A script's {"do": "shop"}: the game shows it; done() once you've left."""
+        self.player.walking = False
+        if self.on_shop is None:
+            self.report("Shops can't open here")
+            done()
+            return
+        self.on_shop(args, done)
+
     def stop_scripts(self):
         """End whatever script is running, without it carrying on (after a Game Over)."""
         if self.runner is not None:
@@ -516,6 +540,8 @@ class Overworld:
 
     def update(self, dt, keys):
         dt = max(0.0, dt)
+        if self.refresh_wanted and not self.busy:
+            self.refresh_room()
         self._animate(dt)
         if self.fading:
             self._update_fade(dt)
@@ -678,6 +704,120 @@ class Overworld:
         target_y = round(p.y - p.sprite.size[1] / 2)
         self.camera = (_axis(target_x, view_w, room.width), _axis(target_y, view_h, room.height))
 
+    # --- Live changes (16c.5) ---
+
+    def refresh_room(self):
+        """The room's live things changed: load it again where you stand (no fade, no
+        "on entering"). Anyone standing inside something solid now is moved out of it.
+        Returns what to tell the player, or None."""
+        self.refresh_wanted = False
+        room_id = self.room.id
+        self.world.forget(room_id)
+        try:
+            room = self.world.room(room_id)
+        except WorldError as err:
+            self.report(str(err))
+            return None
+        old_music = self.world.music_for(self.room)
+        self.room = room
+        self.actors = {id(obj): Actor(obj, sheet) for obj, sheet in room.npcs}
+        self.talking_to = None
+        self.warp_lock = {id(w) for w in self._touching_warps()}
+        self.trigger_lock = {id(t) for t in self._touching_triggers()}
+        music = self.world.music_for(room)
+        if music != old_music:
+            if music == "":
+                self.audio.stop_music()
+            elif music is not None:
+                self.audio.play_music(music)
+        if self._stuck(self.player.x, self.player.y):
+            moved = self.unstick()
+            message = ("Something was placed where you stood, so you were moved out of the way."
+                       if moved else None)
+            if message:
+                self.report(message)
+            return message
+        return None
+
+    def _stuck(self, x, y):
+        left, top, right, bottom = self.player.box(x, y)
+        room = self.room
+        if left < 0 or top < 0 or right > room.width or bottom > room.height:
+            return True
+        return bool(room.blocked(left, top, right, bottom, self.present))
+
+    def unstick(self):
+        """Move the player to the nearest free spot (a few tiles at most), else to the
+        spawn point they came in by. Returns True if they moved."""
+        p, room = self.player, self.room
+        step = max(4, room.tile_w // 2)
+        for ring in range(1, 13):
+            spots = []
+            for dx in range(-ring, ring + 1):
+                for dy in range(-ring, ring + 1):
+                    if max(abs(dx), abs(dy)) == ring:
+                        spots.append((abs(dx) + abs(dy), p.x + dx * step, p.y + dy * step))
+            for _d, x, y in sorted(spots):
+                if not self._stuck(x, y):
+                    p.x, p.y = float(x), float(y)
+                    self.jumped = True
+                    self._update_camera()
+                    return True
+        return self.unstuck()
+
+    def unstuck(self):
+        """(/unstuck) Back to the spawn point you came into this room by (else its first).
+        Never the nearest free spot, so it can't take you past a wall or a locked door."""
+        spawns = self.room.spawns
+        spawn = spawns.get(self.arrived) if self.arrived else None
+        spawn = spawn or (next(iter(spawns.values())) if spawns else None)
+        if spawn is None:
+            return False
+        p = self.player
+        p.x, p.y = float(spawn.x), float(spawn.y)
+        p.facing = spawn.facing if spawn.facing in FACINGS else p.facing
+        p.walking = False
+        self.jumped = True
+        self.warp_lock = {id(w) for w in self._touching_warps()}
+        self.trigger_lock = {id(t) for t in self._touching_triggers()}
+        self._update_camera()
+        return True
+
+    def ahead(self, size=(16, 16)):
+        """(x, y): the feet of something of that size put down right in front of the player
+        (/place, F > Move)."""
+        p = self.player
+        left, top, right, bottom = p.box()
+        w, h = size
+        if p.facing == "up":
+            return p.x, top - 2
+        if p.facing == "down":
+            return p.x, bottom + h + 2
+        if p.facing == "left":
+            return left - w / 2 - 2, p.y
+        return right + w / 2 + 2, p.y
+
+    def facing_thing(self):
+        """Whatever is right in front of the player (any object of the room that's here,
+        live things first), for F; or None."""
+        left, top, right, bottom = self.player.box()
+        reach = {"down": (left, bottom, right, bottom + REACH),
+                 "up": (left, top - REACH, right, top),
+                 "left": (left - REACH, top, left, bottom),
+                 "right": (right, top, right + REACH, bottom)}[self.player.facing]
+        px, py = (left + right) / 2, (top + bottom) / 2
+        best = None
+        for obj in self.room.objects + [w.obj for w in self.room.warps if w.obj is not None] \
+                + [t.obj for t in self.room.triggers] + self.room.wall_objects:
+            if obj is None or not self.present(obj) or obj.cls == "spawn":
+                continue
+            ol, ot, orr, ob = _object_box(obj)
+            if ol < reach[2] and reach[0] < orr and ot < reach[3] and reach[1] < ob:
+                rank = (0 if obj.layer == "live" else 1, abs((ol + orr) / 2 - px) + abs((ot + ob) / 2 - py))
+                if best is None or rank < best[0]:
+                    best = (rank, obj)
+        return best[1] if best else None
+
     # --- Drawing ---
 
     def draw(self, screen):
@@ -689,23 +829,40 @@ class Overworld:
 
         room.draw(view, cam_x, cam_y, above=False)
         # Characters stand on their feet: whoever is lower on screen is drawn in front
-        standing = [(round(p.y), round(p.x), p.frame())]
+        standing = [(round(p.y), round(p.y), round(p.x), p.frame())]
         for obj, _sheet in room.npcs:
             if not self.present(obj):
                 continue
             left, top, right, bottom = _object_box(obj, point_size=0)
             actor = self.actors.get(id(obj))
             if actor is not None:
-                standing.append((round(bottom), round((left + right) / 2), actor.frame()))
+                layer = obj.properties.get("layer")   # (16c: a decoration under or over everyone)
+                order = -10 ** 9 if layer == "under" else 10 ** 9 if layer == "over" else round(bottom)
+                standing.append((order, round(bottom), round((left + right) / 2), actor.frame()))
         tags = []
         for other in self.others.values():
             frame = other.frame()
-            standing.append((round(other.draw_y), round(other.draw_x), frame))
-            tags.append((other.name + (" (in battle)" if other.battle else ""), round(other.draw_x),
+            standing.append((round(other.draw_y), round(other.draw_y), round(other.draw_x), frame))
+            note = (" (in battle)" if other.battle else " (editing)" if other.editing else
+                    " (trading)" if other.trading else " (shopping)" if other.shopping else
+                    " (shop)" if other.shop else "")
+            tags.append((other.name + note,
+                         round(other.draw_x),
                          round(other.draw_y) - frame.origin[1]))
-        for feet_y, feet_x, frame in sorted(standing, key=lambda s: s[0]):
+        for _order, feet_y, feet_x, frame in sorted(standing, key=lambda s: s[0]):
             ox, oy = frame.origin
             view.blit(frame.image, (feet_x - ox - cam_x, feet_y - oy - cam_y))
+        if self.carrying is not None:   # (16c.5: F > Move: where it'll go)
+            sheet, size, rect = self.carrying
+            x, y = self.ahead(size)
+            if rect or sheet is None:
+                box = pygame.Rect(round(x - size[0] / 2 - cam_x), round(y - size[1] - cam_y), *size)
+                pygame.draw.rect(view, (255, 255, 0), box, width=1)
+            else:
+                frame = sheet.frame("idle", self.player.facing, 0)
+                ghost = frame.image.copy()
+                ghost.set_alpha(150)
+                view.blit(ghost, (round(x - frame.origin[0] - cam_x), round(y - frame.origin[1] - cam_y)))
         room.draw(view, cam_x, cam_y, above=True)
 
         vw, vh = view.get_size()

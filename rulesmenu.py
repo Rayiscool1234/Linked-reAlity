@@ -1,5 +1,5 @@
-"""The Rules screen: a server's rules in five tabs (Rules, Looks & Voices, Items, Stats,
-Battles).
+"""The Rules screen: a server's rules in six tabs (Rules, Looks & Voices, Items, Stats,
+Battles, and since 16c.5 Placing).
 
     screen = RulesScreen(panel, center, font, small_font)
     screen.open(rules, world, mode, title, ...)      # mode: "view", "agree" or "edit"
@@ -9,6 +9,14 @@ Battles).
 "view"  shows them (players: from the picker or the pause menu).
 "agree" shows them with "I agree" (it works after AGREE_DELAY seconds) and "Leave".
 "edit"  lets the host change them; Save hands a new ServerRules to on_save.
+
+The Rules tab, when editing, also has "Players on other versions" (16b.5): let them in
+with a warning, or turn them away. It's greyed out (saying why) when the server's version
+doesn't have it (open(..., versions=False), for an admin on an older server).
+
+The Placing tab (16c.5) says who may place things in rooms while the server runs: nobody,
+staff (the default) or everyone, and for everyone how many things each and in which rooms.
+open(..., placing=False) greys it out on a server whose version doesn't have it.
 """
 import math
 
@@ -18,11 +26,14 @@ from patterns import PatternBook
 from assets import LOOK, PORTRAITS, VOICE, Asset, Checker, character_portraits, list_looks, list_voices
 from battle import SPELLS
 from characters import list_characters
-from serverrules import MAX_RULE_TEXT, MAX_RULES, StatLimit, stat_choices
+from serverrules import LIVE_PLACING, MAX_RULE_TEXT, MAX_RULES, OTHER_VERSIONS, StatLimit, stat_choices
 from ui import (GREY, WHITE, YELLOW, Button, Cycle, Label, ListBox, Menu, Row, TextBlock, TextField,
                 Toggle, Widget, play_sound, wrap_text)
+from versions import MISSING as VERSION_MISSING
 
-TABS = ("Rules", "Looks & Voices", "Items", "Stats", "Battles")
+TABS = ("Rules", "Looks & Voices", "Items", "Stats", "Battles", "Placing")
+LIVE_NAMES = {"off": "Off", "staff": "Staff only", "everyone": "Everyone"}
+LIVE_LIMITS = (1, 3, 5, 10, 20, 50)
 BATTLE_NAMES = {"all": "Allowed", "world": "Only the world's", "off": "Off"}
 GAME_OVER_NAMES = {None: "The world decides", True: "Yes", False: "No (\"You lose\")"}
 SPELL_MODES = {"any": "Any spell", "only": "Only these"}
@@ -36,6 +47,7 @@ BODY = (940, 390)
 NOT_ALLOWED_COLOR = (255, 140, 140)
 MODE_NAMES = {"any": "Any", "approved": "Approved only", "world": "The world's own"}
 PORTRAIT_NAMES = {"any": "Any", "approved": "Approved only", "none": "None"}
+VERSION_NAMES = {"let_in": "Let in with a warning", "turn_away": "Turn away"}   # (16b.5)
 
 
 class Stack(Widget):
@@ -184,7 +196,7 @@ class RulesScreen:
         self.save_button = Button("Save", font, (0, 0), self._save)
         self.back_button = Button("Back", font, (0, 0), self.back)
         self.footer = Row([self.back_button], spacing=60)
-        for widget in (self.title, self.note, Row(self.tab_buttons, spacing=36), self.body, self.footer):
+        for widget in (self.title, self.note, Row(self.tab_buttons, spacing=22), self.body, self.footer):
             self.menu.add(widget)
         self._build_widgets()
 
@@ -195,10 +207,16 @@ class RulesScreen:
         return self.menu.visible
 
     def open(self, rules, world, mode="view", title="Rules", note=None, character_note=None,
-             editable=True, **callbacks):
+             editable=True, versions=True, placing=True, shops=True, trades=True, share=True, **callbacks):
         """callbacks: on_back(), on_agree(), on_leave(), on_save(rules) as the mode needs
-        (on_save returns a problem to show, or None); live: what to say after saving."""
+        (on_save returns a problem to show, or None); live: what to say after saving.
+        versions: False when the server's version has no rule for other versions."""
         self.rules = rules.copy()
+        self.versions_ok = versions
+        self.live_ok = placing
+        self.shops_ok = shops   # (16d) False: the server's version has no player shops
+        self.trades_ok = trades   # (16e) False: ...nor trades
+        self.share_ok = share and versions   # (17a) False: ...nor sharing its world (older than 16b.5 can't either)
         self.world = world
         self.mode = mode if mode != "edit" or editable else "view"
         self.callbacks = callbacks
@@ -278,7 +296,8 @@ class RulesScreen:
         for i, button in enumerate(self.tab_buttons):
             button.color = YELLOW if i == index else WHITE
         editing = self.mode == "edit"
-        builder = (self._rules_tab, self._looks_tab, self._items_tab, self._stats_tab, self._battles_tab)[index]
+        builder = (self._rules_tab, self._looks_tab, self._items_tab, self._stats_tab, self._battles_tab,
+                   self._placing_tab)[index]
         self.body.set_widgets(builder(editing))
         self.menu.layout()
 
@@ -286,7 +305,7 @@ class RulesScreen:
         f, s = self.font, self.small
         # Rules
         self.rule_list = RuleList(s, BODY[0], BODY[1])
-        self.rule_edit_list = RuleList(s, BODY[0], 230, on_select=self._pick_rule)
+        self.rule_edit_list = RuleList(s, BODY[0], 180, on_select=self._pick_rule)   # (230 before 16b.5)
         self.rule_field = TextField(s, BODY[0], MAX_RULE_TEXT, lines=2, placeholder="Write a rule...",
                                     on_enter=self._add_rule)
         self.rule_buttons = Row([Button("Add", f, (0, 0), self._add_rule),
@@ -294,6 +313,23 @@ class RulesScreen:
                                  Button("Remove", f, (0, 0), self._remove_rule),
                                  Button("Up", f, (0, 0), lambda: self._move_rule(-1)),
                                  Button("Down", f, (0, 0), lambda: self._move_rule(1))], spacing=34)
+        self.versions_mode = Cycle("Players on other versions", s, list(OTHER_VERSIONS), "let_in",
+                                   self._set_versions, VERSION_NAMES, padding=4)
+        self.versions_note = Label("Players on other versions: " + VERSION_MISSING[0].lower() + VERSION_MISSING[1:],
+                                   s, color=GREY, padding=4)
+        self.versions_ok = True
+        self.share_mode = Cycle("Share the world", s, ["yes", "no"], "yes", self._set_share,
+                                {"yes": "Yes", "no": "No"}, padding=4)   # (17a)
+        # Placing (16c.5)
+        self.live_text = TextBlock(s, BODY[0], lines=6)
+        self.live_mode = Cycle("Placing things in rooms", s, list(LIVE_PLACING), "staff", self._set_live,
+                               LIVE_NAMES, padding=4)
+        self.live_limit = Cycle("Things each player may have placed", s, list(LIVE_LIMITS), 10, self._set_live,
+                                {n: str(n) for n in LIVE_LIMITS}, padding=4)
+        self.live_rooms_mode = Cycle("Rooms players may place in", s, ["all", "only"], "all", self._set_live_rooms,
+                                     {"all": "Every room", "only": "Only these"}, padding=4)
+        self.live_room_list = ListBox(f, s, BODY[0], rows=3, on_select=self._toggle_live_room,
+                                      empty_text="This world has no rooms")
         # Looks & Voices
         self.looks_text = TextBlock(s, BODY[0], lines=12)
         self.use_world = Toggle("Use the world's own rules", s, True, self._toggle_world_rule)
@@ -317,6 +353,12 @@ class RulesScreen:
         self.items_text = Label("", s, color=GREY)
         self.item_list = ListBox(f, s, BODY[0], rows=3, on_select=self._toggle_item,
                                  empty_text="This world has no items")
+        self.shops_mode = Cycle("Player shops (/shop)", s, list(LIVE_NAMES), "everyone", self._set_shops,
+                                LIVE_NAMES, padding=4)   # (16d)
+        self.shops_text = Label("", s, color=GREY)
+        self.trades_mode = Cycle("Trades", s, list(LIVE_NAMES), "everyone", self._set_trades,
+                                 LIVE_NAMES, padding=4)   # (16e)
+        self.trades_text = Label("", s, color=GREY)
         # Stats
         self.stats_text = Label("", s, color=GREY)
         self.stat_list = ListBox(f, s, BODY[0], rows=3, on_select=self._pick_stat)
@@ -351,7 +393,77 @@ class RulesScreen:
             self.rule_list.set_rules(self.rules.rules)
             return [self.rule_list]
         self.rule_edit_list.set_rules(self.rules.rules, self.rule_edit_list.selected)
-        return [self.rule_edit_list, self.rule_field, self.rule_buttons]
+        self.versions_mode.set_value(self.rules.other_versions)
+        versions = self.versions_mode if self.versions_ok else self.versions_note   # (greyed out, saying why)
+        if not self.share_ok:   # (an older server can't share its world: no row)
+            return [self.rule_edit_list, self.rule_field, self.rule_buttons, versions]
+        self.share_mode.set_value("yes" if self.rules.share_world else "no")
+        return [self.rule_edit_list, self.rule_field, self.rule_buttons,
+                Row([versions, self.share_mode], spacing=30)]   # (17a: sharing the world with joiners beside it)
+
+    def _set_versions(self, value):
+        self.rules.other_versions = value
+        self._changed()
+
+    def _set_share(self, value):
+        self.rules.share_world = value == "yes"
+        self._changed()
+
+    # --- Placing (16c.5) ---
+
+    def _placing_tab(self, editing):
+        rules = self.rules
+        words = {"off": "Nobody can place things in rooms here. What's placed stays, and staff can remove it.",
+                 "staff": "The owner, admins and moderators can place anything in rooms (/place), edit a whole "
+                          "room (Pause > Edit this room), and change or remove things (F).",
+                 "everyone": "Staff can place anything. Players can place people, signs and decorations that "
+                             f"only say words: up to {rules.live_limit} each"
+                             + (" in any room." if rules.live_rooms is None else
+                                f", in {len(rules.live_rooms)} room{'s' if len(rules.live_rooms) != 1 else ''}.")}
+        self.live_text.set_lines([(words[rules.live_placing], GREY)]
+                                 + ([("This server's version doesn't have placing.", GREY)] if not self.live_ok else []))
+        if not editing or not self.live_ok:
+            return [self.live_text]
+        self.live_mode.set_value(rules.live_placing)
+        widgets = [self.live_text, self.live_mode]
+        if rules.live_placing == "everyone":
+            self.live_limit.set_value(rules.live_limit if rules.live_limit in LIVE_LIMITS else 10)
+            self.live_rooms_mode.set_value("all" if rules.live_rooms is None else "only")
+            widgets += [self.live_limit, self.live_rooms_mode]
+            if rules.live_rooms is not None:
+                self._refresh_live_rooms()
+                widgets.append(self.live_room_list)
+        return widgets
+
+    def _set_live(self, _value):
+        self.rules.live_placing = self.live_mode.value
+        if self.live_limit.value in LIVE_LIMITS:
+            self.rules.live_limit = self.live_limit.value
+        self._changed()
+        self.show_tab(self.tab)
+
+    def _set_live_rooms(self, value):
+        self.rules.live_rooms = None if value == "all" else list(self.world.room_ids())
+        self._changed()
+        self.show_tab(self.tab)
+
+    def _refresh_live_rooms(self):
+        self.live_room_ids = list(self.world.room_ids())
+        allowed = set(self.rules.live_rooms or [])
+        self.live_room_list.set_items([(r, "Players may place here" if r in allowed else "Not for players",
+                                        WHITE if r in allowed else NOT_ALLOWED_COLOR) for r in self.live_room_ids],
+                                      self.live_room_list.selected)
+
+    def _toggle_live_room(self, index):
+        if self.mode != "edit" or self.rules.live_rooms is None:
+            return
+        room = self.live_room_ids[index]
+        if room in self.rules.live_rooms:
+            self.rules.live_rooms.remove(room)
+        else:
+            self.rules.live_rooms.append(room)
+        self._changed()
+        self._refresh_live_rooms()
 
     def _pick_rule(self, index):
         self.rule_field.set_text(self.rules.rules[index])
@@ -554,10 +666,34 @@ class RulesScreen:
 
     def _items_tab(self, editing):
         self._refresh_items()
+        shops = self.rules.player_shops   # (16d) who may open their own shop
+        trades = self.rules.trades        # (16e) who may ask for a trade
         if editing:
             self.items_mode.set_value(self.rules.items_mode)
-            return [self.items_mode, self.item_list]
-        return [self.items_text, self.item_list]
+            if self.shops_ok:
+                self.shops_mode.set_value(shops)
+            else:
+                self.shops_text.set_text("Player shops: this server's version doesn't have them.")
+            if self.trades_ok:
+                self.trades_mode.set_value(trades)
+            else:
+                self.trades_text.set_text("Trades: this server's version doesn't have them.")
+            both = Row([self.shops_mode if self.shops_ok else self.shops_text,
+                        self.trades_mode if self.trades_ok else self.trades_text], spacing=50)   # (16d, 16e)
+            return [self.items_mode, self.item_list, both]
+        self.shops_text.set_text({"off": "Players can't open shops here.", "staff": "Only staff can open shops here.",
+                                  "everyone": "Anyone can open a shop here (/shop)."}[shops])
+        self.trades_text.set_text({"off": "Trades are off here.", "staff": "Only staff can ask for trades here.",
+                                   "everyone": "Anyone can trade here (/trade)."}[trades])
+        return [self.items_text, self.item_list, Row([self.shops_text, self.trades_text], spacing=50)]
+
+    def _set_shops(self, value):
+        self.rules.player_shops = value
+        self._changed()
+
+    def _set_trades(self, value):
+        self.rules.trades = value
+        self._changed()
 
     def _refresh_items(self):
         book = self.world.items()

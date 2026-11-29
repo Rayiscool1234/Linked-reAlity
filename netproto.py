@@ -4,9 +4,14 @@ Every message is a JSON object with a "t" saying what it is, sent as a 4-byte le
 followed by the JSON (UTF-8). Messages bigger than MAX_MESSAGE close the connection.
 
 Joining (game -> server, server -> game):
-    info                      -> info {name, world, players, max, ...}       (just asking)
+    info                      -> info {name, game, world, players, max, other_versions, ...}
+                                 (just asking)
     hello {protocol, game, player, world, character}
                               -> challenge {nonce}  or  refuse {reason}
+    "game" is each side's version (versions.py, 16b.5): another version is let in with a
+    warning, unless the host turns other versions away ("other_versions": "turn_away").
+    "protocol" only changes when two copies can't talk at all; then they're refused.
+    (This file stands alone: the master and relay run with only it, ed25519.py and their own.)
     prove {signature}         -> welcome {you, server, progress, players}  or  refuse
 In the world:
     enter {room, x, y, facing}            -> room {players}; others get appear / vanish
@@ -32,8 +37,7 @@ import json
 import socket
 import struct
 
-PROTOCOL = 1
-GAME_VERSION = "0.10"
+PROTOCOL = 1      # changes only when copies can't talk at all; the version is in versions.py
 DEFAULT_PORT = 7777
 DISCOVERY_PORT = 7778
 DISCOVER_MAGIC = b"LRFIND1"

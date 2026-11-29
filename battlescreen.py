@@ -20,7 +20,7 @@ import random
 
 import pygame
 
-from battle import SPELLS, TP_MAX, lose, win
+from battle import SPELLS, TP_MAX, give_drops, lose, win
 from bullets import Wave
 from sprites import placeholder_sheet
 from textbox import HEART, HEART_RED, TextBox
@@ -228,7 +228,7 @@ class BattleScreen:
             self.popups.append([str(damage), x, y - 60, RED, 1.0])
             line = fight.strike(foe, damage)
             self._react(foe)
-            self._sound("hurt")
+            self._foe_sound(foe, "defeated" if foe.defeated and foe.enemy.sounds.get("defeated") else "hurt")
         self.struck = True
         self.bar_wait = 0.7
         self.defeat_line = line
@@ -241,8 +241,10 @@ class BattleScreen:
         self.bubbles = []
         rng = self.fight.rng
         for foe in self.fight.foes_left:
-            if foe.enemy.lines:
-                self.bubbles.append((foe, rng.choice(foe.enemy.lines)))
+            lines = self.fight.talk_lines(foe)
+            if lines:
+                self.bubbles.append((foe, rng.choice(lines)))
+        self._voices()
         self.next_attacks = self.fight.attacks()     # [(pattern, strength, foe)]
         self.next_seed = rng.randrange(1 << 30)
         self.alert(True)
@@ -298,6 +300,8 @@ class BattleScreen:
                     lines.append("* Everyone was spared.")
                 if state is not None:
                     lines += win(state, exp, money, self.rewards)
+                    if self.rewards:
+                        lines += give_drops(state, fight.items, fight.drops())
                 else:
                     lines.append("* You won!")
         self.wave = None
@@ -562,6 +566,21 @@ class BattleScreen:
     def _sound(self, name):
         if self.audio is not None:
             self.audio.play_sfx(name)
+
+    def _foe_sound(self, foe, which):
+        """An enemy's own "hurt" or "defeated" sound (the world's or the game's), or the
+        game's hurt sound."""
+        name = foe.enemy.sounds.get(which)
+        path = self.world.sound(name) if name and self.world is not None else None
+        self._sound(path or (name if name and which == "hurt" else "hurt"))
+
+    def _voices(self):
+        """Each enemy that speaks this turn says it in its own voice (if it has one)."""
+        for foe, _text in self.bubbles:
+            name = foe.enemy.sounds.get("voice")
+            path = self.world.voice(name) if name and self.world is not None else None
+            if path is not None:
+                self._sound(path)
 
     # --- Drawing ---
 

@@ -25,17 +25,27 @@ battle is lost when everyone is.
 Leader messages to members (data "k"): joining, choose, waiting, resolve, strike, talk,
 hurt, end; each with "state" (snapshot()). Members to the leader: plan, bar, ready, hit,
 graze, done. Shared with everyone in it: soul (where your heart is).
+
+Asking to join (16b.5): the leader is asked about everyone who wants to join, in a small
+box in the battle's top-right corner (one at a time, oldest first): click, or Y to let
+them in and N to decline; when they're on another version of the game (versions.py),
+also R to refuse. It never pauses the battle. No answer in ASK_TIME seconds turns them
+down ("Kris didn't answer."). A full party or a battle that's ending is refused without
+asking. expire_asks() keeps the time even while the leader's battle is paused; draw_ask()
+draws the box (the game calls it after the chat, so it's on top).
 """
 import math
+import time
 from collections import namedtuple
 
 import pygame
 
-from battle import SPELLS, BattleDef, BattleError, Fight, Member
+from battle import SPELLS, BattleDef, BattleError, Fight, Member, apply_effect
 from battlerelay import LEFT_REASON, MAX_PLAYERS
 from battlescreen import BACK, TALK_TIME, BattleScreen, _heart, _move
 from bullets import Wave
-from ui import DISABLED, GREY, WHITE, YELLOW, fit_text
+from ui import DISABLED, GREY, WHITE, YELLOW, fit_text, wrap_text
+from versions import note as version_note
 
 WAIT_LIMIT = 30.0     # seconds the leader waits for someone's timing bar, or for them to read
 SOUL_EVERY = 0.1      # seconds between telling the others where your heart is
@@ -43,12 +53,17 @@ GRAZE_EVERY = 0.3     # seconds between sending grazes
 BULLETS_SLACK = 4.0   # seconds after an attack ends that the leader waits for the others
 GHOST = (150, 60, 70)
 CLOCK = pygame.Rect(1188, 444, 84, 46)
+ASK_TIME = 20.0       # seconds the leader has to answer someone asking to join (16b.5)
+ASK_KEYS = {pygame.K_y: "yes", pygame.K_n: "no", pygame.K_r: "refuse"}
+ASK_RIGHT, ASK_TOP = 1264, 12   # the box's top-right corner on screen
+ASK_WIDTH, ASK_GAP = 300, 24    # at most this wide (the biggest bullet box ends at x 940)
 
-Coop = namedtuple("Coop", "net you choose_time sheet_for patterns")
+Coop = namedtuple("Coop", "net you choose_time sheet_for patterns version_of", defaults=(None,))
 Coop.__doc__ = """net(action, **fields): sends a "coop" message (online.OnlineSession.send_coop);
 you: your id on the server; choose_time: seconds to pick (the server's rules when the
 battle started); sheet_for(pid, sprite): the look to draw a player (pid) or a world ally
-(sprite) with; patterns: the world's patterns.PatternBook."""
+(sprite) with; patterns: the world's patterns.PatternBook; version_of(pid): another
+player's game version, or None (16b.5, optional)."""
 
 
 class CoopBattleScreen(BattleScreen):
@@ -108,6 +123,10 @@ class CoopBattleScreen(BattleScreen):
         self.box_rect = None
         self.wait_text = ""
         self.ended = False
+        self.asks = []             # leader: who's asking to join, oldest first (16b.5):
+                                   # {"pid", "me", "name", "version", "since"}
+        self.ask_areas = []        # (rect, choice) of the box's answers, as last drawn
+        self.ask_rect = None       # the box, as last drawn
 
     @staticmethod
     def _you_of(fight):
@@ -164,6 +183,7 @@ class CoopBattleScreen(BattleScreen):
     def leave(self):
         """You're going (to the title screen) in the middle of it."""
         if self.role is not None and not self.ended:
+            self._close_asks("That battle is ending.")
             self.ended = True
             self.coop.net("leave")
 
@@ -176,21 +196,79 @@ class CoopBattleScreen(BattleScreen):
     # --- Leader: people coming and going ---
 
     def _on_join(self, message):
+        """Someone wants to join: refused at once if they can't, otherwise the leader is
+        asked (16b.5; before, they were let in straight away)."""
         pid, me = message.get("from"), message.get("me")
+        reason = self._join_refusal(pid, me)
+        if reason is not None:
+            self.coop.net("answer", to=pid, ok=False, reason=reason)
+            return
+        asking = next((a for a in self.asks if a["pid"] == pid), None)
+        if asking is not None:   # asked again: same question, their newest character
+            asking["me"] = me
+            return
+        version = self.coop.version_of(pid) if self.coop.version_of is not None else None
+        name = " ".join(str(me.get("name") or message.get("name") or "Someone").split())[:20] or "Someone"
+        self.asks.append({"pid": pid, "me": me, "name": name, "version": version,
+                          "since": time.monotonic() if not self.asks else None})
+
+    def _join_refusal(self, pid, me):
+        """Why someone can't join right now, or None."""
         players = len([m for m in self.fight.party if m.player and not m.left]) + len(self.pending)
-        reason = None
         if self.phase in ("shatter", "gameover", "done") or self.ended:
-            reason = "That battle is ending."
-        elif players >= MAX_PLAYERS:
-            reason = "That party is full."
-        joiner = _joiner(pid, me) if reason is None else None
-        if reason is None and joiner is None:
-            reason = "Couldn't join (your character didn't come through)."
+            return "That battle is ending."
+        if players >= MAX_PLAYERS:
+            return "That party is full."
+        if _joiner(pid, me) is None:
+            return "Couldn't join (your character didn't come through)."
+        return None
+
+    def _leader_name(self):
+        you = self._you_of(self.fight)
+        return you.name if you is not None else "The leader"
+
+    def answer_ask(self, choice):
+        """The leader answers the first one asking: "yes", "no", "refuse" or "late"."""
+        if not self.asks:
+            return
+        ask = self.asks.pop(0)
+        if self.asks:
+            self.asks[0]["since"] = time.monotonic()
+        pid, me, leader = ask["pid"], ask["me"], self._leader_name()
+        if choice == "yes":
+            reason = self._join_refusal(pid, me)   # (the party may have filled up meanwhile)
+        else:
+            reason = {"no": f"{leader} turned down your request to join.",
+                      "refuse": f"{leader} refused because you're on different versions.",
+                      "late": f"{leader} didn't answer."}.get(choice, "That battle is ending.")
         self.coop.net("answer", to=pid, ok=reason is None, reason=reason)
         if reason is None:
+            joiner = _joiner(pid, me)
             joiner.sheet = self.coop.sheet_for(pid, None)
             self.pending.append(joiner)
             self._send("joining", to=pid)
+        if choice in ("yes", "no", "refuse"):
+            self._sound("click")
+
+    def _close_asks(self, reason):
+        """Turn down everyone still asking (the battle is ending)."""
+        for ask in self.asks:
+            self.coop.net("answer", to=ask["pid"], ok=False, reason=reason)
+        self.asks = []
+
+    def expire_asks(self):
+        """Called every frame (even while paused): no answer in ASK_TIME turns them down,
+        and an ending battle turns everyone down."""
+        if self.role != "leader" or not self.asks:
+            return
+        if self.ended or self.phase in ("shatter", "gameover", "done") or not self.active:
+            self._close_asks("That battle is ending.")
+        elif self.asks[0]["since"] is not None and time.monotonic() - self.asks[0]["since"] >= ASK_TIME:
+            self.answer_ask("late")
+
+    def _ask_choices(self, ask):
+        other = version_note(ask["version"])
+        return [("yes", "Y: Let in"), ("no", "N: Decline")] + ([("refuse", "R: Refuse")] if other else [])
 
     def _on_left(self, pid):
         self.pending = [j for j in self.pending if j.pid != pid]
@@ -297,7 +375,9 @@ class CoopBattleScreen(BattleScreen):
             bars = [[m.pid, foe.index] for m, foe in self.fighters if m.remote]
             used = [[party[i].pid, plan[1]] for i, plan in self.plans.items()
                     if plan[0] == "item" and party[i].remote]
-            self._send("resolve", lines=lines, bars=bars, used=used)
+            effects = [[pid, [[kind, value] for kind, value in done]] for pid, done in self.fight.remote_effects]
+            self.fight.remote_effects = []
+            self._send("resolve", lines=lines, bars=bars, used=used, effects=effects)
         super()._after_resolve(lines)
 
     # --- Leader: the FIGHT bars, then the enemies ---
@@ -434,6 +514,7 @@ class CoopBattleScreen(BattleScreen):
 
     def _end(self, outcome):
         if self.role == "leader" and not self.ended:
+            self._close_asks("That battle is ending.")
             self.ended = True
             self._send("end", outcome=outcome)
             self.coop.net("end")
@@ -568,6 +649,12 @@ class CoopBattleScreen(BattleScreen):
                     and type(entry[1]) is int and 0 <= entry[1] < len(self.fight.foes):
                 self.my_bar = self.fight.foes[entry[1]]
         lines = [line for line in _list(data.get("lines")) if isinstance(line, str)]
+        for entry in _list(data.get("effects")):   # (16a) your ACT's flags and items, in your game
+            if isinstance(entry, list) and len(entry) == 2 and entry[0] == self.coop.you:
+                for effect in _list(entry[1])[:4]:
+                    if (isinstance(effect, list) and len(effect) == 2 and effect[0] in ("flag", "give", "take")
+                            and isinstance(effect[1], str)):
+                        lines += apply_effect(state, self.fight.items, effect[0], effect[1])
         self.clock_until = None
         self._messages(lines, self._follow_bar if you is not None else self._follow_ready)
 
@@ -601,7 +688,7 @@ class CoopBattleScreen(BattleScreen):
         if type(damage) is int and damage > 0:
             self.popups.append([str(damage), x, y - 60, (255, 70, 70), 1.0])
             self._react(foe)
-            self._sound("hurt")
+            self._foe_sound(foe, "defeated" if foe.defeated and foe.enemy.sounds.get("defeated") else "hurt")
         else:
             self.popups.append(["MISS", x, y - 60, GREY, 1.0])
         line = data.get("line")
@@ -629,6 +716,7 @@ class CoopBattleScreen(BattleScreen):
         seed = data.get("seed")
         self.next_attacks = attacks
         self.next_seed = seed if type(seed) is int else 0
+        self._voices()
         self.phase = "talk"
         self.talk = TALK_TIME
         self.alert(True)
@@ -677,6 +765,16 @@ class CoopBattleScreen(BattleScreen):
     # --- Keys ---
 
     def handle_event(self, evt):
+        if self.role == "leader" and self.asks and self.active:   # (16b.5) someone's asking to join
+            choices = [c for c, _label in self._ask_choices(self.asks[0])]
+            if evt.type == pygame.KEYDOWN and ASK_KEYS.get(evt.key) in choices:
+                self.answer_ask(ASK_KEYS[evt.key])
+                return True
+            if evt.type == pygame.MOUSEBUTTONDOWN and getattr(evt, "button", 1) == 1:
+                choice = next((c for rect, c in self.ask_areas if rect.collidepoint(evt.pos)), None)
+                if choice is not None:
+                    self.answer_ask(choice)
+                    return True
         if self.role is None or not self.active or evt.type != pygame.KEYDOWN:
             return super().handle_event(evt)
         phase = self.phase
@@ -714,6 +812,7 @@ class CoopBattleScreen(BattleScreen):
 
     def update(self, dt, keys):
         super().update(dt, keys)
+        self.expire_asks()
         if self.role != "leader" or not self.active:
             return
         phase = self.phase
@@ -757,6 +856,46 @@ class CoopBattleScreen(BattleScreen):
             surface.blit(self.font.render(fit_text(self.font, text, rect.width - 80), True, WHITE),
                          (rect.x + 40, rect.y + 30))
         self._draw_clock(surface)
+
+    def draw_ask(self, surface):
+        """The box asking the leader about someone who wants to join (16b.5). The game
+        draws it last, over the chat's hint in that corner, while it isn't paused. It's
+        never wider than ASK_WIDTH, so it stays clear of the biggest bullet box."""
+        self.ask_areas, self.ask_rect = [], None
+        if self.role != "leader" or not self.asks or self.ended or self.phase in ("shatter", "gameover", "done"):
+            return
+        ask = self.asks[0]
+        small = self.small
+        inner = ASK_WIDTH - 32
+        rows = [(line, WHITE) for line in wrap_text(small, f"{ask['name']} wants to join.", inner)]
+        other = version_note(ask["version"])
+        if other:   # "Older (16b or before)"
+            kind, label = other.split(" version ", 1)
+            rows.append((fit_text(small, f"{kind[0].upper()}{kind[1:]} {label}", inner), YELLOW))
+        choices = self._ask_choices(ask)
+        lines = [choices[:2]] + ([choices[2:]] if len(choices) > 2 else [])   # Y and N, then R
+        line_h = small.get_height()
+        width = max([small.size(text)[0] for text, _c in rows]
+                    + [sum(small.size(label)[0] for _c, label in line) + ASK_GAP * (len(line) - 1) for line in lines]) + 32
+        rect = pygame.Rect(ASK_RIGHT - width, ASK_TOP, width, line_h * (len(rows) + len(lines)) + 26)
+        self.ask_rect = rect
+        pygame.draw.rect(surface, (0, 0, 0), rect)
+        pygame.draw.rect(surface, WHITE, rect, width=2)
+        y = rect.y + 10
+        for text, color in rows:
+            surface.blit(small.render(text, True, color), (rect.x + 16, y))
+            y += line_h
+        y += 6
+        mouse = pygame.mouse.get_pos()
+        for line in lines:
+            x = rect.x + 16
+            for choice, label in line:
+                w = small.size(label)[0]
+                area = pygame.Rect(x - 4, y - 2, w + 8, line_h + 4)
+                surface.blit(small.render(label, True, YELLOW if area.collidepoint(mouse) else WHITE), (x, y))
+                self.ask_areas.append((area, choice))
+                x += w + ASK_GAP
+            y += line_h
 
     def _draw_bullets(self, surface):
         if self.wave is not None:

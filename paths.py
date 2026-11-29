@@ -3,10 +3,17 @@
 Paths are anchored to this file's location, not the current working
 directory, so the game behaves the same wherever it is launched from.
 Keep this file next to main.py.
+
+A release (release/build_release.py, made with PyInstaller) has no .py files: there
+the folders are next to Linked Reality.exe instead.
 """
+import sys
 from pathlib import Path
 
-BASE_DIR = Path(__file__).resolve().parent
+if getattr(sys, "frozen", False):   # (a release: Assets, Fonts, Worlds and UserData sit beside the .exe)
+    BASE_DIR = Path(sys.executable).resolve().parent
+else:
+    BASE_DIR = Path(__file__).resolve().parent
 
 # Files that ship with the game
 ASSETS_DIR = BASE_DIR / "Assets"
@@ -16,6 +23,7 @@ SFX_DIR = ASSETS_DIR / "Audio" / "SFX"
 VOICES_DIR = ASSETS_DIR / "Audio" / "Voices"   # text blips for dialogue
 FACES_DIR = ASSETS_DIR / "Faces"               # dialogue portraits any world can use
 SPRITES_DIR = ASSETS_DIR / "Sprites"
+OBJECTS_DIR = ASSETS_DIR / "Objects"   # the game's looks for things in rooms (16c: the chest)
 BUILTIN_WORLDS_DIR = BASE_DIR / "Worlds"   # worlds that ship with the game
 
 # Everything the game writes lives under UserData/

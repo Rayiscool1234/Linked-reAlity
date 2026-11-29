@@ -9,11 +9,15 @@
 
     delete_world(entry)                      # imported worlds only
 
+    (17b) path, left_out = export_world(entry)          # UserData/exports/<id>.zip, to send by hand
+    info, left_out = duplicate_world(entry, "My Sandbox", taken)   # a new world of yours
+
 Imported worlds go to UserData/worlds/<id>/. Nothing touches that folder until an
 import has been fully checked, so a bad file can't leave half a world behind.
 Worlds come from other people, so imports are strict about what they may contain.
 """
 import hashlib
+import json
 import os
 import re
 import secrets
@@ -23,6 +27,8 @@ import zipfile
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 
+import importer
+from characters import EXPORTS_DIR
 from paths import BUILTIN_WORLDS_DIR, WORLDS_DIR
 from worlds import World, WorldError, WorldInfo, read_manifest
 
@@ -108,7 +114,8 @@ def list_worlds():
 
 # --- Content hash ---
 
-_hash_cache = {}
+_hash_cache = {}   # root -> (the files' names, sizes and times, their file_list[, its hash])
+_SHA = re.compile(r"[0-9a-f]{64}")
 
 
 def content_hash(root):
@@ -118,23 +125,61 @@ def content_hash(root):
     the players joining can check they have the same world. Clutter files are ignored.
     """
     root = Path(root).resolve()
+    listed = file_list(root)
+    cached = _hash_cache.get(root)
+    if cached is not None and len(cached) == 3 and cached[1] is listed:
+        return cached[2]
+    result = list_hash(listed)
+    _hash_cache[root] = (cached[0], listed, result)
+    return result
+
+
+def file_list(root):
+    """(17a) [(relative path, size, SHA-256 of its bytes as hex)] of every file that counts,
+    sorted: what content_hash is made from, and what a server offers joiners file by file."""
+    root = Path(root).resolve()
     files = sorted(_walk_folder(root, strict=False), key=lambda f: f[0])
     signature = tuple((rel, size, path.stat().st_mtime_ns) for rel, path, size in files)
     cached = _hash_cache.get(root)
     if cached and cached[0] == signature:
         return cached[1]
-
-    digest = hashlib.sha256(HASH_VERSION)
+    listed = []   # (17a: content_hash keeps the whole world's hash beside it)
     for rel, path, size in files:
         file_digest = hashlib.sha256()
         with open(path, "rb") as f:
             for chunk in iter(lambda: f.read(1 << 20), b""):
                 file_digest.update(chunk)
-        digest.update(rel.encode("utf-8") + b"\0" + size.to_bytes(8, "little")
-                      + file_digest.digest())
-    result = digest.hexdigest()
-    _hash_cache[root] = (signature, result)
-    return result
+        listed.append((rel, size, file_digest.hexdigest()))
+    _hash_cache[root] = (signature, listed)
+    return listed
+
+
+def list_hash(files):
+    """(17a) The fingerprint of a file_list (the same as content_hash of its folder)."""
+    digest = hashlib.sha256(HASH_VERSION)
+    for rel, size, sha in files:
+        digest.update(rel.encode("utf-8") + b"\0" + size.to_bytes(8, "little") + bytes.fromhex(sha))
+    return digest.hexdigest()
+
+
+def check_file_list(files):
+    """(17a) A world's file list as a server announced it [(path, size, sha)], checked as
+    strictly as an import before anything is written: allowed types, sizes and names, no
+    "." or ".." parts, no two paths that only differ in capitals (Windows can't keep both).
+    Raises WorldImportError."""
+    seen = set()
+    for rel, size, sha in files:
+        parts = rel.split("/")
+        if rel.startswith("/") or any(part in ("", ".", "..") for part in parts) or "\\" in rel:
+            raise WorldImportError(f"'{rel[:60]}' isn't a safe file name.")
+        if not _SHA.fullmatch(sha) or size < 0:
+            raise WorldImportError(f"'{rel[:60]}' was described oddly.")
+        if rel.lower() in seen:
+            raise WorldImportError(f"Two files are called '{rel[:60]}' (only the capitals differ).")
+        seen.add(rel.lower())
+    _check_contents([(rel, None, size) for rel, size, _sha in files])
+    if not any(rel == "manifest.json" for rel, _size, _sha in files):
+        raise WorldImportError("It has no manifest.json at the top.")
 
 
 # --- Importing ---
@@ -403,6 +448,111 @@ def _copy_files(files, opener, staging):
                     fout.write(chunk)
         except (OSError, zipfile.BadZipFile, EOFError) as err:
             raise WorldImportError(f"Couldn't read '{rel}' ({err}).") from None
+
+
+# --- Exporting and duplicating (17b) ---
+
+MAX_WORLD_NAME = 40
+STORED = (".png", ".ogg", ".mp3")   # already packed: stored as they are in a .zip
+
+
+def _world_files(root):
+    """([(rel, path, size)] of what a world can hold, [rel] of what it can't (left out))."""
+    files = sorted(_walk_folder(Path(root), strict=False), key=lambda f: f[0])
+    keep = [f for f in files if PurePosixPath(f[0]).suffix.lower() in ALLOWED_EXTENSIONS]
+    return keep, [f[0] for f in files if f not in keep]
+
+
+def export_world(entry, folder=None):
+    """UserData/exports/<id>.zip: the whole world in a folder of its own (with the label
+    saying it's a world), as Worlds > Import .zip takes it. Returns (path, left out): the
+    files a world can't hold aren't put in. Raises WorldImportError when it couldn't be
+    imported elsewhere (too large, names Windows can't store), or OSError."""
+    folder = EXPORTS_DIR if folder is None else Path(folder)
+    keep, left_out = _world_files(entry.root)
+    if not any(rel == "manifest.json" for rel, _, _ in keep):
+        raise WorldImportError("It has no manifest.json.")
+    _check_contents(keep)
+    folder.mkdir(parents=True, exist_ok=True)
+    target = folder / f"{entry.info.id}.zip"
+    temp = target.with_name(target.name + ".tmp")
+    try:
+        with zipfile.ZipFile(temp, "w", zipfile.ZIP_DEFLATED) as archive:
+            archive.writestr(importer.LABEL, importer.label("world"))
+            for rel, path, _size in keep:
+                stored = PurePosixPath(rel).suffix.lower() in STORED
+                archive.write(path, f"{entry.info.id}/{rel}",
+                              compress_type=zipfile.ZIP_STORED if stored else zipfile.ZIP_DEFLATED)
+        os.replace(temp, target)
+    except BaseException:
+        temp.unlink(missing_ok=True)
+        raise
+    return target, left_out
+
+
+def check_world_name(name, entries):
+    """Why a duplicate can't have that name ("" when it can). entries: the worlds listed."""
+    name = " ".join(str(name).split())
+    if not name:
+        return "Give the world a name."
+    if len(name) > MAX_WORLD_NAME:
+        return f"World names can be up to {MAX_WORLD_NAME} letters."
+    for entry in entries:
+        if entry.info is not None and entry.info.name.lower() == name.lower() and not entry.info.downloaded:
+            return f"There's already a world called {entry.info.name}. Pick another name."
+    return ""
+
+
+def free_world_id(name, taken):
+    """An id from the name (letters, digits and _) that no world has: taken holds the ids
+    of the worlds listed (yours, built-in and downloaded)."""
+    taken = {t.lower() for t in taken}
+    if BUILTIN_WORLDS_DIR.is_dir():
+        taken |= {(_manifest_id(f) or "").lower() for f in BUILTIN_WORLDS_DIR.iterdir() if f.is_dir()}
+    base = re.sub(r"[^a-z0-9]+", "_", name.lower()).strip("_")[:40] or "world"
+    candidate, n = base, 2
+    while candidate in taken or (WORLDS_DIR / candidate).exists():
+        candidate, n = f"{base}_{n}", n + 1
+    return candidate
+
+
+def duplicate_world(entry, name, taken=(), entries=()):
+    """A copy of a world (built-in, downloaded or yours) as a new world of yours in
+    UserData/worlds, with its own id from the name (so its saves start fresh) and
+    "based_on" in its manifest. Returns (its WorldInfo, files left out). Raises
+    WorldImportError (why not) or OSError."""
+    name = " ".join(str(name).split())
+    error = check_world_name(name, entries)
+    if error:
+        raise WorldImportError(error)
+    keep, left_out = _world_files(entry.root)
+    if not any(rel == "manifest.json" for rel, _, _ in keep):
+        raise WorldImportError("It has no manifest.json.")
+    world_id = free_world_id(name, taken)
+    WORLDS_DIR.mkdir(parents=True, exist_ok=True)
+    staging = WORLDS_DIR / f"{STAGING_PREFIX}{secrets.token_hex(4)}"
+    staging.mkdir()
+    try:
+        for rel, path, _size in keep:
+            target = staging.joinpath(*rel.split("/"))
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(path, target)
+        manifest_path = staging / "manifest.json"
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        out = {}
+        for key, value in manifest.items():
+            out[key] = value
+            if key == "name":
+                out["based_on"] = entry.info.name
+        out.update(id=world_id, name=name, based_on=entry.info.name)
+        manifest_path.write_text(json.dumps(out, indent=4, ensure_ascii=False) + "\n", encoding="utf-8")
+        read_manifest(staging)
+        final = _free_folder_name(world_id)
+        os.replace(staging, final)
+    except BaseException:
+        _remove_tree(staging)
+        raise
+    return read_manifest(final), left_out
 
 
 # --- Helpers ---

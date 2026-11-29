@@ -36,12 +36,30 @@ the file can also be written by hand:
             "length": 10             (seconds, 2 to 20); attacks over them are scaled down
         }
     },                               (changes reach a battle going on once it's over)
+    "other_versions": "let_in",      (16b.5) players on another version of the game:
+                                     "let_in" (with a warning) or "turn_away" (only exactly
+                                     this server's version joins, fixes included; players
+                                     already on stay). Left out when it's "let_in"
+    "share_world": false,            (17a) whether joiners who don't have the world may
+                                     download it from the server; left out: true
+    "live": {                        (16c.5) placing things in rooms while the server runs
+        "placing": "staff",          "off", "staff" (owner, admins and moderators) or
+                                     "everyone"; left out: "staff"
+        "limit": 10,                 everyone: things each player may have placed (1 to 50)
+        "rooms": null                everyone: null for every room, or a list of the rooms
+    },                               players may place in. Left out while all are as above
+    "shops": {"players": "everyone"},   (16d) who may open their own shop (/shop): "off",
+                                     "staff" or "everyone"; left out: "everyone"
+    "trades": "everyone",            (16e) who may ask for a trade: "off", "staff" (anyone
+                                     may accept a staff member's) or "everyone"; left out:
+                                     "everyone"
     "editing": true                  false: the Rules screen can't change them, only this file
 }
 
 Players must agree to the rules before they can move around, and again whenever they
-change (the version is a fingerprint of everything except "editing"). With no rules
-set at all there's nothing to agree to.
+change (the version is a fingerprint of everything except "editing" and
+"other_versions", "live", "shops" and "trades", which aren't agreed to). With no rules set at all
+there's nothing to agree to.
 """
 import hashlib
 import json
@@ -52,6 +70,12 @@ from assets import parse_rule
 from saves import read_json, write_json_atomic
 
 FORMAT = 1
+OTHER_VERSIONS = ("let_in", "turn_away")   # (16b.5) players on another version of the game
+LIVE_PLACING = ("off", "staff", "everyone")   # (16c.5) who may place things live
+LIVE_LIMIT = 10                               # things each player may place (with "everyone")
+LIVE_LIMITS = (1, 50)
+PLAYER_SHOPS = ("off", "staff", "everyone")   # (16d) who may open their own shop
+TRADES = ("off", "staff", "everyone")         # (16e) who may ask for a trade
 MAX_RULES = 50
 MAX_RULE_TEXT = 200
 MAX_APPROVED = 500            # fingerprints per kind (the rules travel to every player)
@@ -110,6 +134,13 @@ class ServerRules:
     own_bullets: int = OWN_LIMITS["bullets"][0]     # ...their limits (ownattacks.py)
     own_speed: int = OWN_LIMITS["speed"][0]
     own_length: int = OWN_LIMITS["length"][0]
+    other_versions: str = "let_in"                  # (16b.5) or "turn_away"
+    share_world: bool = True                        # (17a) joiners may download the world
+    live_placing: str = "staff"                     # (16c.5) "off", "staff" or "everyone"
+    live_limit: int = LIVE_LIMIT                    # ...things per player, with "everyone"
+    live_rooms: list = None                         # ...rooms players may place in (None: all)
+    player_shops: str = "everyone"                  # (16d) "off", "staff" or "everyone"
+    trades: str = "everyone"                        # (16e) "off", "staff" or "everyone"
     editing: bool = True
 
     def to_dict(self):
@@ -118,7 +149,20 @@ class ServerRules:
                           else {"mode": "only", "allowed": list(self.allowed_items)}),
                 "stats": {k: v.to_dict() for k, v in self.stats.items() if not v.default},
                 **({"battles": self.battle_dict()} if not self.battles_default else {}),
+                **({"other_versions": self.other_versions} if self.other_versions != "let_in" else {}),
+                **({"share_world": False} if not self.share_world else {}),
+                **({"live": self.live_dict()} if not self.live_default else {}),
+                **({"shops": {"players": self.player_shops}} if self.player_shops != "everyone" else {}),
+                **({"trades": self.trades} if self.trades != "everyone" else {}),
                 "editing": self.editing}
+
+    @property
+    def live_default(self):
+        return self.live_placing == "staff" and self.live_limit == LIVE_LIMIT and self.live_rooms is None
+
+    def live_dict(self):
+        return {"placing": self.live_placing, "limit": self.live_limit,
+                "rooms": None if self.live_rooms is None else list(self.live_rooms)}
 
     @property
     def battles_default(self):
@@ -152,6 +196,11 @@ class ServerRules:
         """A fingerprint of the rules (changes whenever they do)."""
         data = self.to_dict()
         del data["editing"]
+        data.pop("other_versions", None)   # (checked on joining, not agreed to)
+        data.pop("live", None)             # (16c.5: who may place; nothing to agree to)
+        data.pop("shops", None)            # (16d: who may open a shop; likewise)
+        data.pop("trades", None)           # (16e: who may ask for a trade; likewise)
+        data.pop("share_world", None)      # (17a: sharing the world; likewise)
         text = json.dumps(data, sort_keys=True, separators=(",", ":"))
         return hashlib.sha256(text.encode()).hexdigest()[:16]
 
@@ -361,6 +410,45 @@ def parse_rules(raw, world=None):
             setattr(result, f"own_{key}", value)
         else:
             problems.append(f'"battles": "own_attacks": "{key}" must be a whole number from {low} to {high}')
+    other = raw.get("other_versions", "let_in")
+    if other in OTHER_VERSIONS:
+        result.other_versions = other
+    else:
+        problems.append('"other_versions" must be "let_in" or "turn_away"')
+    share = raw.get("share_world", True)   # (17a)
+    if isinstance(share, bool):
+        result.share_world = share
+    else:
+        problems.append('"share_world" must be true or false')
+    live = raw.get("live", {})
+    if isinstance(live, dict):
+        if live.get("placing", "staff") in LIVE_PLACING:
+            result.live_placing = live.get("placing", "staff")
+        else:
+            problems.append('"live": "placing" must be "off", "staff" or "everyone"')
+        limit = live.get("limit", LIVE_LIMIT)
+        if type(limit) is int and LIVE_LIMITS[0] <= limit <= LIVE_LIMITS[1]:
+            result.live_limit = limit
+        else:
+            problems.append(f'"live": "limit" must be a whole number from {LIVE_LIMITS[0]} to {LIVE_LIMITS[1]}')
+        rooms = live.get("rooms")
+        if rooms is not None:
+            if isinstance(rooms, list) and all(isinstance(r, str) and _ID.fullmatch(r) for r in rooms):
+                known = set(world.room_ids()) if world is not None else None
+                result.live_rooms = [r for r in dict.fromkeys(rooms) if known is None or r in known][:500]
+            else:
+                problems.append('"live": "rooms" must be null or a list of room ids')
+    else:
+        problems.append('"live" must be an object')
+    shops = raw.get("shops", {})   # (16d)
+    if isinstance(shops, dict) and shops.get("players", "everyone") in PLAYER_SHOPS:
+        result.player_shops = shops.get("players", "everyone")
+    else:
+        problems.append('"shops" must be {"players": "off", "staff" or "everyone"}')
+    if raw.get("trades", "everyone") in TRADES:   # (16e)
+        result.trades = raw.get("trades", "everyone")
+    else:
+        problems.append('"trades" must be "off", "staff" or "everyone"')
     result.editing = raw.get("editing", True) is not False
     return result, problems
 

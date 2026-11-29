@@ -32,6 +32,7 @@ import zipfile
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 
+import importer
 from paths import CHARACTERS_DIR, SAVES_DIR, USER_VOICES_DIR, VOICES_DIR
 from saves import read_json, write_json_atomic
 
@@ -271,6 +272,7 @@ def export_character(character, folder=EXPORTS_DIR):
     target = folder / f"{folder_name(character)}.zip"
     temp = target.with_name(target.name + ".tmp")
     with zipfile.ZipFile(temp, "w", zipfile.ZIP_DEFLATED) as archive:
+        archive.writestr(importer.LABEL, importer.label("character"))   # (17b: what it is)
         for path in sorted(character.folder.rglob("*")):
             rel = path.relative_to(character.folder).as_posix()
             if path.is_file() and path.suffix.lower() in SHARED_EXTENSIONS and not any(
