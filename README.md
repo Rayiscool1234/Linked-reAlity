@@ -8,7 +8,7 @@
 <p align="center">
   <img alt="Python 3.13" src="https://img.shields.io/badge/python-3.13-3776AB?logo=python&logoColor=white">
   <img alt="pygame 2.6" src="https://img.shields.io/badge/pygame-2.6-2E8B57">
-  <img alt="Progress: 17 of 17 steps" src="https://img.shields.io/badge/progress-17%20of%2017%20steps-FFD700">
+  <img alt="Progress: 17 of 18 steps" src="https://img.shields.io/badge/progress-17%20of%2018%20steps-FFD700">
   <img alt="Status: in development" src="https://img.shields.io/badge/status-in%20development-orange">
 </p>
 
@@ -96,6 +96,9 @@ Unzip the result somewhere new and play it before sharing it. The font's licence
 | **E** | Poses | |
 | **F** | On a server: edit, move, remove or report the placed thing in front of you | |
 | **Esc** | Pause | Pause |
+
+Typing anywhere (names, bios, chat, the editors): hold **Backspace** to keep deleting.
+In names, bios and chat, **Ctrl+Backspace** deletes a whole word.
 
 <details>
 <summary><b>Pattern editor keys</b></summary>
@@ -204,9 +207,32 @@ Every format is explained at the top of the file that reads it:
 | Enemies and battles | [`battle.py`](battle.py) |
 | Bullet patterns | [`patterns.py`](patterns.py) |
 | Sprites and animations | [`sprites.py`](sprites.py) |
+| Character looks from pictures (the look importer) | [`lookimport.py`](lookimport.py) |
 | Server rules | [`serverrules.py`](serverrules.py) |
 
 The `sandbox` world in `Worlds/` is a small working example of all of it.
+
+### Your own look
+
+In the character editor, press **Look**, then **Import** (or drag a `.png`, a `.zip` of
+pictures or a folder of pictures onto the window). Set the frame size, then click the
+frames for walking down, left, right and up. Standing still uses the first walking
+frame unless you pick others; right is optional (it's left, mirrored), and so is sitting.
+
+- **The template:** [`Assets/look_template.png`](Assets/look_template.png) is a see-through
+  sheet to draw on: 4 rows (down, left, right, up) of 4 frames, each **20 x 38** pixels.
+  Its magenta guide lines (`#FF00FF`) disappear on import, and **Rows** fills in walking
+  in one click.
+- **Sizes:** any size works (the Default look is 16 x 28), but everyone is drawn at the
+  same zoom, so a bigger frame is a bigger character. Art drawn doubled (every pixel a
+  2 x 2 block) is found by itself: **Drawn at 2x** shows it at half size.
+- **Separate pictures:** PNGs only, up to 64, each up to 512 x 512. Name them like
+  `walk_down_1.png`, `walk_left_1.png`... and walking fills itself in. A GIF has to be
+  saved as one PNG per frame first.
+- **Background:** a solid background colour (the top-left pixel) can be removed.
+
+The look is saved in `UserData/sprites/`. **Make Own** copies it into the character, so it
+travels with them to servers.
 
 ## ✦ Roadmap
 
@@ -226,6 +252,8 @@ The `sandbox` world in `Worlds/` is a small working example of all of it.
 - [x] World downloads when joining a server (17a)
 - [x] One Import for everything, world and shop exports, and duplicating worlds (17b)
 - [x] Releases: a folder people unzip and run, with no Python needed
+- [x] Holding Backspace keeps deleting, a look importer, and two Sandbox secrets (17b fix 1)
+- [ ] Vessels and magic
 
 ## ✦ Credits
 
