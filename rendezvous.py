@@ -394,7 +394,9 @@ class MasterLink:
         try:
             relay = message.get("relay")
             if isinstance(relay, dict):
-                self.server.adopt(meet_at_relay(relay, self.address[0], "host"))
+                conn = meet_at_relay(relay, self.address[0], "host")
+                conn.relayed = True   # (17a: world downloads through the relay are capped)
+                self.server.adopt(conn)
         except ConnectError:
             pass
         finally:

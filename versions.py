@@ -1,0 +1,116 @@
+"""Which version of Linked Reality this is, and how versions compare (step 16b.5).
+
+Every copy of the game has a version: the step it came with ("16b.5", then "16c",
+"16d"...); a fix delivered later for the same step is "16c fix 1". Every copy up to 16b
+called itself "0.10", which is shown as "16b or before".
+
+    VERSION                        this copy's version
+    compare(a, b)                  -1 (a is older), 0 (the same), 1 (a is newer) or None
+    shown(label)                   how a version is written on screen ("16b or before")
+    note(label, base)              "older version (16a)" when label differs from base, else None
+    mismatch(name, label)          "Sam is on an older version (16b), so it may not go the
+                                   same for both of you." (or "" when it's the same)
+    has(label, feature)            whether a copy of that version has a feature (FEATURES)
+
+How newer and older are told apart: HISTORY lists every version so far, oldest first,
+and each delivery adds its own at the end. A version this copy doesn't know came after
+it (an older copy can't know a newer one), so it counts as newer.
+
+Who sends it: a game's hello says its version ("game"), and so does a server's info.
+The server keeps each player's and passes them on in the roster, so games can tell
+who's on another version (the Players screen, challenges, co-op). The connection
+number (netproto.PROTOCOL) is separate: it only changes when two copies can't talk at
+all, and only then is a copy refused for its version (or when the host's rule turns
+other versions away, serverrules.py).
+"""
+import re
+
+VERSION = "17b"
+OLD = "0.10"            # what every copy up to 16b called itself
+HISTORY = (OLD, "16b.5", "16c", "16c.5", "16d", "16e", "17a", "17b")   # every version so far, oldest first (each delivery adds its own)
+
+# Things a server (or another player's game) needs for a feature, with the first version
+# that has it. Screens grey out what the other side's version doesn't have, saying why.
+FEATURES = {
+    "versions": "16b.5",   # the roster says each player's version; the host's version rule
+    "live_placing": "16c.5",   # /place, Edit this room, F on placed things, /unstuck
+    "shops": "16d",            # player shops (/shop), server shops and shopkeepers placed live
+    "trades": "16e",           # trades between two players (Z > Trade, /trade)
+    "world_download": "17a",   # downloading the server's world when joining (worldshare.py)
+}
+MISSING = "This server's version doesn't have this."
+
+_LABEL = re.compile(r"[0-9A-Za-z][0-9A-Za-z .]{0,11}")
+
+
+def clean(label):
+    """A version as another copy sent it, checked: a short label, or None."""
+    if not isinstance(label, str):
+        return None
+    label = " ".join(label.split())
+    return label if _LABEL.fullmatch(label) else None
+
+
+def _place(label):
+    return HISTORY.index(label) if label in HISTORY else None
+
+
+def compare(a, b=VERSION):
+    """-1 if a is older than b, 0 if they're the same, 1 if a is newer, None if that
+    can't be told (one is missing, or neither is known here)."""
+    a, b = clean(a), clean(b)
+    if a is None or b is None:
+        return None
+    if a == b:
+        return 0
+    pa, pb = _place(a), _place(b)
+    if pa is not None and pb is not None:
+        return -1 if pa < pb else 1
+    if pa is not None:      # b isn't known here: it came after this copy
+        return -1
+    if pb is not None:
+        return 1
+    return None
+
+
+def differs(label, base=VERSION):
+    """Known to be another version than base (a missing version doesn't count)."""
+    label, base = clean(label), clean(base)
+    return label is not None and base is not None and label != base
+
+
+def shown(label):
+    """A version as it's written on screen."""
+    label = clean(label)
+    if label is None:
+        return "unknown"
+    return "16b or before" if label == OLD else label
+
+
+def note(label, base=VERSION):
+    """"older version (16a)" / "newer version (16d)" / "different version (x)" when
+    label differs from base; None when it's the same or isn't known."""
+    if not differs(label, base):
+        return None
+    order = compare(label, base)
+    kind = "older" if order == -1 else "newer" if order == 1 else "different"
+    return f"{kind} version ({shown(label)})"
+
+
+def mismatch(name, label, base=VERSION):
+    """A sentence for questions (challenges, co-op) when someone is on another version."""
+    what = note(label, base)
+    if what is None:
+        return ""
+    article = "an" if what[0] in "aeiou" else "a"
+    return f"{name} is on {article} {what}, so it may not go the same for both of you."
+
+
+def has(label, feature):
+    """Whether a copy of version `label` has `feature` (FEATURES). An unknown or missing
+    version: newer ones are assumed to have it, missing ones not."""
+    first = FEATURES.get(feature)
+    if first is None:
+        return True
+    order = compare(label, first)
+    return order is not None and order >= 0

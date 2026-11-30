@@ -36,6 +36,11 @@ How a room is built in Tiled (custom properties are set in Tiled's Properties pa
                         can't be talked to, and a warp or trigger in it does nothing.
 Scripts (dialogue/ or scripts/), items (items.json), stats (stats.json) and sounds
 (sounds/) are explained in events.py, items.py, stats.py and World.sound().
+
+Things placed with the room editor (16c) are kept in placed/<room>.json and laid over the
+map when the room loads (placelib.py): they become objects like the ones above. Worlds
+with placed things say "format_version": 2, so copies older than 16c refuse them; worlds
+with shops (16d, shops/ and shoplib.py) say 3, so copies older than 16d refuse them.
 """
 import json
 import re
@@ -50,7 +55,7 @@ from dialogue import DEFAULT_VOICE, DialogueBook
 from events import Action, Page, walk
 from gamestate import ConditionError, GameState, compile_condition
 from items import ItemBook
-from paths import (BUILTIN_WORLDS_DIR, FACES_DIR, MUSIC_DIR, SFX_DIR, SPRITES_DIR, VOICES_DIR,
+from paths import (BUILTIN_WORLDS_DIR, FACES_DIR, MUSIC_DIR, OBJECTS_DIR, SFX_DIR, SPRITES_DIR, VOICES_DIR,
                    WORLDS_DIR)
 from sprites import SpriteError, load_image_sheet, load_sheet
 from stats import StatRules
@@ -58,7 +63,7 @@ from textmarkup import parse as parse_markup
 from tiled import (FLIP_D, FLIP_H, FLIP_V, GID_MASK, ObjectLayer, TiledError, TileLayer,
                    load_map)
 
-FORMAT_VERSION = 1           # newest manifest format this game understands
+FORMAT_VERSION = 3           # newest manifest format this game understands (2: placed things, 16c; 3: shops, 16d)
 MAX_MANIFEST_BYTES = 64 * 1024
 MAX_IMAGE_BYTES = 16 * 1024 * 1024
 MAX_IMAGE_SIDE = 8192
@@ -88,6 +93,8 @@ class WorldInfo:
     builtin: bool
     characters: object = None   # the "characters" rule, as written (see assets.py)
     battles: object = None      # the "battles" settings, as written (see battle.py)
+    downloaded: str = ""        # (17a) a downloaded copy: the server it came from ("" otherwise)
+    based_on: str = ""          # (17b) a duplicate: the name of the world it was made from
 
 
 @dataclass
@@ -122,12 +129,15 @@ def read_manifest(folder, builtin=False):
     """Read and check <folder>/manifest.json.
 
     {
-        "format_version": 1,          required; worlds for a newer game are refused
+        "format_version": 1,          required; worlds for a newer game are refused (2 once
+                                      it has things placed with the room editor, 16c; 3
+                                      once it has shops, 16d)
         "id": "sandbox",              required; letters, digits, _ and - only
         "name": "Sandbox",            required
         "start_room": "entrance",     required; a file in rooms/
         "start_spawn": "start",       optional, default "start"
         "author": "...", "version": "1.0", "description": "..."   optional
+        "based_on": "Sandbox"         optional (17b): the world it's a duplicate of
         "characters": {...}           optional rules for looks and voices (see assets.py)
         "battles": {...}              optional: Game Over and respawning (see battle.py)
     }
@@ -181,6 +191,7 @@ def read_manifest(folder, builtin=False):
         builtin=builtin,
         characters=data.get("characters"),
         battles=data.get("battles"),
+        based_on=data["based_on"][:100] if isinstance(data.get("based_on"), str) else "",
     )
 
 
@@ -209,8 +220,34 @@ def discover_worlds():
     return worlds, problems
 
 
+_pinned = {}   # (17a) world id -> (folder, server name): this exact copy, for now
+
+
+def pin_world(world_id, folder, downloaded=""):
+    """(17a) Until unpin_worlds(), open_world(world_id) opens this copy of the world (one
+    downloaded from a server, say) instead of the one the Worlds menu would pick."""
+    _pinned.clear()
+    _pinned[world_id] = (Path(folder), downloaded)
+
+
+def unpin_worlds():
+    _pinned.clear()
+
+
+def pinned(world_id):
+    """(folder, server name) of the copy pinned for this id, or None."""
+    return _pinned.get(world_id)
+
+
 def open_world(world_id):
-    """Find a world by id and return a World, or raise WorldError."""
+    """Find a world by id and return a World, or raise WorldError. (17a) A pinned copy wins."""
+    if world_id in _pinned:
+        folder, downloaded = _pinned[world_id]
+        info = read_manifest(folder)
+        if info.id != world_id:
+            raise WorldError(f"The copy of '{world_id}' in {folder.name} is a different world.")
+        info.downloaded = downloaded
+        return World(info)
     worlds, problems = discover_worlds()
     if world_id not in worlds:
         known = ", ".join(sorted(worlds)) or "none"
@@ -236,6 +273,17 @@ class World:
         self._checker = None
         self._rule_problems = []
         self._battles = None
+        self.placed = {}     # room id -> a placed layer to use instead of placed/<room>.json
+                             # (the room editor's Walk around: what it has now, unsaved)
+        self.live = {}       # (16c.5) room id -> the server's live layer, laid over the room too
+        self.text_filter = None    # (16c.5) clean(text) for what live things say (the word filter)
+        self.shared_look = None    # (16c.5) find(fingerprint) -> a shared look's .json, or None
+        self._shops = None
+        self.server_shops = {}     # (16d) shop id -> a server's own shop (live/shops/ there), checked
+
+    def forget(self, room_id):
+        """Load a room afresh next time (16c.5: its live layer changed)."""
+        self._rooms.pop(room_id, None)
 
     def room_ids(self):
         rooms_dir = self.root / "rooms"
@@ -256,7 +304,18 @@ class World:
                 tmap = load_map(path, self.root)
             except TiledError as err:
                 raise WorldError(f"{self.info.name}: {err}") from None
-            self._rooms[room_id] = Room(self, room_id, tmap)
+            import placelib   # (here: it needs worlds' neighbours loaded first)
+            if room_id in self.placed:
+                layer, problems = placelib.check_layer(self.placed[room_id])
+            else:
+                layer, problems = placelib.load_layer(self.root, room_id)
+            problems += placelib.apply(self, room_id, tmap, layer)
+            if self.live.get(room_id):   # (16c.5) the server's live things, over all that
+                live, live_problems = placelib.check_layer(self.live[room_id], f"live/{room_id}.json")
+                problems += live_problems + placelib.apply(self, room_id, tmap, live, "live", self.text_filter)
+            room = Room(self, room_id, tmap)
+            room.problems += problems
+            self._rooms[room_id] = room
         return self._rooms[room_id]
 
     def check(self):
@@ -293,6 +352,8 @@ class World:
         problems += [f"manifest.json: {p}" for p in self._rule_problems] + checker.problems()
         for name, steps in book.scripts.items():
             problems += self._check_script(f"script '{name}'", steps, rooms)
+        problems += self._check_enemies()
+        problems += self._check_shops()
         for item in items.items.values():
             if item.use and book.get(item.use) is None:
                 problems.append(f"items.json: '{item.id}' uses script '{item.use}', "
@@ -361,7 +422,54 @@ class World:
                     for enemy in args.get("enemies", []):
                         if enemy not in battles.enemies:
                             problems.append(f"{where}: enemy '{enemy}' doesn't exist (enemies/{enemy}.json)")
+                elif name == "shop" and not args.get("server") and self.shops().get(args["shop"]) is None:
+                    problems.append(f"{where}: shop '{args['shop']}' doesn't exist (shops/{args['shop']}.json)")
         return list(dict.fromkeys(problems))  # the same problem once, not once a page
+
+    def _check_enemies(self):
+        """Problems with what enemies point at (16a): items they drop or ACTs give, their
+        sounds, voice and music."""
+        problems, items = [], self.items()
+        for enemy in self.battles().enemies.values():
+            where = f"enemies/{enemy.id}.json"
+            for drop in enemy.drops:
+                if drop.item not in items:
+                    problems.append(f"{where}: drops '{drop.item}', which isn't in items.json")
+            for act in enemy.acts:
+                for kind, value in act.effects:
+                    if kind in ("give", "take") and value not in items:
+                        problems.append(f"{where}: act \"{act.name}\" {kind}s '{value}', which isn't in items.json")
+            for key, name in enemy.sounds.items():
+                found = self.voice(name) if key == "voice" else self.sound(name)
+                if found is None:
+                    folder = "voices" if key == "voice" else "sounds"
+                    problems.append(f"{where}: {key} sound '{name}' not found ({folder}/{name}.wav or .ogg)")
+            if enemy.music and not self._music_exists(enemy.music):
+                problems.append(f"{where}: music '{enemy.music}' not found (music/{enemy.music}.ogg)")
+        return problems
+
+    def _check_shops(self):
+        """Problems with the world's shops (16d): their files, and the items, looks and sounds
+        they point at."""
+        book, items = self.shops(), self.items()
+        problems = list(book.problems)
+        for shop_id, shop in book.shops.items():
+            where = f"shops/{shop_id}.json"
+            for line in shop.get("sells", []) + shop.get("buy_prices", []):
+                if line["item"] not in items:
+                    problems.append(f"{where}: '{line['item']}' isn't in items.json")
+            look = shop.get("look")
+            if look and not look.startswith("~") and self.sheet(look)[0] is None:
+                problems.append(f"{where}: the shopkeeper's look '{look}' isn't there (sprites/{look}.png)")
+            if shop.get("background") and not (self.root / "backgrounds" / f"{shop['background']}.png").is_file():
+                problems.append(f"{where}: background '{shop['background']}' not found "
+                                f"(backgrounds/{shop['background']}.png)")
+            if shop.get("music") and not self._music_exists(shop["music"]):
+                problems.append(f"{where}: music '{shop['music']}' not found (music/{shop['music']}.ogg)")
+            voice = shop.get("voice")
+            if voice and voice != DEFAULT_VOICE and self.voice(voice) is None:
+                problems.append(f"{where}: voice '{voice}' not found (voices/{voice}.wav or .ogg)")
+        return problems
 
     def _check_page(self, where, text, face, voice):
         problems = [f"{where}: {warning}" for warning in parse_markup(text)[1]]
@@ -385,6 +493,17 @@ class World:
         if self._items is None:
             self._items = ItemBook(self.root)
         return self._items
+
+    def shops(self):
+        """(16d) The world's shops (shops/*.json), loaded once (shoplib.py)."""
+        if self._shops is None:
+            import shoplib
+            self._shops = shoplib.ShopBook(self.root)
+        return self._shops
+
+    def shop(self, shop_id, server=False):
+        """(16d) A shop by id: the world's, or (server) the server's own; None if missing."""
+        return self.server_shops.get(shop_id) if server else self.shops().get(shop_id)
 
     def stat_rules(self):
         """How stats work here (stats.json), loaded once."""
@@ -439,13 +558,23 @@ class World:
 
     def sheet(self, name):
         """A character's look (sprites.Sheet): sprites/<name>.json with its PNG, or a plain
-        sprites/<name>.png, in the world, else in Assets/Sprites. Returns (Sheet or None,
-        problems)."""
+        sprites/<name>.png, in the world, else in Assets/Sprites (then Assets/Objects, the
+        game's looks for things in rooms, 16c). Returns (Sheet or None, problems)."""
         if name in self._sheets:
             return self._sheets[name]
         result = None, []
+        if isinstance(name, str) and name.startswith("~"):   # (16c.5) a look shared by fingerprint
+            path = self.shared_look(name[1:]) if self.shared_look is not None else None
+            if path is None:
+                return None, []   # (not here yet: asked for, and tried again when it comes)
+            try:
+                result = load_sheet(path)
+            except SpriteError as err:
+                result = None, [f"a shared look: {err}"]
+            self._sheets[name] = result
+            return result
         if isinstance(name, str) and _ID.fullmatch(name):
-            for base in (self.root / "sprites", SPRITES_DIR):
+            for base in (self.root / "sprites", SPRITES_DIR, OBJECTS_DIR):
                 try:
                     if (base / f"{name}.json").is_file():
                         result = load_sheet(base / f"{name}.json")
@@ -564,6 +693,7 @@ class Room:
         self.below, self.above = [], []            # TileLayers to draw
         self.solid = bytearray(self.cols * self.rows)
         self.walls = []                            # pygame.Rects from wall objects
+        self.wall_objects = []                     # (16c.5) the wall objects themselves (F finds them)
         self.object_walls = []                     # (object, Rect): solid things with an "if"
         self.spawns, self.warps, self.objects = {}, [], []
         self.talkables = []                        # objects with "text" or "dialogue"
@@ -615,6 +745,7 @@ class Room:
                 print(f"[world] {label}: only unrotated rectangles can be walls; skipped")
                 return
             self.walls.append(_rect(obj))
+            self.wall_objects.append(obj)
         elif cls == "spawn":
             if not obj.name:
                 print(f"[world] {label}: spawns need a name; skipped")
@@ -649,8 +780,14 @@ class Room:
             self._add_thing(obj, label)
 
     def active(self, obj, state):
-        """Is this object here right now? (Its "if" condition holds, or it has none.)"""
-        return state.check(self.conditions.get(id(obj)))
+        """Is this object here right now? (Its "if" condition holds, or it has none; a
+        placed enemy that comes back after some minutes is back.)"""
+        if not state.check(self.conditions.get(id(obj))):
+            return False
+        if "again_flag" not in obj.properties:
+            return True
+        back = _placed().back_yet(obj, state)
+        return not back if obj.properties.get("while_gone") else back   # (16c.5: an open chest that refills)
 
     def _add_thing(self, obj, label):
         """Signs, characters and anything else: what it says, looks like and blocks."""
@@ -732,3 +869,8 @@ class Room:
 
 def _rect(obj):
     return pygame.Rect(round(obj.x), round(obj.y), round(obj.width), round(obj.height))
+
+
+def _placed():
+    import placelib
+    return placelib

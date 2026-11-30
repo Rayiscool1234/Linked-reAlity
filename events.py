@@ -13,6 +13,8 @@ Conditions are explained in gamestate.py ("met_pip", "!met_pip", "coins >= 5", "
 Actions:
   {"do": "set",   "flag": "met_pip", "value": true}    value is optional (true)
   {"do": "add",   "flag": "coins", "amount": 5}         amount is optional (1); can be negative
+  {"do": "stamp", "flag": "beaten_at"}                  remember the time now, in minutes, in a
+                                                        flag (16c: placed enemies that come back)
   {"do": "give",  "item": "battery", "count": 1}        count is optional (1)
   {"do": "take",  "item": "battery", "count": 1}        takes nothing if there aren't enough
   {"do": "stat",  "stat": "money", "add": 25}           or "set": 10. Stats: lv, hp, max_hp,
@@ -44,6 +46,10 @@ Actions:
   {"do": "battle", "enemies": ["slime"]}                straight from enemies/<name>.json; the
       script waits, then runs "won", "spared", "fled" or "lost" (each a list of steps), if
       given, before carrying on. See battle.py.
+  {"do": "shop",  "shop": "seam"}                       (16d) open one of the world's shops
+                                                        (shops/<name>.json, see shoplib.py); the
+                                                        script waits until you leave it.
+                                                        "server": true for a server's own shop
 
 A choice can say what happens next:
   {"text": "Yes", "then": [...steps...]}   run these, then carry on after the question
@@ -56,6 +62,7 @@ people are safe to play.
 """
 import math
 import re
+import time
 from dataclasses import dataclass, field
 
 from gamestate import NUMBER_STATS, ConditionError, compile_condition
@@ -107,6 +114,7 @@ class If:
 ACTIONS = {
     "set": {"flag": ("id", True), "value": ("value", False)},
     "add": {"flag": ("id", True), "amount": ("number", False)},
+    "stamp": {"flag": ("id", True)},
     "give": {"item": ("id", True), "count": ("count", False)},
     "take": {"item": ("id", True), "count": ("count", False)},
     "stat": {"stat": ("stat", True), "add": ("number", False), "set": ("number", False)},
@@ -125,6 +133,7 @@ ACTIONS = {
     "end": {},
     "battle": {"battle": ("id", False), "enemies": ("ids", False), "won": ("steps", False),
                "spared": ("steps", False), "fled": ("steps", False), "lost": ("steps", False)},
+    "shop": {"shop": ("id", True), "server": ("bool", False)},   # (16d)
 }
 OUTCOMES = ("won", "spared", "fled", "lost")
 
@@ -343,6 +352,7 @@ class ScriptRunner:
         context.report(message)            tell the player something went wrong
         context.battle(args, done)         a battle; done(outcome) when it's over ("won",
                                            "spared", "fled", "lost", or None if it didn't happen)
+        context.shop(args, done)           (16d) a shop; done() once you've left it
 
     on_end runs when the script is over. Call update(dt) every frame (for "wait").
     """
@@ -402,6 +412,8 @@ class ScriptRunner:
             state.set(args["flag"], args.get("value", True))
         elif name == "add":
             state.add(args["flag"], args.get("amount", 1))
+        elif name == "stamp":
+            state.set(args["flag"], int(time.time() // 60))
         elif name == "give":
             state.give(args["item"], args.get("count", 1))
         elif name == "take":
@@ -447,6 +459,12 @@ class ScriptRunner:
             return self._push(target)
         elif name == "battle":
             context.battle(args, lambda outcome: self._after_battle(args, outcome))
+            return False
+        elif name == "shop":
+            shop = getattr(context, "shop", None)
+            if shop is None:
+                return True
+            shop(args, lambda: self._run() if not self.finished else None)
             return False
         elif name == "end":
             self.stack = []

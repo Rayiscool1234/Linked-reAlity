@@ -3,6 +3,8 @@ servers on the local network.
 
     ask = NetClient(host, port, "info")             # poll() until ask.info or ask.error
     client = NetClient(host, port, "join", hello=..., identity=me)
+    fetch = NetClient(host, port, "download", hello={"world", "game", "player"}, identity=me)
+        # (17a) the world's files: .welcome is the server's file list (worldshare.py)
     while not (client.welcome or client.error):
         client.poll()
     ... every frame: for message in client.poll(): ...;  client.send({...})
@@ -33,7 +35,7 @@ LAN_FORGET_AFTER = 7.0
 class NetClient:
     def __init__(self, host, port, purpose="join", hello=None, identity=None, dialer=None):
         """purpose "info": ask about the server, then hang up ("rules": ask for its rules,
-        which land in .info). "join": join it with
+        which land in .info). "download" (17a): fetch its world (downloads.py). "join": join it with
         `hello` (the hello message's fields) proving who you are with `identity`.
         dialer: something that returns a connected netproto.Connection (or raises
         rendezvous.ConnectError), used instead of connecting to host:port."""
@@ -117,6 +119,8 @@ class NetClient:
                 self.started = time.monotonic()
                 if self.purpose in ("info", "rules"):
                     self.conn.send({"t": self.purpose})
+                elif self.purpose == "download":   # (17a)
+                    self.conn.send(dict(self.hello, t="getworld", protocol=PROTOCOL))
                 else:
                     self.conn.send(dict(self.hello, t="hello", protocol=PROTOCOL))
             return []
@@ -156,13 +160,13 @@ class NetClient:
             self.info = message
             self.status = "done"
             self.conn.close()
-        elif self.purpose == "join" and kind == "challenge":
+        elif self.purpose in ("join", "download") and kind == "challenge":
             try:
                 nonce = bytes.fromhex(str(message.get("nonce")))
             except ValueError:
                 return self._fail("The server sent a broken challenge.")
             self.conn.send({"t": "prove", "signature": self.identity.sign(JOIN_PREFIX + nonce)})
-        elif self.purpose == "join" and kind == "welcome":
+        elif (self.purpose == "join" and kind == "welcome") or (self.purpose == "download" and kind == "worldfiles"):
             self.welcome = message
             self.status = "joined"
             self._just_joined = True

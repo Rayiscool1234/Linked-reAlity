@@ -6,14 +6,18 @@ it never needs to know the rules of a fight.
         open                 the leader started a battle: players nearby are invited
         join {with}          join the battle that player (`with`, an id) is in; "me" carries
                              your character for the leader: {name, hp, max_hp, at, df, spells, lv}
-        answer {to, ok, reason}   the leader lets them in (or not: the party's full)
+        answer {to, ok, reason}   the leader lets them in (or not: the party's full; since
+                             16b.5 the leader is asked first, and the reason says if they
+                             turned it down, refused or didn't answer)
         send {to?, data}     the leader to one member (to) or all of them
         tell {data}          a member to the leader
         share {data}         anyone in it to everyone else in it (where your soul is)
         end                  the leader: the battle is over (members were told already)
         leave                out of the battle (the leader leaving ends it for everyone)
         challenge {to, me}   (14c) challenge that player to a friendly battle, one on one
-        accept {challenge, me} / decline {challenge}   the one challenged answers
+        accept {challenge, me} / decline {challenge, why}   the one challenged answers
+                             (why: "versions" when they refused because you're on
+                             different versions of the game, 16b.5)
         result {winner, how} the leader of a battle between players: how it ended (the
                              server tells the room: "Kris won a friendly battle against Susie!")
     and to a player:
@@ -28,7 +32,7 @@ it never needs to know the rules of a fight.
         duel {battle, opponent, lead, you}  a challenge was accepted: it starts (the challenger
                                     leads: opponent carries their character, "me"; you: your
                                     own "me" as the server passed it on)
-        declined {by}               your challenge was turned down
+        declined {by, why}          your challenge was turned down (why: as they said)
         refused {reason}            what you asked for can't happen (battles between players
                                     are off, they're busy, it expired...)
 
@@ -91,7 +95,9 @@ class BattleRelay:
         if not battle.coop:
             return
         for other in self.server.chat._near(player):
-            if other is not player and other not in self.of and other.agreed:
+            if other is not player and other not in self.of and other.agreed and getattr(other, "editing", None) is None \
+                    and getattr(other, "shopping", None) is None \
+                    and getattr(other, "trading", None) is None:   # (16d, 16e: nor someone shopping or trading)
                 battle.invited.add(other)
                 other.conn.send({"t": "coop", "do": "invite", "battle": battle.id,
                                  "from": {"id": player.id, "name": player.name}})
@@ -180,6 +186,12 @@ class BattleRelay:
             refusal = "You're in a battle already."
         elif target in self.of:
             refusal = f"{target.name} is in a battle right now."
+        elif getattr(target, "editing", None) is not None:   # (16c.5)
+            refusal = f"{target.name} is editing a room right now."
+        elif getattr(target, "shopping", None) is not None:   # (16d)
+            refusal = f"{target.name} is shopping right now."
+        elif getattr(target, "trading", None) is not None:   # (16e)
+            refusal = f"{target.name} is trading right now."
         elif player.room is None or target.room != player.room:
             refusal = f"You need to be in the same room as {target.name}."
         elif not target.agreed:
@@ -237,7 +249,8 @@ class BattleRelay:
         if challenge is None or challenge[1] is not player:
             return
         del self.challenges[message["challenge"]]
-        challenge[0].conn.send({"t": "coop", "do": "declined", "by": player.name})
+        why = {"why": "versions"} if message.get("why") == "versions" else {}
+        challenge[0].conn.send(dict({"t": "coop", "do": "declined", "by": player.name}, **why))
 
     def _result(self, player, message):
         battle = self.of.get(player)

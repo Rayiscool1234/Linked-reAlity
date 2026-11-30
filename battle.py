@@ -26,13 +26,36 @@ A world's files (all optional):
         "flavor": ["* The slime jiggles."],     one shows each turn
         "lines": ["Blub.", "Glorp?"],           what it says before it attacks
         "check": "* SLIME - Wobbly but friendly.",   what ACT > Check says (it always has Check)
-        "acts": [{"name": "Pat", "text": "* You pat it. It giggles.", "mercy": 40}],
+        "acts": [{"name": "Pat", "text": "* You pat it. It giggles.", "mercy": 40,
+                  "effects": [{"flag": "patted_slime"}]}],
+                                   up to 6. "effects" (optional, up to 4) happen too:
+                                   {"flag": "x"} sets a flag (true), {"give": "item"} and
+                                   {"take": "item"} give or take one of the world's items,
+                                   {"heal": 10} heals whoever ACTed, {"mercy": 20} adds
+                                   mercy to every enemy in the battle (-100 to 100)
         "spared": "* The slime bounces away happily.",
-        "defeated": "* The slime melted."
+        "defeated": "* The slime melted.",
+        "spareable": true,         false: SPARE and Pacify never work on it (default true)
+        "low_hp": {"below": 30, "lines": ["Blub..."], "flavor": ["* The slime is wobbly."]},
+                                   at or under that % of its HP, these take the place of
+                                   "lines" and "flavor" (either can be left out)
+        "drops": [{"item": "slime_jelly", "chance": 30}],
+                                   up to 6 of the world's items (items.json), each with a
+                                   chance (1 to 100 %) of being dropped when it's defeated;
+                                   sparing it drops nothing
+        "sounds": {"hurt": "squish", "defeated": "pop", "voice": "slime"},
+                                   its own sounds (the world's sounds/, or the game's) when
+                                   it's hit and defeated, and a voice (voices/) for its
+                                   lines; any can be left out (the game's hurt sound, none)
+        "music": "slime_theme"     its battle music (the world's music/ or the game's), used
+                                   when the battle doesn't set any
     }
+    Every field is optional, so enemies from before step 16a load as they were.
 
     battles/<id>.json      a battle a script starts with {"do": "battle", "battle": "<id>"}:
     {
+        "name": "Two slimes",              what the battle editor and lists call it (default: the
+                                           file's name; players never see it)
         "enemies": ["slime", "slime"],     1 to 3
         "party": [{"name": "Pip", "sprite": "guide", "hp": 40, "at": 8, "df": 2,
                    "spells": ["heal_prayer"], "rogue": false}],   up to 2 allies from the world;
@@ -57,13 +80,17 @@ A world's files (all optional):
 
 A server's rules come first (serverrules.py "battles"): they can turn battles off, decide
 Game Over, turn rewards off and limit spells. Stats (and whether EXP and LV change) follow
-the stat rules as everywhere else.
+the stat rules as everywhere else. Item drops are rewards too (none when rewards are off),
+and what drops or an ACT gives goes through GameState, so a server's item rules apply.
 
-Revisit later (enemies are deliberately simple for now): ACTs that need a party member
-(X-Actions), ACTs with conditions or effects (flags, items), a "tired" state for Pacify,
-enemies that change between turns (phases, new lines at low HP), item drops, scripts
-that run on winning or sparing, and enemies that can't be spared. (Attacks were revisited
-in step 14a: patterns, strength, order and HP.)
+Enemies and battles are made in the game's editors (Create > Enemies, step 16a, enemylib.py;
+Create > Battles, step 16b, battlelib.py), which write this format.
+
+Revisit later: ACTs that need a party member (X-Actions), ACTs with conditions, a "tired"
+state for Pacify, enemies that change in other ways between turns (phases), and scripts
+that run on winning or sparing. (Attacks were revisited in step 14a: patterns, strength,
+order and HP. Step 16a added ACT effects, new lines at low HP, item drops, enemies that
+can't be spared, and an enemy's own sounds and music.)
 """
 import json
 import math
@@ -81,6 +108,10 @@ MAX_SPELLS = 4
 MAX_TEXT = 300
 MAX_LINES = 20
 MAX_ACTS = 6
+MAX_EFFECTS = 4
+MAX_DROPS = 6
+EFFECTS = ("flag", "give", "take", "heal", "mercy")   # what an ACT's "effects" can do
+SOUNDS = ("hurt", "defeated", "voice")
 STAT_LIMIT = 999_999
 TP_MAX = 100
 DEFEND_TP = 16
@@ -119,6 +150,20 @@ class Act:
     name: str
     text: str
     mercy: int = 0
+    effects: list = field(default_factory=list)   # [(kind, value)]: ("flag", "x"), ("heal", 10)...
+
+
+@dataclass
+class Drop:
+    item: str
+    chance: int               # % (1 to 100)
+
+
+@dataclass
+class LowHp:
+    below: int                # % of its HP
+    lines: list = None        # None: its usual ones
+    flavor: list = None
 
 
 @dataclass
@@ -142,6 +187,15 @@ class EnemyDef:
     acts: list = field(default_factory=list)      # Act, after Check
     spared: str = ""
     defeated: str = ""
+    spareable: bool = True
+    low_hp: object = None                         # LowHp, or None
+    drops: list = field(default_factory=list)     # Drop
+    sounds: dict = field(default_factory=dict)    # "hurt" / "defeated" / "voice" -> name
+    music: str = None
+
+    def low(self, hp, max_hp):
+        """Whether its low-HP lines and flavor are in use at this HP."""
+        return self.low_hp is not None and 100 * hp <= self.low_hp.below * max(1, max_hp)
 
 
 @dataclass
@@ -172,6 +226,7 @@ class BattleDef:
     flee: bool = True
     game_over: bool = None
     intro: str = ""
+    name: str = ""
 
 
 @dataclass
@@ -220,6 +275,26 @@ class BattleBook:
             raise BattleError(f"There's no enemy '{enemy_id}' (enemies/{enemy_id}.json)")
         return enemy
 
+    def battle_from_data(self, battle_id, data):
+        """(BattleDef or None, problems) for a battle's JSON that isn't (or isn't yet) a file
+        here: the battle editor's draft. Its problems don't join the book's."""
+        kept, self.problems = self.problems, []
+        try:
+            battle = self._parse_battle(battle_id, data if isinstance(data, dict) else {}, "battle")
+            return battle, self.problems
+        finally:
+            self.problems = kept
+
+    def enemy_from_data(self, enemy_id, data):
+        """(EnemyDef, problems) for an enemy's JSON that isn't (or isn't yet) a file here:
+        the enemy editor's draft. Its problems don't join the book's."""
+        kept, self.problems = self.problems, []
+        try:
+            enemy = self._parse_enemy(enemy_id, data if isinstance(data, dict) else {}, "enemy")
+            return enemy, self.problems
+        finally:
+            self.problems = kept
+
     # --- Reading ---
 
     def _files(self, folder):
@@ -266,7 +341,10 @@ class BattleBook:
         data, where = self._read(path)
         if data is None:
             return None
-        enemy = EnemyDef(path.stem, _text(data.get("name"), 30) or path.stem.replace("_", " ").title())
+        return self._parse_enemy(path.stem, data, where)
+
+    def _parse_enemy(self, enemy_id, data, where):
+        enemy = EnemyDef(enemy_id, _text(data.get("name"), 30) or enemy_id.replace("_", " ").title())
         for key, low, high in (("hp", 1, STAT_LIMIT), ("attack", 0, 9999), ("defense", -9999, 9999),
                                ("exp", 0, STAT_LIMIT), ("money", 0, STAT_LIMIT), ("spare_at", 1, 100),
                                ("scale", 1, 8)):
@@ -315,12 +393,95 @@ class BattleBook:
                 self.problems.append(f"{where}: act \"{raw['name']}\" \"mercy\" must be from -100 to 100")
                 mercy = 0
             if _text(raw["name"], 20).lower() != "check":
-                enemy.acts.append(Act(_text(raw["name"], 20), raw["text"][:MAX_TEXT], mercy))
+                effects = self._effects(raw.get("effects"), where, _text(raw["name"], 20))
+                enemy.acts.append(Act(_text(raw["name"], 20), raw["text"][:MAX_TEXT], mercy, effects))
         if len(acts) > MAX_ACTS:
             self.problems.append(f"{where}: at most {MAX_ACTS} acts; the rest are ignored")
         if not enemy.check:
             enemy.check = f"* {enemy.name.upper()} - AT {enemy.attack} DF {enemy.defense}"
+        if "spareable" in data:
+            if isinstance(data["spareable"], bool):
+                enemy.spareable = data["spareable"]
+            else:
+                self.problems.append(f"{where}: \"spareable\" must be true or false")
+        if data.get("low_hp") is not None:
+            enemy.low_hp = self._low_hp(data["low_hp"], where)
+        if "drops" in data:
+            enemy.drops = self._drops(data["drops"], where)
+        if data.get("sounds") is not None:
+            raw = data["sounds"]
+            if not isinstance(raw, dict):
+                self.problems.append(f"{where}: \"sounds\" must be an object (hurt, defeated, voice)")
+                raw = {}
+            for key, value in raw.items():
+                if key not in SOUNDS:
+                    self.problems.append(f"{where}: sounds \"{key}\" isn't one it has ({', '.join(SOUNDS)})")
+                elif isinstance(value, str) and _ID.fullmatch(value):
+                    enemy.sounds[key] = value
+                elif value is not None:
+                    self.problems.append(f"{where}: sounds \"{key}\" must be a sound's name")
+        if data.get("music") is not None:
+            if isinstance(data["music"], str) and _ID.fullmatch(data["music"]):
+                enemy.music = data["music"]
+            else:
+                self.problems.append(f"{where}: \"music\" must be a track's name")
         return enemy
+
+    def _effects(self, raw, where, act):
+        if raw is None:
+            return []
+        if not isinstance(raw, list):
+            self.problems.append(f"{where}: act \"{act}\" \"effects\" must be a list")
+            return []
+        effects = []
+        for entry in raw[:MAX_EFFECTS]:
+            kind = next(iter(entry), None) if isinstance(entry, dict) and len(entry) == 1 else None
+            value = entry.get(kind) if kind else None
+            if kind in ("flag", "give", "take") and isinstance(value, str) and _ID.fullmatch(value):
+                effects.append((kind, value))
+            elif kind in ("heal", "mercy") and type(value) is int and \
+                    (1 <= value <= STAT_LIMIT if kind == "heal" else -100 <= value <= 100 and value):
+                effects.append((kind, value))
+            else:
+                self.problems.append(f"{where}: act \"{act}\" has an effect it can't use ({json.dumps(entry)[:60]}); "
+                                     "each is one of {\"flag\": name}, {\"give\": item}, {\"take\": item}, "
+                                     "{\"heal\": HP} or {\"mercy\": -100 to 100}")
+        if len(raw) > MAX_EFFECTS:
+            self.problems.append(f"{where}: act \"{act}\" has more than {MAX_EFFECTS} effects; the rest are left out")
+        return effects
+
+    def _low_hp(self, raw, where):
+        below = raw.get("below") if isinstance(raw, dict) else None
+        if type(below) is not int or not 1 <= below <= 99:
+            self.problems.append(f"{where}: \"low_hp\" needs \"below\": a % of its HP from 1 to 99")
+            return None
+        low = LowHp(below)
+        for key in ("lines", "flavor"):
+            if raw.get(key) is not None:
+                values = raw[key] if isinstance(raw[key], list) else None
+                if values is None or not all(isinstance(v, str) for v in values):
+                    self.problems.append(f"{where}: low_hp \"{key}\" must be a list of texts")
+                    continue
+                setattr(low, key, [v[:MAX_TEXT] for v in values][:MAX_LINES] or None)
+        return low
+
+    def _drops(self, raw, where):
+        if not isinstance(raw, list):
+            self.problems.append(f"{where}: \"drops\" must be a list")
+            return []
+        drops = []
+        for entry in raw[:MAX_DROPS]:
+            item = entry.get("item") if isinstance(entry, dict) else None
+            chance = entry.get("chance", 100) if isinstance(entry, dict) else None
+            if not isinstance(item, str) or not _ID.fullmatch(item):
+                self.problems.append(f"{where}: each drop needs an \"item\" (from items.json)")
+            elif type(chance) is not int or not 1 <= chance <= 100:
+                self.problems.append(f"{where}: drop '{item}' \"chance\" must be a whole number from 1 to 100")
+            else:
+                drops.append(Drop(item, chance))
+        if len(raw) > MAX_DROPS:
+            self.problems.append(f"{where}: at most {MAX_DROPS} drops; the rest are left out")
+        return drops
 
     def _attacks(self, raw, where):
         if not isinstance(raw, list) or not raw:
@@ -360,13 +521,17 @@ class BattleBook:
         data, where = self._read(path)
         if data is None:
             return None
+        return self._parse_battle(path.stem, data, where)
+
+    def _parse_battle(self, battle_id, data, where):
         enemies = data.get("enemies")
         if not isinstance(enemies, list) or not enemies or not all(isinstance(e, str) for e in enemies):
             self.problems.append(f"{where}: \"enemies\" must list 1 to {MAX_ENEMIES} enemies")
             return None
         if len(enemies) > MAX_ENEMIES:
             self.problems.append(f"{where}: at most {MAX_ENEMIES} enemies; the rest are left out")
-        battle = BattleDef(path.stem, enemies[:MAX_ENEMIES])
+        battle = BattleDef(battle_id, enemies[:MAX_ENEMIES])
+        battle.name = _text(data.get("name"), 30) or battle_id.replace("_", " ").title()
         for enemy in battle.enemies:
             if enemy not in self.enemies:
                 self.problems.append(f"{where}: enemy '{enemy}' doesn't exist (enemies/{enemy}.json)")
@@ -475,7 +640,12 @@ class Foe:
 
     @property
     def sparable(self):
-        return self.mercy >= self.enemy.spare_at
+        return self.enemy.spareable and self.mercy >= self.enemy.spare_at
+
+    @property
+    def low(self):
+        """Whether its low-HP lines and flavor are in use."""
+        return self.enemy.low(self.hp, self.max_hp)
 
 
 class Fight:
@@ -494,6 +664,8 @@ class Fight:
         self.tp = 0
         self.flee_tries = 0
         self.turn = 0
+        self.invincible = False     # the enemy editor's test battle: hits do no damage
+        self.remote_effects = []    # co-op leader: [(player id, [(kind, value)])] for others' games
 
     # --- Who's still in it ---
 
@@ -531,19 +703,45 @@ class Fight:
         return None
 
     def act(self, member, foe, act):
-        """ACT on an enemy: its text, and mercy."""
+        """ACT on an enemy: its text, mercy, and its effects."""
         if act is None:   # Check
             return [foe.enemy.check]
+        was = foe.sparable
         foe.mercy = max(0, min(100, foe.mercy + act.mercy))
         lines = [act.text]
-        if act.mercy > 0 and foe.sparable:
+        lines += self.effects(member, act.effects)
+        if foe.sparable and not was:
             lines.append(f"* {foe.name} looks like it doesn't want to fight any more.")
+        return lines
+
+    def effects(self, member, effects):
+        """An ACT's effects. Healing and mercy happen in the fight; flags and items in the
+        acting player's GameState (another player's, in co-op, in their own game: they wait
+        in remote_effects). Returns the lines to show."""
+        lines, theirs = [], []
+        for kind, value in effects:
+            if kind == "heal":
+                before = max(member.hp, 0)
+                member.hp = min(member.max_hp, before + value)
+                if member.hp > before:
+                    lines.append(f"* {member.name} recovered {member.hp - before} HP.")
+            elif kind == "mercy":
+                for other in self.foes_left:
+                    other.mercy = max(0, min(100, other.mercy + value))
+            elif member.remote:
+                theirs.append((kind, value))
+            elif member.player:
+                lines += apply_effect(self.state, self.items, kind, value)
+        if theirs and member.pid is not None:
+            self.remote_effects.append((member.pid, theirs))
         return lines
 
     def spare(self, member, foe):
         if foe.sparable:
             foe.spared = True
             return [f"* {member.name} spared {foe.name}.", foe.enemy.spared or f"* {foe.name} left peacefully."]
+        if not foe.enemy.spareable:
+            return [f"* {member.name} spared {foe.name}.", f"* But {foe.name} can't be spared."]
         return [f"* {member.name} spared {foe.name}.", "* But its name wasn't [yellow]YELLOW[/yellow]..."]
 
     def can_cast(self, member, spell_id, allowed=None):
@@ -569,7 +767,9 @@ class Fight:
             if defeated:
                 lines.append(defeated)
         elif spell.kind == "mercy":
-            if target.sparable or target.mercy >= 50 or target.hp <= target.max_hp // 4:
+            if not target.enemy.spareable:
+                lines.append(f"* But {target.name} can't be spared.")
+            elif target.sparable or target.mercy >= 50 or target.hp <= target.max_hp // 4:
                 target.spared = True
                 lines.append(f"* {target.name} fell asleep, and was spared.")
             else:
@@ -677,6 +877,8 @@ class Fight:
             damage = max(1, power - member.df // 5)
             if member.defending:
                 damage = max(1, damage // 2)
+            if self.invincible:
+                damage = 0
             member.hp -= damage
             out.append((member, damage))
         return out
@@ -695,9 +897,22 @@ class Fight:
                     member.hp = max(member.hp, 1)
 
     def flavor(self):
-        lines = [line for f in self.foes_left for line in f.enemy.flavor]
+        lines = [line for f in self.foes_left
+                 for line in ((f.enemy.low_hp.flavor if f.low else None) or f.enemy.flavor)]
         return self.rng.choice(lines) if lines else f"* {self.foes_left[0].name} is in the way." \
             if self.foes_left else ""
+
+    def talk_lines(self, foe):
+        """What a foe can say before it attacks (its low-HP lines once it's low)."""
+        return (foe.enemy.low_hp.lines if foe.low else None) or foe.enemy.lines
+
+    def drops(self):
+        """Roll each defeated enemy's drops (spared ones drop nothing): [item id]."""
+        out = []
+        for foe in self.foes:
+            if foe.defeated:
+                out += [d.item for d in foe.enemy.drops if self.rng.random() * 100 < d.chance]
+        return out
 
     def rewards(self):
         """(EXP, money) earned: EXP for each enemy defeated, money for each defeated or spared."""
@@ -707,6 +922,37 @@ class Fight:
 
 
 # --- After a battle: what it does to your stats ---
+
+def apply_effect(state, items, kind, value):
+    """An ACT's flag or item effect on a GameState (whose rules, a server's too, decide
+    what's allowed). Returns the lines to show."""
+    if state is None:
+        return []
+    name = items.get(value).name if items is not None and value in items else value.replace("_", " ")
+    if kind == "flag":
+        state.set(value, True)
+    elif kind == "give":
+        before = state.count(value)
+        state.give(value)
+        if state.count(value) > before:
+            return [f"* You got the {name}."]
+    elif kind == "take" and state.take(value):
+        return [f"* You handed over the {name}."]
+    return []
+
+
+def give_drops(state, items, dropped):
+    """Put what enemies dropped in your bag. Returns the lines to show."""
+    lines = []
+    for item_id in dropped:
+        if state is None or items is None or item_id not in items:
+            continue
+        before = state.count(item_id)
+        state.give(item_id)
+        if state.count(item_id) > before:
+            lines.append(f"* You found the {items.get(item_id).name}.")
+    return lines
+
 
 def win(state, exp, money, rewards=True):
     """Give the rewards. Returns the lines to show (with a level up if there is one).

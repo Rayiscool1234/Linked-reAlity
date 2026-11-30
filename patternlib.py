@@ -29,6 +29,7 @@ import zipfile
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 
+import importer
 from bullets import CENTER, HIT_SCALE, MAX_BULLETS, SOUL_RADIUS, STEP, Wave
 from characters import EXPORTS_DIR, list_characters, save_character
 from paths import USER_DIR
@@ -97,13 +98,19 @@ def yours():
 
 
 def places():
-    """Yours, then your worlds (UserData/worlds), then the built-in worlds (read-only)."""
+    """Yours, then your worlds (UserData/worlds), then the built-in worlds (read-only), then
+    (17a) downloaded copies (read-only)."""
     from world_library import list_worlds
     out = [yours()]
     worlds = [e for e in list_worlds() if e.info is not None]
     for entry in sorted(worlds, key=lambda e: e.builtin):
         out.append(Place(f"world:{entry.info.id}", entry.info.name, entry.root / "patterns",
                          images=entry.root / "bullets", world_root=entry.root, read_only=entry.builtin))
+    from downloads import list_downloads   # (17a) downloaded copies, to look at only
+    for entry in list_downloads():
+        out.append(Place(f"download:{entry.info.id}:{entry.hash[:16]}", f"{entry.info.name} (from {entry.server})",
+                         entry.root / "patterns", images=entry.root / "bullets", world_root=entry.root,
+                         read_only=True))
     return out
 
 
@@ -360,6 +367,7 @@ def export_pattern(place, entry, folder=EXPORTS_DIR):
     target = folder / f"{entry.id}.zip"
     temp = target.with_name(target.name + ".tmp")
     with zipfile.ZipFile(temp, "w", zipfile.ZIP_DEFLATED) as archive:
+        archive.writestr(importer.LABEL, importer.label("pattern"))   # (17b: what it is)
         archive.writestr(f"{entry.id}.json", json.dumps(data, indent=4) + "\n")
         for name in images:
             path = place.images / f"{name}.png"
@@ -485,28 +493,10 @@ def prepare_pattern_import(source, place):
 def _read_zip(source):
     """(stem, json bytes, {image name: png bytes}) from a pattern's .zip, refusing anything
     unsafe the way world imports do."""
-    try:
-        archive = zipfile.ZipFile(source)
-    except (zipfile.BadZipFile, OSError) as err:
-        raise PatternImportError(f"That .zip file is damaged ({err}).") from None
+    archive = open_zip(source)
     with archive:
-        members = [m for m in archive.infolist() if not m.is_dir()]
-        if len(members) > MAX_ZIP_FILES:
-            raise PatternImportError(f"Too many files in the .zip (the most is {MAX_ZIP_FILES}).")
         found, images, total = [], {}, 0
-        for member in members:
-            name = member.filename.replace("\\", "/")
-            parts = [p for p in name.split("/") if p not in ("", ".")]
-            if name.startswith("/") or (len(name) > 1 and name[1] == ":") or ".." in parts:
-                raise PatternImportError(f"'{name}' in the .zip tries to write outside its folder. "
-                                         "This file isn't safe to import.")
-            if any(p.startswith(".") or p.lower() in ("__macosx", "thumbs.db", "desktop.ini") for p in parts):
-                continue
-            if member.flag_bits & 0x1:
-                raise PatternImportError("The .zip is password-protected. Zip it without a password.")
-            if stat.S_ISLNK(member.external_attr >> 16):
-                raise PatternImportError(f"'{name}' in the .zip is a link, which isn't allowed.")
-            suffix = PurePosixPath(name).suffix.lower()
+        for member, name, parts, suffix in safe_members(archive):
             if suffix == ".json":
                 found.append(member)
             elif suffix == ".png" and len(parts) >= 2 and parts[-2] == "bullets":
@@ -529,7 +519,36 @@ def _read_zip(source):
         return PurePosixPath(found[0].filename).stem, raw, images
 
 
-def _read_member(archive, member, limit):
+def open_zip(source, error=PatternImportError):
+    try:
+        return zipfile.ZipFile(source)
+    except (zipfile.BadZipFile, OSError) as err:
+        raise error(f"That .zip file is damaged ({err}).") from None
+
+
+def safe_members(archive, error=PatternImportError, max_files=MAX_ZIP_FILES):
+    """(member, name, parts, suffix) for each file in a .zip, refusing anything unsafe the
+    way world imports do (paths outside its folder, links, passwords, too many files) and
+    skipping clutter (hidden files, __MACOSX). Also used for enemies (enemylib.py)."""
+    members = [m for m in archive.infolist() if not m.is_dir()]
+    if len(members) > max_files:
+        raise error(f"Too many files in the .zip (the most is {max_files}).")
+    for member in members:
+        name = member.filename.replace("\\", "/")
+        parts = [p for p in name.split("/") if p not in ("", ".")]
+        if name.startswith("/") or (len(name) > 1 and name[1] == ":") or ".." in parts:
+            raise error(f"'{name}' in the .zip tries to write outside its folder. "
+                        "This file isn't safe to import.")
+        if any(p.startswith(".") or p.lower() in ("__macosx", "thumbs.db", "desktop.ini") for p in parts):
+            continue
+        if member.flag_bits & 0x1:
+            raise error("The .zip is password-protected. Zip it without a password.")
+        if stat.S_ISLNK(member.external_attr >> 16):
+            raise error(f"'{name}' in the .zip is a link, which isn't allowed.")
+        yield member, name, parts, PurePosixPath(name).suffix.lower()
+
+
+def _read_member(archive, member, limit, error=PatternImportError):
     """A file's bytes, counting what really comes out (a .zip can lie about sizes)."""
     out = bytearray()
     try:
@@ -537,10 +556,13 @@ def _read_member(archive, member, limit):
             while chunk := f.read(64 * 1024):
                 out += chunk
                 if len(out) > limit:
-                    raise PatternImportError(f"'{member.filename}' is too large (over {limit >> 10} KB).")
+                    raise error(f"'{member.filename}' is too large (over {limit >> 10} KB).")
     except (OSError, zipfile.BadZipFile, EOFError) as err:
-        raise PatternImportError(f"Couldn't read '{member.filename}' ({err}).") from None
+        raise error(f"Couldn't read '{member.filename}' ({err}).") from None
     return bytes(out)
+
+
+read_member = _read_member
 
 
 # --- Drafts (unsaved work, in case the game closes) ---

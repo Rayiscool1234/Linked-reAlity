@@ -10,15 +10,27 @@ room as the server reports them. Your progress is saved on the server. Chat line
 kept for the game to show (take_chat) and sent with send_chat (chat.py, chatui.py).
 Your staff role is in .role (can(permission) checks it); staff get .staff_info for the
 Players screen, and send_mod / send_rules act on the server (moderation.py).
+Versions (16b.5, versions.py): .server_version is the server's, version_of(id) another
+player's (from the roster; None on servers older than 16b.5), and server_has(feature)
+says whether the server's version has something.
+Live placing (16c.5, liveplace.py): the server's live things, room by room, are in .live
+and laid over the world's rooms (the overworld refreshes the room you're in once you're
+free); .editing says who edits which room. send_live(action, ...) asks the server for
+something; take_live() hands the game what came back (answers, /place's menu, /unstuck,
+"someone took over your room", a room's saves) to act on.
 """
+import re
 import time
 
+from assets import LOOK
 from serverrules import parse_rules
 from sharing import ShareError
+from versions import clean as clean_version, has as version_has
 
 SEND_EVERY = 0.1   # seconds between position updates while moving
 LEAVE_WAIT = 2.0   # seconds to wait, when leaving, for the server to confirm the last save
 RETRY_SAVE = 0.3   # a save the server found too soon after the last is sent again after this
+_ID = re.compile(r"[A-Za-z0-9_-]{1,64}")
 
 
 class OnlineSession:
@@ -65,9 +77,31 @@ class OnlineSession:
         self.needs_agree = False   # new rules to agree to (the game shows them when it can)
         self.rules_note = None     # why they're shown ("The rules have changed." ...)
         overworld.state.limit(self.rules.limits(overworld.world, report))
+        self.live = {}        # (16c.5) room id -> the server's live layer there
+        self.editing = {}     # (16c.5) room id -> the name of who's editing it
+        self.live_events = [] # (16c.5) for the game: answers, /place, /unstuck, taken, history
+        self.shop_events = [] # (16d) player shops: for the game (playershop.py; the server's is playershops.py)
+        self.trade_events = []   # (16e) trades: for the game (tradescreen.py; the server's is trades.py)
+        world = overworld.world
+        world.live = self.live
+        world.shared_look = self._shared_look
+        self.server_shops = {}   # (16d) the server's own shops, checked (kept the same dict: the world shares it)
+        world.server_shops = self.server_shops
         self.unconfirmed = 0  # saves sent that the server hasn't answered yet
         self.last_save = None  # the latest progress sent, to send again if it was too soon
         self.retry_at = None
+
+    @property
+    def server_version(self):
+        return clean_version(self.server_info.get("game"))
+
+    def server_has(self, feature):
+        return version_has(self.server_version, feature)
+
+    def version_of(self, player_id):
+        """Another player's game version, or None (an older server doesn't say)."""
+        entry = next((p for p in self.roster if isinstance(p, dict) and p.get("id") == player_id), None)
+        return clean_version(entry.get("version")) if entry is not None else None
 
     @property
     def others_online(self):
@@ -140,6 +174,16 @@ class OnlineSession:
             other = ow.others.get(message.get("id"))
             if other is not None:
                 other.battle = message.get("battle") is True
+                other.editing = message.get("editing") is True
+                other.shop = message.get("shop") is True          # (16d)
+                other.shopping = message.get("shopping") is True
+                other.trading = message.get("trading") is True    # (16e)
+        elif kind == "live":
+            self._on_live(message)
+        elif kind == "shop":
+            self.shop_events.append(message)
+        elif kind == "trade":   # (16e)
+            self.trade_events.append(message)
         elif kind == "moves":
             for data in _list(message.get("players")):
                 if isinstance(data, dict):
@@ -192,6 +236,7 @@ class OnlineSession:
             if self.on_content is not None:
                 self.on_content(message.get("kind"), fingerprint)
             if message.get("kind") == "look":
+                self._look_arrived(fingerprint)
                 for player_id, look in self.looks.items():
                     if isinstance(look, dict) and look.get("fp") == fingerprint and player_id in ow.others:
                         ow.others[player_id].sheet = self.resolve_look(look)
@@ -205,6 +250,102 @@ class OnlineSession:
                     self.retry_at = time.monotonic() + RETRY_SAVE
             else:
                 self.report(error[:200])
+
+    # --- Live placing (16c.5) ---
+
+    def _on_live(self, message):
+        action, ow = message.get("do"), self.overworld
+        if action == "layer":
+            room_id, layer = message.get("room"), message.get("layer")
+            if not isinstance(room_id, str) or not isinstance(layer, dict):
+                return
+            if layer.get("things") or layer.get("tiled") or layer.get("room"):
+                self.live[room_id] = layer
+            else:
+                self.live.pop(room_id, None)
+            ow.world.forget(room_id)
+            if ow.room is not None and ow.room.id == room_id:
+                ow.refresh_wanted = True
+            self._fetch_looks(layer)
+            self.live_events.append(message)
+        elif action == "editing":
+            rooms = message.get("rooms")
+            self.editing = {str(k): str(v)[:40] for k, v in rooms.items()} if isinstance(rooms, dict) else {}
+        elif action == "shops":   # (16d) the server's own shops
+            shops = message.get("shops")
+            if isinstance(shops, dict):
+                import shoplib
+                checked = {k: shoplib.check_shop(v)[0] for k, v in list(shops.items())[:shoplib.MAX_SHOPS]
+                           if isinstance(k, str) and _ID.fullmatch(k)}
+                self.server_shops.clear()
+                self.server_shops.update(checked)
+                self.live_events.append({"do": "shops"})
+        elif action in ("answer", "place_menu", "unstuck", "taken", "history"):
+            self.live_events.append(message)
+
+    def _fetch_looks(self, layer):
+        """Ask for the shared looks a room's live things wear that we don't have yet."""
+        if self.exchange is None:
+            return
+        looks = [t.get("sprite") for t in layer.get("things", []) if isinstance(t, dict)]
+        looks += [c.get("sprite") for c in (layer.get("tiled") or {}).values() if isinstance(c, dict)]
+        for look in looks:
+            if isinstance(look, str) and look.startswith("~") and len(look) == 65:
+                fingerprint = look[1:]
+                if not self.exchange.have(LOOK, fingerprint) and (LOOK, fingerprint) not in self.exchange.asked:
+                    self.exchange.asked.add((LOOK, fingerprint))
+                    self.client.send({"t": "fetch", "kind": LOOK, "fp": fingerprint})
+
+    def _shared_look(self, fingerprint):
+        """A shared look's .json (ours, or one the server passed on), or None."""
+        if self.exchange is None:
+            return None
+        return self.exchange.own.get((LOOK, fingerprint)) or self.exchange.store.find(LOOK, fingerprint)
+
+    def _look_arrived(self, fingerprint):
+        """A look a live thing wears came: show it."""
+        ow, wanted = self.overworld, "~" + fingerprint
+        for room_id, layer in self.live.items():
+            if any(isinstance(t, dict) and t.get("sprite") == wanted for t in layer.get("things", [])):
+                ow.world._sheets.pop(wanted, None)
+                ow.world.forget(room_id)
+                if ow.room is not None and ow.room.id == room_id:
+                    ow.refresh_wanted = True
+
+    def share_look(self, path, fingerprint):
+        """One of your own looks, used on something you place: the server may ask for it."""
+        if self.exchange is not None:
+            self.exchange.own[(LOOK, fingerprint)] = path
+
+    def send_live(self, action, **fields):
+        """Ask the server something about live placing (liveplace.py lists the actions)."""
+        self.client.send(dict(fields, t="live", do=action))
+
+    def take_live(self):
+        events, self.live_events = self.live_events, []
+        return events
+
+    def send_shop(self, action, **fields):
+        """(16d) Tell the server something about player shops (playershops.py lists the actions)."""
+        self.client.send(dict(fields, t="shop", do=action))
+
+    def take_shop(self):
+        events, self.shop_events = self.shop_events, []
+        return events
+
+    def send_trade(self, action, **fields):
+        """(16e) Tell the server something about a trade (trades.py lists the actions)."""
+        self.client.send(dict(fields, t="trade", do=action))
+
+    def take_trade(self):
+        events, self.trade_events = self.trade_events, []
+        return events
+
+    @property
+    def key(self):
+        """(16d) This server, for remembering things about it: its name and world."""
+        world = self.server_info.get("world") if isinstance(self.server_info.get("world"), dict) else {}
+        return f"{self.server_info.get('name', '?')}|{world.get('id', '?')}"
 
     def _learn(self, data):
         """Note another player's look and portraits; ask for any we don't have yet."""

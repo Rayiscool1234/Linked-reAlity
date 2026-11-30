@@ -454,6 +454,8 @@ def _clean_info(info):
                            "hash": str(world.get("hash", ""))[:64]}}
     except (KeyError, TypeError, ValueError):
         return None
+    if info.get("other_versions") == "turn_away":   # (16b.5: the list greys it out for other versions)
+        clean["other_versions"] = "turn_away"
     return clean
 
 

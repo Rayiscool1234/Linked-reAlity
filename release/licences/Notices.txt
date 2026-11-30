@@ -1,0 +1,36 @@
+Linked Reality {version}: notices
+==================================
+
+Linked Reality is a free fan game by .rayiscool, inspired by DELTARUNE and
+UNDERTALE. It isn't made by, endorsed by or connected to Toby Fox.
+
+It's built with these, each under its own licence:
+
+Python
+  The Python Software Foundation License.
+  https://www.python.org  (full text: "Python LICENSE.txt" in this folder)
+
+pygame
+  The GNU Lesser General Public License, version 2.1.
+  https://www.pygame.org  (source: https://github.com/pygame/pygame)
+  pygame's licence file is in this folder when the build found it. pygame and
+  the SDL libraries it uses are kept as separate files in the _internal folder.
+
+SDL and the libraries pygame brings with it (images, sound, fonts)
+  The zlib licence (SDL) and each library's own licence.
+  https://www.libsdl.org
+
+Tcl/Tk (used for the file pickers)
+  A BSD-style licence, included in Python's LICENSE.txt.
+
+8bitoperator JVE (the game's font)
+  Copyright nipcen 2011, made with FontStruct.
+  Creative Commons Attribution-NonCommercial-ShareAlike 3.0:
+  https://creativecommons.org/licenses/by-nc-sa/3.0/
+  https://fontstruct.com/fontstructions/show/534034
+  Because of this licence, this release may not be sold.
+
+PyInstaller
+  The game was packed into this folder with PyInstaller
+  (https://pyinstaller.org), whose licence lets programs made with it be
+  shared under their own terms.
