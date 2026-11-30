@@ -35,6 +35,21 @@ Never share UserData/identity.json. It's how servers know you're you: anyone
 with it can play as you. (Copy it yourself to stay "you" on another computer.)
 
 
+Typing
+------
+Hold Backspace to keep deleting. In names, bios and chat, Ctrl+Backspace
+deletes a whole word.
+
+
+Your own look
+-------------
+In a character's Look, press Import (or drag a .png, a .zip of pictures or a
+folder of pictures onto the window), then click the frames for walking down,
+left, right and up. Assets/look_template.png is a sheet to draw on: 4 rows
+(down, left, right, up) of 4 frames, each 20 by 38 pixels. Its pink guide lines
+disappear when you import it, and "Rows" fills in walking in one click.
+
+
 If the game crashes
 -------------------
 The error is written to UserData/crash.log. Send that file to .rayiscool.

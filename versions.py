@@ -25,9 +25,9 @@ other versions away, serverrules.py).
 """
 import re
 
-VERSION = "17b"
+VERSION = "17b fix 1"
 OLD = "0.10"            # what every copy up to 16b called itself
-HISTORY = (OLD, "16b.5", "16c", "16c.5", "16d", "16e", "17a", "17b")   # every version so far, oldest first (each delivery adds its own)
+HISTORY = (OLD, "16b.5", "16c", "16c.5", "16d", "16e", "17a", "17b", "17b fix 1")   # every version so far, oldest first (each delivery adds its own)
 
 # Things a server (or another player's game) needs for a feature, with the first version
 # that has it. Screens grey out what the other side's version doesn't have, saying why.

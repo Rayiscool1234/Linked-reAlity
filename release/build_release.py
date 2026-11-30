@@ -19,7 +19,7 @@ What it makes (release/Linked Reality <version>.zip, holding one folder):
 UserData/ is never in it: each player's game makes its own (identity.json is a private key).
 
 Needs PyInstaller in the Python that runs this (the game's .venv):
-    uv add --dev pyinstaller        or        python -m pip install pyinstaller
+    python -m pip install pyinstaller        (or, if you use uv: uv add --dev pyinstaller)
 A build is for the system it's made on: build on Windows for Windows players.
 """
 import argparse
@@ -230,7 +230,8 @@ def main(argv=None, ask=input):
             return 0
         if not ready:
             raise BuildError("Install PyInstaller into the game's .venv first:\n"
-                             "  uv add --dev pyinstaller\n  or: python -m pip install pyinstaller")
+                             "  python -m pip install pyinstaller\n"
+                             "  (or, only if you use uv: uv add --dev pyinstaller)")
         if not options.yes:
             try:
                 answer = ask(f"\nBuild {NAME} {ver} now? (y/N) ")

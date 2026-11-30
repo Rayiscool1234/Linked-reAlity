@@ -14,6 +14,7 @@ Row        widgets side by side, e.g. a row of buttons
 Column     widgets stacked, e.g. two options beside a picture
 TextField  a box to type into (names, bios)
 Cycle      a button that steps through a few options: "Voice: < low >"
+KeyRepeat  (17b fix 1) holding Backspace keeps deleting, wherever you type
 
 Widgets play "hover" and "click" sounds through set_sound_player(). Until it
 is called they are silent, so this file doesn't depend on audio.py.
@@ -927,3 +928,49 @@ class Toast:
 
     def _wrap(self, text):
         return wrap_text(self.font, text, self.max_width)[:6]  # longer belongs in the console
+
+
+class KeyRepeat:
+    """(17b fix 1) Holding a key repeats it, the way typing works everywhere else: after
+    DELAY seconds it's pressed again RATE times a second until it's let go. Only KEYS
+    repeat (Backspace), so a held Enter, Escape or Z still acts once. Every place you type
+    handles Backspace already, so repeated presses reach them all.
+
+        repeat = KeyRepeat()
+        for event in repeat.feed(pygame.event.get(), dt): ...
+    """
+    DELAY = 0.45
+    RATE = 20
+
+    def __init__(self, keys=None):
+        self.keys = tuple(keys) if keys is not None else (pygame.K_BACKSPACE,)
+        self.held = {}        # key -> seconds until its next repeat
+
+    def feed(self, events, dt):
+        """This frame's events, plus a repeated press for each key held long enough."""
+        events = list(events)
+        for evt in events:
+            if evt.type == pygame.KEYDOWN and getattr(evt, "key", None) in self.keys:
+                self.held[evt.key] = self.DELAY
+            elif evt.type == getattr(pygame, "KEYUP", -1) and getattr(evt, "key", None) in self.held:
+                del self.held[evt.key]
+            elif evt.type == getattr(pygame, "WINDOWFOCUSLOST", -1):
+                self.held.clear()
+        if not self.held:
+            return events
+        try:
+            pressed = pygame.key.get_pressed()
+        except pygame.error:
+            pressed = None
+        for key in list(self.held):
+            if pressed is not None and not pressed[key]:   # (let go without a KEYUP: the window lost it)
+                del self.held[key]
+                continue
+            left = self.held[key] - dt
+            while left <= 0:
+                events.append(pygame.event.Event(pygame.KEYDOWN, key=key, mod=pygame.key.get_mods(),
+                                                 unicode="\b" if key == pygame.K_BACKSPACE else "", scancode=0))
+                left += 1 / self.RATE
+            self.held[key] = left
+        return events
+

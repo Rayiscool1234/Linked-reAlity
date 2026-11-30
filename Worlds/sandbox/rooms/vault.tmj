@@ -295,6 +295,44 @@
      "id": 5,
      "rotation": 0,
      "visible": true
+    },
+    {
+     "name": "Mystery_Man_01",
+     "type": "npc",
+     "x": 142,
+     "y": 104,
+     "width": 16,
+     "height": 10,
+     "properties": [
+      {
+       "name": "sprite",
+       "type": "string",
+       "value": "mystery_man_01"
+      },
+      {
+       "name": "dialogue",
+       "type": "string",
+       "value": "mystery_man"
+      },
+      {
+       "name": "facing",
+       "type": "string",
+       "value": "left"
+      },
+      {
+       "name": "turn",
+       "type": "bool",
+       "value": false
+      },
+      {
+       "name": "if",
+       "type": "string",
+       "value": "mystery_man"
+      }
+     ],
+     "id": 6,
+     "rotation": 0,
+     "visible": true
     }
    ],
    "opacity": 1,
@@ -305,7 +343,7 @@
   }
  ],
  "nextlayerid": 4,
- "nextobjectid": 6,
+ "nextobjectid": 7,
  "orientation": "orthogonal",
  "properties": [
   {
