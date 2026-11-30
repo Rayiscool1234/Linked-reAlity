@@ -1,0 +1,5 @@
+# What release/build_release.py makes: rebuilt each time, too large for git
+release/build/
+release/dist/
+release/*.zip
+release/*.zip.part
