@@ -40,6 +40,8 @@ _SLUG = re.compile(r"[^a-z0-9]+")
 
 class SheetImporter(EditorParts):
     flash_area = AREA
+    SAVE_HELP = "Make the look in this world (Ctrl+S)."   # (17b fix 1: the look importer says its own)
+    FILES_AT = "sprites/"
 
     def __init__(self, font, small):
         self.font, self.small = font, small
@@ -263,8 +265,8 @@ class SheetImporter(EditorParts):
         surface.blit(image, (rect.x + 8, rect.centery - image.get_height() // 2))
         if typing and int(time.time() * 2) % 2 == 0:
             surface.fill(WHITE, (rect.x + 10 + image.get_width(), rect.y + 7, 3, rect.height - 14))
-        self.hot.append(Hot(rect, self._start_typing, f"The look's name (its files: sprites/{self.look_id}.png and "
-                                                      ".json). Click to change it."))
+        self.hot.append(Hot(rect, self._start_typing, f"The look's name (its files: {self.FILES_AT}{self.look_id}.png "
+                                                      "and .json). Click to change it."))
         x = rect.right + 14
         for axis, label in (("w", "Frame"), ("h", "by")):
             w = self._text(surface, label, (x, y + 2), GREY)
@@ -289,7 +291,7 @@ class SheetImporter(EditorParts):
                      enabled=self.background is not None, active=self.remove_background)
         right = 1274
         for text, action, help in reversed([("Cancel", self.leave, "Back without making it (Escape)."),
-                                            ("Save", self.save, "Make the look in this world (Ctrl+S).")]):
+                                            ("Save", self.save, self.SAVE_HELP)]):
             width = self._width(text) + 16
             self._button(surface, (right - width, y - 3, width, 36), text, action, help)
             right -= width + 2
@@ -309,7 +311,7 @@ class SheetImporter(EditorParts):
                 rect = pygame.Rect(round(ox + c * cw), round(oy + r * ch), max(2, round(cw)), max(2, round(ch)))
                 mine = name == self.current
                 pygame.draw.rect(surface, YELLOW if mine else GREY, rect, width=2 if mine else 1)
-                label = str(n + 1) if mine else name[0].upper()
+                label = str(n + 1) if mine else self._label(name)
                 self._text(surface, label, (rect.x + 4, rect.y + 2), YELLOW if mine else GREY, font=self.tiny)
         cell = self._cell_at(pygame.mouse.get_pos())
         if cell is not None:
@@ -365,6 +367,10 @@ class SheetImporter(EditorParts):
                 self._text(surface, line, (x, y), GREY, font=self.tiny)
                 y += 19
             y += 6
+
+    def _label(self, name):
+        """How another animation's frames are marked on the sheet."""
+        return name[0].upper()
 
     def _fps(self, direction):
         self.fps[self.current] = max(1, min(30, self.fps[self.current] + direction))

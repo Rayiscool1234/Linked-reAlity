@@ -1870,6 +1870,44 @@
        "name": "dialogue",
        "type": "string",
        "value": "guide_hello"
+      },
+      {
+       "name": "animation",
+       "type": "string",
+       "value": "shiver"
+      },
+      {
+       "name": "if",
+       "type": "string",
+       "value": "pip_scared"
+      }
+     ],
+     "id": 11,
+     "rotation": 0,
+     "visible": true
+    },
+    {
+     "name": "guide",
+     "type": "npc",
+     "x": 186,
+     "y": 176,
+     "width": 16,
+     "height": 10,
+     "properties": [
+      {
+       "name": "sprite",
+       "type": "string",
+       "value": "guide"
+      },
+      {
+       "name": "dialogue",
+       "type": "string",
+       "value": "guide_hello"
+      },
+      {
+       "name": "if",
+       "type": "string",
+       "value": "!pip_scared"
       }
      ],
      "id": 7,
@@ -1959,7 +1997,7 @@
   }
  ],
  "nextlayerid": 7,
- "nextobjectid": 11,
+ "nextobjectid": 12,
  "orientation": "orthogonal",
  "properties": [
   {

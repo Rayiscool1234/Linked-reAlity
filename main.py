@@ -4,6 +4,7 @@ import threading
 from types import SimpleNamespace
 import copy
 import time
+from pathlib import Path
 
 import crashlog   # (first: an error that ends the game is also written to UserData/crash.log)
 crashlog.install()
@@ -65,12 +66,13 @@ from settings import load_settings, save_settings, set_setting
 from sprites import SpriteError, SpritePreview, load_look, load_look_file
 import upnp
 from textbox import TextBox
-from ui import (GREY, WHITE, YELLOW, Button, Column, Cycle, Label, ListBox, Menu, Panel, Row, Slider, TextBlock,
+from ui import (GREY, WHITE, YELLOW, Button, Column, Cycle, KeyRepeat, Label, ListBox, Menu, Panel, Row, Slider, TextBlock,
                 TextField, Toast, Toggle, play_sound, set_sound_player, wrap_text)
 from world_library import (WorldImportError, cleanup_leftovers, content_hash, delete_world,
                            list_worlds, prepare_import)
 from world_library import MAX_WORLD_NAME, check_world_name, duplicate_world, export_world   # (17b)
 from importer import ImportKindError, recognise   # (17b: one Import for everything)
+from lookimport import LookImporter, LookImportError, compose, preset_from_names, read_pictures   # (17b fix 1)
 from importmenu import ImportWhere
 import patternlib
 from versions import (VERSION as GAME_VERSION, differs as version_differs,   # (16b.5)
@@ -230,6 +232,8 @@ class Game:
     trade = None                # 16e: the trade you're in (its id), shown by trade_screen
     import_back = None          # 17b: a character import from the one Import: where to go afterwards
     duplicating = None          # 17b: the world Worlds > Duplicate is copying (its entry)
+    look_from_gallery = False   # 17b fix 1: the look importer came from the gallery or the editor
+    look_back = None            # ...or where it goes back to otherwise
     edit_select = None          # 16c.5: a world thing to pick when Edit this room opens (F on it)
     carrying = None             # 16c.5: F > Move: (room id, thing id) being carried
     test_ask = None             # ...and how that editor asks questions
@@ -303,6 +307,7 @@ pattern_editor = PatternEditor(font, small_font)   # the pattern editor; pattern
 enemy_screen = EnemyScreen(panel, screen_center, font, small_font,   # Create > Enemies; enemymenu.py
                            on_edit=lambda *args: open_enemy_editor(*args), on_close=lambda: open_create())
 enemy_editor = EnemyEditor(font, small_font)   # the enemy editor; enemyeditor.py
+look_importer = LookImporter(font, small_font)   # (17b fix 1) a character's look from pictures; lookimport.py
 battle_list = BattleList(panel, screen_center, font, small_font,   # Create > Battles (16b); enemymenu.py
                          on_edit=lambda *args: open_battle_editor(*args), on_close=lambda: open_create())
 battle_editor = BattleEditor(font, small_font)   # the battle editor; battleeditor.py
@@ -2074,8 +2079,8 @@ def show_gallery_look(note=None):
                                and game.editing is not None)
     lines = [note] if note else []
     if asset is None:
-        lines.append(("No looks yet. Put a look's .png and .json in the Looks Folder, "
-                      "then press Refresh.", GREY))
+        lines.append(("No looks yet. Press Import to make one from pictures, or put a look's .png and .json "
+                      "in the Folder, then press Refresh.", GREY))
     elif not asset.usable:
         lines.append((asset.problem, ERROR_COLOR))
     else:
@@ -2387,6 +2392,7 @@ gallery_menu.add(gallery_details)
 own_look_button = Button("Make Own", font, (0, 0), lambda: make_own(LOOK))
 gallery_menu.add(Row([choose_look_button, own_look_button, copy_look_button,
                       Button("Refresh", font, (0, 0), refresh_looks),
+                      Button("Import", font, (0, 0), lambda: import_look_with_dialog()),
                       Button("Folder", font, (0, 0), lambda: open_asset_folder(
                           USER_SPRITES_DIR, "a look's .png and .json", show_gallery_look)),
                       Button("Back", font, (0, 0), go_back)], spacing=12))
@@ -3075,10 +3081,111 @@ def import_anything(path, back=None):
     if found.kind == "character":
         import_character_from(path, back=back)
         return
+    if found.kind == "look":   # (17b fix 1)
+        open_look_importer(path, back=back)
+        return
     places = [p for p in patternlib.places() if not p.read_only and (p.is_world or found.kind == "pattern")]
     close_menu()
     import_where.ask(found, places, settings["last_import_world"],
                      on_pick=lambda place: import_into(found.kind, path, place), on_cancel=back)
+
+
+# (17b fix 1) A character's look from pictures: a sheet (.png), or a .zip or folder of PNGs
+
+def import_look_with_dialog():
+    """The gallery's Import: a picture or .zip from a file dialog, or a folder."""
+    if not desktop.dialogs_available():
+        show_gallery_look(note=("File dialogs aren't available on this computer. Drag a .png, a .zip of "
+                                "pictures or a folder of them onto this window instead.", ERROR_COLOR))
+        return
+    ask("Make a look from a picture (a sheet, or a .zip of pictures), or from a folder of pictures?",
+        lambda: pick_look_source("file"), lambda: pick_look_source("folder"), back_to=gallery_menu,
+        yes="Picture or .zip", no="Folder", third=("Cancel", None))
+
+
+def pick_look_source(kind):
+    was_fullscreen = pygame.display.is_fullscreen()
+    if was_fullscreen:   # the dialog can open behind a fullscreen game
+        pygame.display.toggle_fullscreen()
+    try:
+        if kind == "folder":
+            path = desktop.pick_folder("Choose a folder of pictures (PNGs)")
+        else:
+            path = desktop.pick_file("Choose a sprite sheet (.png) or a .zip of pictures",
+                                     [("Pictures", "*.png *.zip"), ("All files", "*.*")])
+    finally:
+        if was_fullscreen:
+            pygame.display.toggle_fullscreen()
+    if path is not None:
+        import_anything(path, back=lambda: open_menu(gallery_menu))
+
+
+def open_look_importer(path, back=None):
+    """Open the look importer on a .png, or on a sheet lined up from a .zip or folder of
+    PNGs. Made from the gallery or the character editor, the new look is then selected in
+    the gallery; from anywhere else, `back` is shown again with a note."""
+    path = Path(path)
+    sheet = frame = preset = None
+    notes = []
+    if path.is_dir() or path.suffix.lower() == ".zip":
+        try:
+            pictures, notes = read_pictures(path)
+            sheet, frame, cells = compose(pictures)
+        except LookImportError as err:
+            print(f"[looks] {path}: {err}")
+            toast.show(str(err), ERROR_COLOR)
+            return
+        preset = preset_from_names(cells)
+        notes.insert(0, f"{len(pictures)} picture{'s' if len(pictures) != 1 else ''} lined up into one sheet"
+                     + (", walking filled from their names." if preset else "."))
+    error = look_importer.open(path, on_done=look_import_done, ask=look_ask, sheet=sheet, frame=frame,
+                               preset=preset, notes=notes)
+    if error:
+        print(f"[looks] {path}: {error}")
+        toast.show(error, ERROR_COLOR)
+        return
+    game.look_from_gallery = gallery_menu.visible or edit_menu.visible
+    game.look_back = back or close_menu
+    close_menu()
+    game.state = "lookimport"
+
+
+def look_ask(question, choices):
+    """The importer's questions (two answers: the first, then Cancel)."""
+    (yes, on_yes), (no, on_no) = choices[0], choices[-1]
+    ask(question, on_yes, on_no, back_to=False, yes=yes, no=no)
+
+
+def look_import_done(made):
+    game.state = "menu"
+    if made is not None:
+        print(f"[looks] Made the look {made} in {USER_SPRITES_DIR}")
+    if game.look_from_gallery:
+        open_look_gallery(note=(f"Made the look {made}. Choose it to wear it, or Make Own to keep it with "
+                                "this character.", OK_COLOR) if made else None,
+                          select=made)
+        return
+    game.look_back()
+    if made is not None:
+        toast.show(f"Made the look {made}: it's in the Look gallery when you make or edit a character.",
+                   OK_COLOR)
+
+
+def handle_look_import_event(evt):
+    if evt.type == pygame.KEYDOWN and evt.key == pygame.K_ESCAPE and any_submenu_open():
+        go_back()   # (a question over the importer: Escape picks its last answer)
+        play_sound("click")
+        return
+    if evt.type == pygame.DROPFILE:
+        if any_submenu_open():
+            toast.show("Answer the question first, then drop the file again.")
+        else:
+            look_importer.drop(evt.file)
+        return
+    if any_submenu_open():
+        send_to_open_menu(evt)
+    else:
+        look_importer.handle_event(evt)
 
 
 def import_into(kind, path, place):
@@ -4360,6 +4467,7 @@ if upnp.record_file().exists():
     threading.Thread(target=upnp.cleanup_leftovers, name="upnp", daemon=True).start()
 
 # --- Main loop ---
+key_repeat = KeyRepeat()   # (17b fix 1: holding Backspace keeps deleting, wherever you type)
 while running:
     mouse_pos = pygame.mouse.get_pos()
     game.time += dt
@@ -4373,7 +4481,7 @@ while running:
             left, wait = left - 1, 0.07
         game.sample = [path, left, wait] if left > 0 else None
 
-    for event in pygame.event.get():
+    for event in key_repeat.feed(pygame.event.get(), dt):
         if event.type == pygame.QUIT:
             running = False
             continue
@@ -4402,6 +4510,8 @@ while running:
             handle_shoptest_event(event)
         elif game.state == "shop":
             handle_shop_event(event)
+        elif game.state == "lookimport":   # (17b fix 1)
+            handle_look_import_event(event)
 
     screen.fill("black")
 
@@ -4528,12 +4638,12 @@ while running:
         chat.draw_ui(screen)
 
     elif game.state in ("patterns", "enemies", "battles", "testfight", "rooms", "liveedit", "items", "shops",
-                        "shoptest", "liveshop"):
+                        "shoptest", "liveshop", "lookimport"):
         asking = any_submenu_open()
         view = {"patterns": pattern_editor, "enemies": enemy_editor, "battles": battle_editor,
                 "testfight": battle_screen, "rooms": room_editor, "liveedit": room_editor,
                 "items": item_editor, "shops": shop_editor, "shoptest": shop_screen,
-                "liveshop": shop_editor}[game.state]
+                "liveshop": shop_editor, "lookimport": look_importer}[game.state]
         if not asking:
             view.update(dt, pygame.key.get_pressed())
         if game.state == "enemies" and not (enemy_editor.visible or enemy_editor.importer.visible):

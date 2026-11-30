@@ -39,25 +39,55 @@
     ],
     "guide_again": [
         {
-            "face": "guide",
-            "voice": "guide",
-            "text": "* Back again?[pause] What's up?",
-            "choices": [
+            "if": "pip_scared",
+            "then": [
                 {
-                    "text": "The tour",
-                    "next": "guide_tour"
-                },
+                    "face": "guide_scared",
+                    "voice": "guide",
+                    "text": "* Oh.[pause] ...It's you.",
+                    "choices": [
+                        {
+                            "text": "The tour",
+                            "next": "guide_tour"
+                        },
+                        {
+                            "text": "The gate",
+                            "if": "!gate_open",
+                            "next": "guide_gate_hint"
+                        },
+                        {
+                            "text": "Practice fight",
+                            "next": "guide_practice"
+                        },
+                        {
+                            "text": "Nothing"
+                        }
+                    ]
+                }
+            ],
+            "else": [
                 {
-                    "text": "The gate",
-                    "if": "!gate_open",
-                    "next": "guide_gate_hint"
-                },
-                {
-                    "text": "Practice fight",
-                    "next": "guide_practice"
-                },
-                {
-                    "text": "Nothing"
+                    "face": "guide",
+                    "voice": "guide",
+                    "text": "* Back again?[pause] What's up?",
+                    "choices": [
+                        {
+                            "text": "The tour",
+                            "next": "guide_tour"
+                        },
+                        {
+                            "text": "The gate",
+                            "if": "!gate_open",
+                            "next": "guide_gate_hint"
+                        },
+                        {
+                            "text": "Practice fight",
+                            "next": "guide_practice"
+                        },
+                        {
+                            "text": "Nothing"
+                        }
+                    ]
                 }
             ]
         }
@@ -314,6 +344,50 @@
         {
             "voice": "default",
             "text": "* (The chest is empty.)"
+        },
+        {
+            "if": "!mystery_man",
+            "then": [
+                {
+                    "do": "add",
+                    "flag": "chest_tries"
+                },
+                {
+                    "if": "chest_tries >= 66",
+                    "then": [
+                        {
+                            "do": "set",
+                            "flag": "mystery_man"
+                        },
+                        {
+                            "do": "wait",
+                            "seconds": 0.6
+                        },
+                        {
+                            "voice": "default",
+                            "text": "* (It has been empty sixty-six times.)"
+                        },
+                        {
+                            "do": "wait",
+                            "seconds": 0.8
+                        },
+                        {
+                            "voice": "default",
+                            "text": "* (......)[pause] (Someone is standing behind you.)"
+                        }
+                    ]
+                }
+            ]
+        }
+    ],
+    "mystery_man": [
+        {
+            "voice": "default",
+            "text": "* ......"
+        },
+        {
+            "voice": "default",
+            "text": "* (He doesn't look at you.)[pause] (He's looking at the chest.)"
         }
     ],
     "bench": [
@@ -345,25 +419,103 @@
     ],
     "guide_practice": [
         {
-            "face": "guide",
-            "voice": "guide",
-            "text": "* A practice round?[pause] I'll back you up!"
+            "if": "pip_scared",
+            "then": [
+                {
+                    "face": "guide_scared",
+                    "voice": "guide",
+                    "text": "* ...I'll stay here.[pause] You go."
+                },
+                {
+                    "do": "battle",
+                    "enemies": [
+                        "dummy"
+                    ],
+                    "won": [
+                        {
+                            "face": null,
+                            "voice": "default",
+                            "text": "* (Pip didn't watch.)"
+                        }
+                    ],
+                    "spared": [
+                        {
+                            "face": "guide_scared",
+                            "voice": "guide",
+                            "text": "* ...You let it go?[pause] Oh.[pause] ...Okay."
+                        }
+                    ],
+                    "fled": [],
+                    "lost": []
+                },
+                {
+                    "do": "end"
+                }
+            ]
+        },
+        {
+            "if": "pip_wins >= 50",
+            "then": [
+                {
+                    "face": "guide_worried",
+                    "voice": "guide",
+                    "text": "* Again?[pause] ...Okay.[pause] I'll stand behind you."
+                }
+            ],
+            "else": [
+                {
+                    "if": "pip_wins >= 25",
+                    "then": [
+                        {
+                            "face": "guide",
+                            "voice": "guide",
+                            "text": "* Another round?[pause] ...Sure."
+                        }
+                    ],
+                    "else": [
+                        {
+                            "face": "guide",
+                            "voice": "guide",
+                            "text": "* A practice round?[pause] I'll back you up!"
+                        }
+                    ]
+                }
+            ]
         },
         {
             "do": "battle",
             "battle": "practice",
             "won": [
                 {
-                    "face": "guide_happy",
-                    "voice": "guide",
-                    "text": "* Nice moves![pause] The dummy will live."
+                    "do": "add",
+                    "flag": "pip_wins"
+                },
+                {
+                    "do": "run",
+                    "script": "pip_after_win"
                 }
             ],
             "spared": [
                 {
-                    "face": "guide_happy",
-                    "voice": "guide",
-                    "text": "* You talked a dummy down.[pause] Very kind."
+                    "if": "pip_wins >= 25",
+                    "then": [
+                        {
+                            "face": "guide_happy",
+                            "voice": "guide",
+                            "text": "* You spared it![pause] Oh,[pause] good.[pause] Good."
+                        },
+                        {
+                            "face": "guide",
+                            "text": "* Let's do more of that,[pause] okay?"
+                        }
+                    ],
+                    "else": [
+                        {
+                            "face": "guide_happy",
+                            "voice": "guide",
+                            "text": "* You talked a dummy down.[pause] Very kind."
+                        }
+                    ]
                 }
             ],
             "fled": [
@@ -378,6 +530,137 @@
                     "face": "guide",
                     "voice": "guide",
                     "text": "* Ouch.[pause] Let's take a break."
+                }
+            ]
+        }
+    ],
+    "pip_after_win": [
+        {
+            "if": "pip_wins >= 100",
+            "then": [
+                {
+                    "face": "guide_scared",
+                    "voice": "guide",
+                    "text": "* That's one hundred.[pause 0.8] I counted every one."
+                },
+                {
+                    "face": "guide_scared",
+                    "text": "* I don't...[pause] I don't want to fight with you anymore."
+                },
+                {
+                    "do": "set",
+                    "flag": "pip_scared"
+                }
+            ],
+            "else": [
+                {
+                    "if": "pip_wins >= 51",
+                    "then": [
+                        {
+                            "face": "guide_worried",
+                            "voice": "guide",
+                            "text": "* You won.[pause] ...Can we stop for a while?[pause] Please?"
+                        }
+                    ],
+                    "else": [
+                        {
+                            "if": "pip_wins >= 50",
+                            "then": [
+                                {
+                                    "face": "guide_worried",
+                                    "voice": "guide",
+                                    "text": "* Fifty.[pause] The dummy can't feel anything,[pause] you know."
+                                },
+                                {
+                                    "face": "guide_worried",
+                                    "text": "* ...So why does it look scared?"
+                                }
+                            ],
+                            "else": [
+                                {
+                                    "if": "pip_wins >= 26",
+                                    "then": [
+                                        {
+                                            "face": "guide_worried",
+                                            "voice": "guide",
+                                            "text": "* ...You won.[pause] Again."
+                                        }
+                                    ],
+                                    "else": [
+                                        {
+                                            "if": "pip_wins >= 25",
+                                            "then": [
+                                                {
+                                                    "face": "guide",
+                                                    "voice": "guide",
+                                                    "text": "* Twenty-five wins.[pause] I've been counting.[pause 0.6] ...Have you?"
+                                                }
+                                            ],
+                                            "else": [
+                                                {
+                                                    "if": "pip_wins >= 11",
+                                                    "then": [
+                                                        {
+                                                            "face": "guide",
+                                                            "voice": "guide",
+                                                            "text": "* Won again![pause] ...It's only a dummy,[pause] you know."
+                                                        }
+                                                    ],
+                                                    "else": [
+                                                        {
+                                                            "if": "pip_wins >= 10",
+                                                            "then": [
+                                                                {
+                                                                    "face": "guide_happy",
+                                                                    "voice": "guide",
+                                                                    "text": "* Ten wins![pause] Wow!"
+                                                                },
+                                                                {
+                                                                    "face": "guide",
+                                                                    "text": "* ...Um.[pause] What are you practicing for,[pause] exactly?"
+                                                                }
+                                                            ],
+                                                            "else": [
+                                                                {
+                                                                    "if": "pip_wins >= 4",
+                                                                    "then": [
+                                                                        {
+                                                                            "face": "guide_happy",
+                                                                            "voice": "guide",
+                                                                            "text": "* Another win![pause] The dummy's getting nervous."
+                                                                        }
+                                                                    ],
+                                                                    "else": [
+                                                                        {
+                                                                            "if": "pip_wins >= 3",
+                                                                            "then": [
+                                                                                {
+                                                                                    "face": "guide_happy",
+                                                                                    "voice": "guide",
+                                                                                    "text": "* That's three wins![pause] You're a natural!"
+                                                                                }
+                                                                            ],
+                                                                            "else": [
+                                                                                {
+                                                                                    "face": "guide_happy",
+                                                                                    "voice": "guide",
+                                                                                    "text": "* Nice moves![pause] The dummy will live."
+                                                                                }
+                                                                            ]
+                                                                        }
+                                                                    ]
+                                                                }
+                                                            ]
+                                                        }
+                                                    ]
+                                                }
+                                            ]
+                                        }
+                                    ]
+                                }
+                            ]
+                        }
+                    ]
                 }
             ]
         }
