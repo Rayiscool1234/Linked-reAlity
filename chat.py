@@ -296,6 +296,10 @@ class ChatService:
 
     # --- Server messages ---
 
+    def tell(self, player, text):
+        """(17c fix 1) A line from the server to one player, not answering anything."""
+        self._send(self._line("system", text=text), [player])
+
     def reply(self, player, text, **extra):
         """A message from the server to one player, answering what they typed."""
         self._send(self._line("system", text=text, reply=True, **extra), [player])

@@ -34,8 +34,39 @@ list is a looping animation for every facing. A missing "right" is "left" mirror
 the other way round); a missing "up" uses "down".
 
 Every sheet needs "idle" or "walk" (each stands in for the other if missing). Other
-names are free: "run" (used while running, if present), "sit", emotes, and later battle
-poses. Scripts play them with {"do": "animate", ...} (see events.py).
+names are free: "run" (used while running, if present), "sit", and poses (the E menu
+lists every animation but idle, walk and run). Scripts play them with
+{"do": "animate", ...} (see events.py).
+
+(17c) Battle poses and forms, both optional (copies before 17c ignore them):
+
+    "battle": {                        how you look in battles, facing right
+        "frame_size": [48, 48],        their own grid (optional; else the sheet's)
+        "offset": [0, 152],            where that grid starts in the image (optional)
+        "animations": {"idle": {"frames": [[0, 0], [1, 0]]}, "fight": {...}, ...}
+    },
+    "forms": {                         other ways to look, picked in the E menu (up to 8)
+        "dark_world": {
+            "name": "Dark World",      any name, up to 20 letters
+            "animations": {"walk": {...}, "idle": {...}, "run": ..., "sit": ...},
+            "battle": {"idle": {...}, "fight": {...}}     (on the battle grid)
+        }
+    }
+
+Battle poses (BATTLE_POSES): idle (standing, the whole battle), intro, fight, act (also
+Spare), magic, item, defend, hurt, down, victory. One that's missing is the battle idle,
+then plain standing facing right. A form uses its own animations and battle poses where it
+has them, and the look's (Normal's) for the rest; the hitbox is always Normal's.
+
+(17c fix 1) Two more things in "battle", which copies before 17c fix 1 ignore:
+        "origin": [12, 50],            the point of each battle frame that stands on the
+                                       ground (default: the look's "origin", else the
+                                       middle of the bottom edge)
+        "ready": {"fight": {...}, "act": {...}, "magic": {...}, "item": {...}}
+and a form can have its own "ready" beside its "battle". A ready pose (READY_POSES) is
+held from choosing that action until it plays, like DELTARUNE's: Kris holding the sword up
+until the attack bar is hit. Asked for as "fight_ready" and so on; one that's missing is
+the battle idle (you just stand, as before).
 
 The step-4 format still works: "frame_size", "directions" (the facing of each row) and
 "frames": 4 (stand, step, stand, other step per row).
@@ -47,7 +78,7 @@ Where sheets come from
 """
 import json
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 import pygame
 
@@ -65,6 +96,13 @@ MAX_ANIMATIONS = 64
 MAX_FRAMES = 2000           # numbered frames in "frames"
 MAX_ANIMATION_FRAMES = 128
 MAX_NAME = 30
+MAX_FORMS = 8               # (17c)
+MAX_FORM_NAME = 20
+BATTLE_POSES = ("idle", "intro", "fight", "act", "magic", "item", "defend", "hurt", "down", "victory")
+BATTLE_NAMES = {"idle": "Standing", "intro": "Intro", "fight": "Fight", "act": "ACT", "magic": "Magic",
+                "item": "Item", "defend": "Defend", "hurt": "Hurt", "down": "Down", "victory": "Victory"}
+READY_POSES = ("fight", "act", "magic", "item")   # (17c fix 1) held from choosing until it plays
+READY = "_ready"   # a ready pose is asked for as "fight_ready" and so on
 
 _ID = re.compile(r"[A-Za-z0-9_-]{1,64}")
 _IMAGE_NAME = re.compile(r"[A-Za-z0-9 _.()-]{1,100}\.png", re.IGNORECASE)
@@ -98,30 +136,92 @@ class Animation:
         return max(len(f) for f in self.frames.values()) / self.fps
 
 
+@dataclass
+class Form:
+    """(17c) Another way a look can look: its own animations and battle poses."""
+    name: str
+    animations: dict
+    battle: dict
+    ready: dict = field(default_factory=dict)   # (17c fix 1) ready poses (READY_POSES)
+
+
 class Sheet:
-    def __init__(self, name, animations, hitbox, turns=True):
+    def __init__(self, name, animations, hitbox, turns=True, battle=None, forms=None, ready=None):
         self.name = name
         self.animations = animations
         self.hitbox = hitbox
         self.turns = turns    # has frames for more than one facing (NPCs face you)
+        self.battle = battle or {}   # (17c) battle pose -> Animation
+        self.forms = forms or {}     # (17c) form id -> Form
+        self.ready = ready or {}     # (17c fix 1) ready pose (READY_POSES) -> Animation
 
-    def has(self, animation):
-        return animation in self.animations
+    def _anim(self, animation, form):
+        own = self.forms.get(form) if form else None
+        return (own.animations.get(animation) if own else None) or self.animations.get(animation)
 
-    def frame(self, animation, facing, time):
-        anim = self.animations.get(animation) or self.animations["idle"]
-        frames = anim.for_facing(facing)
-        index = int(time * anim.fps)
-        index = index % len(frames) if anim.loop else min(index, len(frames) - 1)
-        return frames[index]
+    def has(self, animation, form=None):
+        return self._anim(animation, form) is not None
 
-    def duration(self, animation):
-        anim = self.animations.get(animation)
+    def frame(self, animation, facing, time, form=None):
+        anim = self._anim(animation, form) or self._anim("idle", form)
+        return _pick(anim, facing, time)
+
+    def duration(self, animation, form=None):
+        anim = self._anim(animation, form)
         return anim.duration if anim else None
+
+    # --- (17c) Battles and forms ---
+
+    def battle_anim(self, pose, form=None):
+        """The battle pose to show: the form's, the look's, then their battle idle (None: none).
+        (17c fix 1) "fight_ready" and such: the form's ready pose, the look's, then idle."""
+        own = self.forms.get(form) if form else None
+        if isinstance(pose, str) and pose.endswith(READY):
+            action = pose[:-len(READY)]
+            anim = (own.ready.get(action) if own else None) or self.ready.get(action)
+            if anim is not None:
+                return anim
+            pose = "idle"
+        for name in dict.fromkeys((pose, "idle")):
+            anim = (own.battle.get(name) if own else None) or self.battle.get(name)
+            if anim is not None:
+                return anim
+        return None
+
+    def battle_frame(self, pose, time, form=None, facing="right"):
+        """A battle pose's frame, facing right (or mirrored, facing left); plain standing
+        facing that way when the look has no battle poses."""
+        anim = self.battle_anim(pose, form)
+        if anim is None:
+            return self.frame("idle", facing, time, form)
+        frame = _pick(anim, "right", time)
+        return _mirrored(frame) if facing == "left" else frame
+
+    def battle_duration(self, pose, form=None):
+        anim = self.battle_anim(pose, form)
+        return anim.duration if anim is not None and pose in self.battle_names(form) else None
+
+    def battle_names(self, form=None):
+        """The battle poses the look has (with the form's), ready ones as "fight_ready"."""
+        own = self.forms.get(form) if form else None
+        names = set(self.battle) | (set(own.battle) if own else set())
+        ready = set(self.ready) | (set(own.ready) if own else set())
+        return names | {action + READY for action in ready}
+
+    def form_names(self):
+        """[(id, name)]: the look's forms, in order."""
+        return [(key, form.name) for key, form in self.forms.items()]
 
     @property
     def size(self):
         return self.frame("idle", "down", 0).image.get_size()
+
+
+def _pick(anim, facing, time):
+    frames = anim.for_facing(facing)
+    index = int(time * anim.fps)
+    index = index % len(frames) if anim.loop else min(index, len(frames) - 1)
+    return frames[index]
 
 
 def still_sheet(image, name=""):
@@ -246,6 +346,7 @@ class _Reader:
             self.problem(f"\"scale\" must be one of {', '.join(str(s) for s in SCALES)}")
             self.scale = 1
         self.grid = self._pair(data, "frame_size", minimum=1)
+        self.offset = (0, 0)
         self.origin = self._pair(data, "origin", minimum=0)
         self.numbered = self._numbered(data.get("frames", []))
         self.cut = {}
@@ -254,16 +355,7 @@ class _Reader:
         raw_animations = data.get("animations")
         if not isinstance(raw_animations, dict) or not raw_animations:
             raise SpriteError(f"{self.where}: needs \"animations\" (at least \"idle\" or \"walk\")")
-        animations = {}
-        for name, raw in list(raw_animations.items())[:MAX_ANIMATIONS]:
-            if not isinstance(name, str) or not _ID.fullmatch(name):
-                self.problem(f"animation {name!r}: names may only use letters, digits, _ and -")
-                continue
-            animation = self._animation(name, raw)
-            if animation is not None:
-                animations[name] = animation
-        if len(raw_animations) > MAX_ANIMATIONS:
-            self.problem(f"more than {MAX_ANIMATIONS} animations; the rest are ignored")
+        animations = self._animations(raw_animations)
         if "idle" not in animations and "walk" not in animations:
             reason = f" - {self.problems[0].split(': ', 1)[1]}" if self.problems else ""
             raise SpriteError(f"{self.where}: needs a working \"idle\" or \"walk\" animation"
@@ -283,7 +375,83 @@ class _Reader:
         if not isinstance(name, str):
             self.problem("\"name\" must be text")
             name = ""
-        return Sheet(name.strip()[:MAX_NAME], animations, hitbox, self.directional), self.problems
+        directional = self.directional
+        battle, forms, ready = self._battle_and_forms(data)
+        return (Sheet(name.strip()[:MAX_NAME], animations, hitbox, directional, battle, forms, ready),
+                self.problems)
+
+    def _animations(self, raw_animations, label=""):
+        animations = {}
+        for name, raw in list(raw_animations.items())[:MAX_ANIMATIONS]:
+            if not isinstance(name, str) or not _ID.fullmatch(name):
+                self.problem(f"{label}animation {name!r}: names may only use letters, digits, _ and -")
+                continue
+            animation = self._animation(f"{label}{name}", raw)
+            if animation is not None:
+                animations[name] = animation
+        if len(raw_animations) > MAX_ANIMATIONS:
+            self.problem(f"{label}more than {MAX_ANIMATIONS} animations; the rest are ignored")
+        return animations
+
+    def _battle_and_forms(self, data):
+        """(17c) The battle poses ({pose: Animation}) and forms ({id: Form}); (17c fix 1)
+        and the ready poses ({action: Animation})."""
+        raw_battle, raw_forms = data.get("battle"), data.get("forms")
+        battle, ready = {}, {}
+        battle_grid = (self.grid, (0, 0), self.origin)
+        if raw_battle is not None:
+            if not isinstance(raw_battle, dict):
+                self.problem("\"battle\" must be an object")
+            else:
+                grid = self._pair(raw_battle, "frame_size", minimum=1) or self.grid
+                offset = self._pair(raw_battle, "offset", minimum=0) or (0, 0)
+                origin = self._pair(raw_battle, "origin", minimum=0) or self.origin
+                battle_grid = (grid, offset, origin)
+                battle = self._battle_poses(raw_battle.get("animations", {}), battle_grid, "battle ")
+                if "ready" in raw_battle:
+                    ready = self._battle_poses(raw_battle["ready"], battle_grid, "battle ready ", READY_POSES)
+        forms = {}
+        if raw_forms is not None:
+            if not isinstance(raw_forms, dict):
+                self.problem("\"forms\" must be an object")
+                raw_forms = {}
+            for key, raw in list(raw_forms.items())[:MAX_FORMS]:
+                label = f"form {key!r}: "
+                if not isinstance(key, str) or not _ID.fullmatch(key) or not isinstance(raw, dict):
+                    self.problem(f"{label}must be an object named with letters, digits, _ and -")
+                    continue
+                name = raw.get("name", key)
+                name = " ".join(name.split())[:MAX_FORM_NAME] if isinstance(name, str) else key
+                own = raw.get("animations", {})
+                animations = self._animations(own, label) if isinstance(own, dict) else {}
+                if "idle" not in animations and "walk" in animations:
+                    walk = animations["walk"]
+                    animations["idle"] = Animation({f: frames[:1] for f, frames in walk.frames.items()})
+                poses = self._battle_poses(raw.get("battle", {}), battle_grid, label + "battle ")
+                own_ready = (self._battle_poses(raw["ready"], battle_grid, label + "ready ", READY_POSES)
+                             if "ready" in raw else {})
+                forms[key] = Form(name or key, animations, poses, own_ready)
+            if len(raw_forms) > MAX_FORMS:
+                self.problem(f"more than {MAX_FORMS} forms; the rest are ignored")
+        return battle, forms, ready
+
+    def _battle_poses(self, raw, grid, label, names=BATTLE_POSES):
+        """Battle poses (or ready poses: names=READY_POSES) on the battle grid: grid is
+        (frame size, offset, origin)."""
+        if not isinstance(raw, dict):
+            self.problem(f"{label}animations must be an object")
+            return {}
+        unknown = [name for name in raw if name not in names]
+        if unknown:
+            self.problem(f"{label}poses are {', '.join(names)} (not {', '.join(map(str, unknown[:3]))})")
+        kept = (self.grid, self.offset, self.origin)
+        self.grid, self.offset, self.origin = grid
+        directional = self.directional
+        try:
+            poses = self._animations({k: v for k, v in raw.items() if k in names}, label)
+        finally:
+            (self.grid, self.offset, self.origin), self.directional = kept, directional
+        return poses
 
     def _upgrade(self, data):
         """The step-4 format: one row per facing, `frames` frames per row."""
@@ -397,7 +565,8 @@ class _Reader:
                 self.problem(f"{at}: [col, row] needs \"frame_size\"")
                 return None
             w, h = self.grid
-            rect = self._rect([ref[0] * w, ref[1] * h, w, h], f"{at} {ref}")
+            ox, oy = self.offset
+            rect = self._rect([ox + ref[0] * w, oy + ref[1] * h, w, h], f"{at} {ref}")
         elif isinstance(ref, list) and len(ref) == 4:
             rect = self._rect(ref, at)
         else:

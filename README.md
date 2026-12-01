@@ -93,7 +93,7 @@ Unzip the result somewhere new and play it before sharing it. The font's licence
 | **T** | Chat (**/** starts a command) | Chat |
 | **L** | Chat log | Chat log |
 | **C** | Character menu | |
-| **E** | Poses | |
+| **E** | Poses and forms (17c) | |
 | **F** | On a server: edit, move, remove or report the placed thing in front of you | |
 | **Esc** | Pause | Pause |
 
@@ -208,6 +208,7 @@ Every format is explained at the top of the file that reads it:
 | Bullet patterns | [`patterns.py`](patterns.py) |
 | Sprites and animations | [`sprites.py`](sprites.py) |
 | Character looks from pictures (the look importer) | [`lookimport.py`](lookimport.py) |
+| Sharing finished looks (Import, Export) | [`lookshare.py`](lookshare.py) |
 | Server rules | [`serverrules.py`](serverrules.py) |
 
 The `sandbox` world in `Worlds/` is a small working example of all of it.
@@ -226,13 +227,57 @@ frame unless you pick others; right is optional (it's left, mirrored), and so is
 - **Sizes:** any size works (the Default look is 16 x 28), but everyone is drawn at the
   same zoom, so a bigger frame is a bigger character. Art drawn doubled (every pixel a
   2 x 2 block) is found by itself: **Drawn at 2x** shows it at half size.
-- **Separate pictures:** PNGs only, up to 64, each up to 512 x 512. Name them like
-  `walk_down_1.png`, `walk_left_1.png`... and walking fills itself in. A GIF has to be
-  saved as one PNG per frame first.
+- **Separate pictures:** PNGs only, up to 1,000 (17c fix 1; it was 64), each up to
+  512 x 512. Name them like `walk_down_1.png`, `walk_left_1.png`, `sit_up.png`,
+  `run_right_2.png`... and they fill themselves in; `battle_fight_1.png` is a battle pose
+  (`battle_fight_ready.png` its ready picture), and any other word (`wave_1.png`) is a pose
+  of that name. A folder inside the `.zip` or folder makes a form with its name (`Dark
+  World/walk_down_1.png`). A GIF has to be saved as one PNG per frame first.
+- **DELTARUNE's own names (17c fix 1):** pictures named the way DELTARUNE names them fill
+  themselves in too, for any character: `spr_krisd_dark_0.png` is walking down (`l`, `r`
+  and `u` the other facings), `spr_krisb_attack_3.png` a battle pose (attack is Fight,
+  defeat is Down, spell is Magic), `spr_krisb_attackready.png` Fight's ready picture, and
+  other words are poses (`spr_krisb_pirouette`, `spr_krisr_kneel`). The `dark` ones are
+  Normal and the rest a *Light World* form; **Make Normal** on a form swaps them.
+  `spr_headkris` (the battle box's heads) is left out for now.
+- **Big sheets (17c fix 1):** the sheet opens at a size you can see the frames at; the
+  mouse wheel scrolls it, and **Ctrl+wheel** or **+** and **-** zoom.
 - **Background:** a solid background colour (the top-left pixel) can be removed.
+- **Poses (17c):** **+ Add a pose**, call it anything (wave, dance, sleep...), click its
+  frames. A pose faces every way or has four facings, and plays once or repeats until you
+  move. Up to 32 (17c fix 1; past 16 the **E** menu has a second page: Left and Right),
+  played from the **E** menu or with `/name` in chat; others see them.
+- **Forms (17c):** other ways your look can look (an outfit, a transformation), with
+  their own walking, standing, running, sitting and battle poses on the same sheet. Add
+  one with **+ Add a form**, any name, up to 8; anything left empty uses Normal's.
+  **Make Normal** (17c fix 1) swaps a form with Normal. Pick one in the **E** menu (or
+  `/form name`); it lasts until you pick another or leave the world. Others see it on
+  servers running 17c or newer.
+- **Battle poses (17c):** how you look in battles, facing right: Standing, Intro, Fight,
+  ACT (also Spare), Magic, Item, Defend, Hurt, Down and Victory. Each is optional (a
+  missing one is battle Standing, then plain standing). They have their own frame size:
+  set it, or press **Add a picture below...** (or drop a `.png` on the importer) to put a
+  sheet of them under yours. [`Assets/battle_template.png`](Assets/battle_template.png)
+  has the ten in order, 48 x 48 each, and **Fill in order** fills them in one click.
+- **Ready pictures (17c fix 1):** Fight, ACT, Magic and Item can each have one, held from
+  choosing the action until it plays, as in DELTARUNE (holding the sword up through the
+  attack bar). Each is optional: without one you just stand. Separate battle pictures
+  stand at the bottom left of their frames, so ones of different widths line up.
 
 The look is saved in `UserData/sprites/`. **Make Own** copies it into the character, so it
 travels with them to servers.
+
+**Sharing looks (17c):** **Export** in the gallery makes a `.zip` (in `UserData/exports`)
+to send; anyone can drop it on the window, or press **Import**, to add it to their looks
+(a `.zip` or folder with a look's `.json` and `.png` works too). **Edit** opens one of
+your looks in the importer again, to add poses or forms later.
+
+**Looks online (17c fix 1):** a look can be up to 1 MB (its `.json` and `.png` together)
+to be sent to other players; it was 256 KB. Between copies of 17c fix 1 or newer it goes
+in small pieces, so moving and chat keep going while it arrives. Players on an older
+version see a look over 256 KB as the Default look (and are told it needs 17c fix 1), and
+so does everyone on a server older than 17c fix 1 (you're told). The gallery says when a
+look is over 1 MB.
 
 ## ✦ Roadmap
 
@@ -253,6 +298,8 @@ travels with them to servers.
 - [x] One Import for everything, world and shop exports, and duplicating worlds (17b)
 - [x] Releases: a folder people unzip and run, with no Python needed
 - [x] Holding Backspace keeps deleting, a look importer, and two Sandbox secrets (17b fix 1)
+- [x] Looks: sharing, your own poses, forms and battle poses (17c)
+- [x] Looks: big picture sets, DELTARUNE's picture names, ready pictures and 1 MB looks online (17c fix 1)
 - [ ] Vessels and magic
 
 ## ✦ Credits

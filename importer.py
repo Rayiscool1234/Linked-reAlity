@@ -1,7 +1,8 @@
 """(17b) One Import for everything: what a dropped or picked file is, by what's inside it.
 
     found = recognise(path)   # Found(kind, name) or raises ImportKindError (why not)
-    kind: "world", "character", "pattern", "enemy", "battle", "shop" or "look"
+    kind: "world", "character", "pattern", "enemy", "battle", "shop", "look" (a finished
+          look, 17c) or "pictures" (pictures to make a look from, 17b fix 1)
 
 Exports from 17b on carry a small hidden label at the top of their .zip, LABEL, saying
 what's inside: {"kind": "enemy", "game": "17b"}. Every importer skips hidden files, so
@@ -15,8 +16,11 @@ the checks each Import screen already makes, in this order (none of them overlap
         "buys" as a word, or "sells" or "buy_prices"     a shop (checked before enemies:
                                                          a shop has a name, as an enemy can)
         "hp", "attacks" or "acts"                        an enemy
+(17c) a look: a .json in the sprite format ("animations", and "frame_size" or "frames"),
+    on its own, or the only .json at the top (or in the one folder inside) of a folder
+    or .zip                                                                   a look
 (17b fix 1) pictures, when none of the above is there:
-    a .png, or a folder or .zip with PNGs and no .json   a character's look
+    a .png, or a folder or .zip with PNGs and no .json   pictures for a new look
     a .gif                                               "Save each frame as a PNG"
 Anything else: "This isn't something Linked Reality can import."
 """
@@ -26,9 +30,9 @@ from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
 LABEL = ".linked-reality.json"
-KINDS = ("world", "character", "pattern", "enemy", "battle", "shop")
+KINDS = ("world", "character", "pattern", "enemy", "battle", "shop", "look")
 NOUNS = {"world": "a world", "character": "a character", "pattern": "a bullet pattern", "enemy": "an enemy",
-         "battle": "a battle", "shop": "a shop", "look": "a look"}
+         "battle": "a battle", "shop": "a shop", "look": "a look", "pictures": "pictures for a look"}
 MAX_JSON = 2 * 1024 * 1024   # bytes of a main .json read to tell what it is
 NOT_KNOWN = "This isn't something Linked Reality can import."
 GIF = ("That's a GIF: the game can only read its first frame. Save each frame as a PNG, "
@@ -59,6 +63,9 @@ def recognise(path):
         if (path / "character.json").is_file() or any((sub / "character.json").is_file()
                                                      for sub in path.iterdir() if sub.is_dir()):
             raise ImportKindError("Characters come as a .zip (made with Export). Zip the folder first.")
+        look = _look_in_folder(path)
+        if look is not None:
+            return Found("look", look)
         return _pictures(_folder_files(path), path.name)
     if not path.is_file():
         raise ImportKindError(f"Couldn't find {path.name}.")
@@ -75,8 +82,8 @@ def recognise(path):
         except (OSError, ValueError):
             raise ImportKindError(NOT_KNOWN + " (It isn't a JSON file the game can read.)") from None
         return _by_shape(data)
-    if suffix == ".png":   # (17b fix 1: a sheet for a look)
-        return Found("look", path.stem)
+    if suffix == ".png":   # (17b fix 1: a sheet for a new look)
+        return Found("pictures", path.stem)
     if suffix == ".gif":
         raise ImportKindError(GIF)
     if suffix != ".zip" or not zipfile.is_zipfile(path):
@@ -104,6 +111,18 @@ def _in_zip(archive):
     if any(PurePosixPath(n).name == "character.json" and n.count("/") <= 1 for n in visible):
         return Found("character", _zip_name(archive, visible, "character"))
     top = [n for n in visible if "/" not in n and n.lower().endswith(".json")]
+    candidates = top   # (17c) a look: its one .json, at the top or in the one folder inside
+    if not top:
+        folders = {n.split("/")[0] for n in visible if n.count("/") == 1}
+        if len(folders) == 1:
+            candidates = [n for n in visible if n.count("/") == 1 and n.lower().endswith(".json")]
+    if len(candidates) == 1:
+        try:
+            data = json.loads(_read(archive, candidates[0], MAX_JSON))
+        except ValueError:
+            data = None
+        if is_look(data):
+            return Found("look", _look_name(data, candidates[0]))
     if not any(n.lower().endswith(".json") for n in visible):   # (17b fix 1: pictures for a look)
         return _pictures(visible, PurePosixPath(archive.filename or "look").stem)
     if len(top) != 1:
@@ -124,11 +143,40 @@ def _folder_files(path):
     return files
 
 
+def is_look(data):
+    """(17c) Whether a .json's contents are a look (the sprite format, sprites.py)."""
+    return isinstance(data, dict) and isinstance(data.get("animations"), dict) \
+        and ("frame_size" in data or "frames" in data or "directions" in data)
+
+
+def _look_name(data, name):
+    title = data.get("name")
+    return title.strip()[:60] if isinstance(title, str) and title.strip() else PurePosixPath(name).stem
+
+
+def _look_in_folder(path):
+    """(17c) A look's name when a folder (or the one folder inside it) holds a look's .json."""
+    files = [p for p in path.iterdir() if p.is_file() and p.suffix.lower() == ".json" and not p.name.startswith(".")]
+    subs = [p for p in path.iterdir() if p.is_dir() and not p.name.startswith(".")]
+    if not files and len(subs) == 1:
+        files = [p for p in subs[0].iterdir() if p.is_file() and p.suffix.lower() == ".json"]
+    if len(files) != 1:
+        return None
+    try:
+        if files[0].stat().st_size <= MAX_JSON:
+            data = json.loads(files[0].read_bytes())
+            if is_look(data):
+                return _look_name(data, files[0].name)
+    except (OSError, ValueError):
+        pass
+    return None
+
+
 def _pictures(names, name):
     """(17b fix 1) A look, when there are PNGs; a GIF's message when there are only GIFs."""
     suffixes = [PurePosixPath(n).suffix.lower() for n in names]
     if ".png" in suffixes:
-        return Found("look", name)
+        return Found("pictures", name)
     raise ImportKindError(GIF if ".gif" in suffixes else NOT_KNOWN)
 
 
@@ -153,6 +201,8 @@ def _read(archive, name, limit):
 def _by_shape(data):
     if not isinstance(data, dict):
         raise ImportKindError(NOT_KNOWN)
+    if is_look(data):   # (17c)
+        return Found("look", _look_name(data, ""))
     name = data.get("name") if isinstance(data.get("name"), str) else ""
     if isinstance(data.get("spawners"), list):
         return Found("pattern", name)

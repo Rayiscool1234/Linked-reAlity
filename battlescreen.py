@@ -22,7 +22,7 @@ import pygame
 
 from battle import SPELLS, TP_MAX, give_drops, lose, win
 from bullets import Wave
-from sprites import placeholder_sheet
+from sprites import READY, READY_POSES, placeholder_sheet
 from textbox import HEART, HEART_RED, TextBox
 from ui import DISABLED, GREY, WHITE, YELLOW, fit_text
 
@@ -39,6 +39,16 @@ GREEN = (90, 230, 90)
 RED = (255, 70, 70)
 HP_BG = (120, 20, 20)
 FACE_RIGHT = "right"
+# (17c) Battle poses (sprites.BATTLE_POSES): which plan shows which, how long the ones that
+# don't say (a repeating pose) last, and the ones held until they're cleared
+POSE_OF_PLAN = {"act": "act", "spare": "act", "spell": "magic", "item": "item", "defend": "defend"}
+POSE_TIMES = {"intro": 1.0, "fight": 0.6, "act": 0.8, "magic": 0.8, "item": 0.8, "hurt": 0.5}
+# (17c fix 1) Ready poses ("fight_ready"...): held from choosing an action until it plays
+# (FIGHT: until the strike), like DELTARUNE's; a look without one just stands, as before.
+READY_OF_PLAN = {"fight": "fight", "act": "act", "check": "act", "spare": "act", "spell": "magic", "item": "item"}
+HELD_POSES = ("defend", "victory") + tuple(action + READY for action in READY_POSES)
+RESOLVED_POSES = set(POSE_OF_PLAN.values()) | {"fight" + READY}   # what co-op's resolve may say
+MIN_POSE = 0.3
 
 
 class BattleScreen:
@@ -71,6 +81,8 @@ class BattleScreen:
         self.time = 0.0
         self.popups = []          # [text, x, y, colour, seconds left]
         self.hurt = {}            # foe index -> seconds of the hurt pose left
+        self.poses = {}           # (17c) id(member) -> (battle pose, started, until or None while held)
+        self.resolved_poses = []  # (17c) [[party index, pose]] the last resolve set (co-op sends them)
         self.fade = {}            # foe index -> 0..1 (spared / defeated ones fade away)
         self.wave = None
         self.bullet_images = {}   # name -> Surface (a world's bullets/)
@@ -79,6 +91,8 @@ class BattleScreen:
         self.shards = []
         self.choice_index = 0
         self.outcome = None
+        for member in fight.party:
+            self.set_pose(member, "intro")
         intro = fight.battle.intro or next((f.enemy.intro for f in fight.foes if f.enemy.intro), "") \
             or f"* {fight.foes[0].name} draws near!"
         self._messages([intro], self._start_turn)
@@ -104,6 +118,7 @@ class BattleScreen:
     def _start_turn(self):
         self.phase = "choose"
         self.plans = {}
+        self._new_turn_poses()
         self.member = -1
         self.flavor = self.fight.flavor()
         self._next_member()
@@ -131,6 +146,7 @@ class BattleScreen:
             return
         self.member = index
         self.plans.pop(index, None)
+        self._drop_ready(party[index])
         self.mode = "commands"
         self.commands = self._commands(party[index])
         self.cursor = 0
@@ -154,9 +170,17 @@ class BattleScreen:
                 return
             lines.append("* You tried to run... but couldn't get away!")
         self.fighters = []
+        self.resolved_poses = []
         for index, member in enumerate(fight.party):
             if member.down:
                 continue
+            plan = self.plans.get(index)
+            pose = POSE_OF_PLAN.get(plan[0]) if plan else None
+            if plan and plan[0] == "fight":   # (17c fix 1) ready until the strike
+                pose = "fight" + READY
+            if pose is not None and not member.rogue:
+                self.set_pose(member, pose)
+                self.resolved_poses.append([index, pose])
             if member.rogue:
                 lines += fight.rogue_attack(member)
                 continue
@@ -219,6 +243,7 @@ class BattleScreen:
 
     def _strike(self, accuracy):
         fight, foe = self.fight, self.target
+        self.set_pose(self.striker, "fight")
         damage = fight.fight_damage(self.striker, foe, accuracy)
         x, y = self._foe_spot(foe)
         if damage <= 0:
@@ -287,6 +312,9 @@ class BattleScreen:
             self._sound("break")
             return
         lines = []
+        if outcome in ("won", "spared"):
+            for member in fight.party:
+                self.set_pose(member, "victory")
         if outcome == "lost":
             lines = lose(state) if state is not None else ["* You lose..."]
         else:
@@ -473,6 +501,7 @@ class BattleScreen:
             return self._plan(("spare", foes[index]))
 
     def _plan(self, plan):
+        self.show_ready(self.fight.party[self.member], plan[0])
         self.plans[self.member] = plan
         self._next_member()
 
@@ -542,6 +571,7 @@ class BattleScreen:
 
     def _hurt_popups(self, hurt):
         for member, damage in hurt:
+            self.set_pose(member, "hurt")
             x, y = self._member_spot(member)
             self.popups.append([str(damage), x, y - 80, RED, 1.0])
         if hurt:
@@ -622,6 +652,59 @@ class BattleScreen:
             surface.fill((48, 22, 72), (0, y, self.size[0], 2))
         surface.fill((0, 0, 0), (0, 380, self.size[0], self.size[1] - 380))
 
+    # --- (17c) Battle poses: what each of your side is doing ---
+
+    def set_pose(self, member, pose):
+        """Show a battle pose for a while (Defend and Victory: until they're cleared)."""
+        sheet = member.sheet or placeholder_sheet()
+        form = getattr(member, "form", None)
+        if pose in HELD_POSES:
+            until = None
+        else:
+            length = sheet.battle_duration(pose, form)
+            if length is None and pose not in sheet.battle_names(form):
+                if pose == "intro":
+                    return   # (no intro: they just stand there)
+            until = self.time + max(MIN_POSE, length if length is not None else POSE_TIMES.get(pose, 0.6))
+        self.poses[id(member)] = (pose, self.time, until)
+
+    def _clear_held(self, pose):
+        for key, (name, _start, until) in list(self.poses.items()):
+            if name == pose and until is None:
+                del self.poses[key]
+
+    def _new_turn_poses(self):
+        """A new turn: Defend and (17c fix 1) ready poses end."""
+        for key, (name, _start, until) in list(self.poses.items()):
+            if until is None and (name == "defend" or name.endswith(READY)):
+                del self.poses[key]
+
+    def show_ready(self, member, kind):
+        """(17c fix 1) Someone chose an action (a plan's kind): its ready pose, held until it plays."""
+        action = READY_OF_PLAN.get(kind)
+        if action is not None and member is not None and not getattr(member, "down", False):
+            self.set_pose(member, action + READY)
+
+    def _drop_ready(self, member):
+        """(17c fix 1) They changed their mind: no ready pose."""
+        pose = self.poses.get(id(member))
+        if pose is not None and pose[0].endswith(READY):
+            del self.poses[id(member)]
+
+    def member_pose(self, member):
+        """(pose, seconds into it) for a member of your side now."""
+        if member.down:
+            return "down", 0.0
+        pose, start, until = self.poses.get(id(member), ("idle", 0.0, None))
+        if until is not None and self.time >= until:
+            return "idle", self.time
+        return pose, self.time - start if pose != "idle" else self.time
+
+    def _member_frame(self, member):
+        sheet = member.sheet or placeholder_sheet()
+        pose, t = self.member_pose(member)
+        return sheet.battle_frame(pose, t, getattr(member, "form", None), FACE_RIGHT)
+
     def _member_spot(self, member):
         index = self.fight.party.index(member)
         return 230 - index * 30, 170 + index * 95
@@ -641,9 +724,7 @@ class BattleScreen:
         for member in self.fight.party if self.active else ():
             if member.player and not member.left and (not member.remote or member.pid is not None):
                 x, y = self._member_spot(member)
-                sheet = member.sheet or placeholder_sheet()
-                heads[member.pid if member.remote else you] = \
-                    (x, y - sheet.frame("idle", FACE_RIGHT, self.time).origin[1] * 3 - 4)
+                heads[member.pid if member.remote else you] = (x, y - self._member_frame(member).origin[1] * 3 - 4)
         return heads
 
     def _foe_spot(self, foe):
@@ -654,8 +735,7 @@ class BattleScreen:
     def _draw_party(self, surface):
         for member in self.fight.party:
             x, y = self._member_spot(member)
-            sheet = member.sheet or placeholder_sheet()
-            frame = sheet.frame("idle", FACE_RIGHT, self.time)
+            frame = self._member_frame(member)   # (17c: its battle pose, or standing facing right)
             image = pygame.transform.scale(frame.image, (frame.image.get_width() * 3, frame.image.get_height() * 3))
             if member.down:
                 image.set_alpha(110)
@@ -671,9 +751,7 @@ class BattleScreen:
             animation = ("spared" if foe.spared else "defeated" if foe.defeated
                          else "hurt" if foe.index in self.hurt
                          else "attack" if self.phase in ("talk", "bullets") else "idle")
-            if not sheet.has(animation):
-                animation = "idle"
-            frame = sheet.frame(animation, "left", self.time)
+            frame = self._foe_frame(foe, sheet, animation)
             scale = foe.enemy.scale
             image = pygame.transform.scale(frame.image, (frame.image.get_width() * scale,
                                                          frame.image.get_height() * scale))
@@ -685,6 +763,11 @@ class BattleScreen:
                 x += round((1 - fade) * (60 if foe.spared else 0))
             ox, oy = frame.origin
             surface.blit(image, (x - ox * scale, y - oy * scale))
+
+    def _foe_frame(self, foe, sheet, animation):
+        if not sheet.has(animation):
+            animation = "idle"
+        return sheet.frame(animation, "left", self.time)
 
     def _foe_sheet(self, foe):
         if not hasattr(foe, "sheet"):

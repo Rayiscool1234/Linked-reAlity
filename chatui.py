@@ -74,13 +74,15 @@ FOCUS_GAINED = getattr(pygame, "WINDOWFOCUSGAINED", None)
 
 class Chat:
     def __init__(self, font_obj, small_font, panel, audio, settings, report=print, textbox=None,
-                 screen_size=(1280, 720), words=None, on_pose=None):
+                 screen_size=(1280, 720), words=None, on_pose=None, on_form=None):
         """report(text) shows a short message (the toast); textbox is the game's own text
         box, so chat boxes and the typing box keep out of its way. words: a
         wordfilter.WordFilter (used when settings["word_filter"] is on). on_pose(name) plays
-        a pose of your look and says whether it could."""
+        a pose of your look and says whether it could; on_form(name) (17c) handles /form.
+        """
         self.words = words
         self.on_pose = on_pose
+        self.on_form = on_form
         self.small = small_font
         self.audio = audio
         self.settings = settings
@@ -230,6 +232,9 @@ class Chat:
     def _send(self, text, ooc, face):
         if face:
             self.face = face
+        form = re.fullmatch(r"/form(?:\s+(.{1,40}))?", text.strip(), re.IGNORECASE)   # (17c)
+        if form and self.on_form is not None and self.on_form((form.group(1) or "").strip()):
+            return
         pose = re.fullmatch(r"/(?:emote |pose )?([A-Za-z0-9_-]{1,64})", text)
         if pose and self.on_pose is not None and pose.group(1).lower() not in self.session_commands \
                 and self.on_pose(pose.group(1).lower()):

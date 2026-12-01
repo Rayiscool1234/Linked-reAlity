@@ -25,9 +25,10 @@ other versions away, serverrules.py).
 """
 import re
 
-VERSION = "17b fix 1"
+VERSION = "17c fix 1"
 OLD = "0.10"            # what every copy up to 16b called itself
-HISTORY = (OLD, "16b.5", "16c", "16c.5", "16d", "16e", "17a", "17b", "17b fix 1")   # every version so far, oldest first (each delivery adds its own)
+HISTORY = (OLD, "16b.5", "16c", "16c.5", "16d", "16e", "17a", "17b", "17b fix 1", "17c",
+           "17c fix 1")   # every version so far, oldest first (each delivery adds its own)
 
 # Things a server (or another player's game) needs for a feature, with the first version
 # that has it. Screens grey out what the other side's version doesn't have, saying why.
@@ -37,6 +38,8 @@ FEATURES = {
     "shops": "16d",            # player shops (/shop), server shops and shopkeepers placed live
     "trades": "16e",           # trades between two players (Z > Trade, /trade)
     "world_download": "17a",   # downloading the server's world when joining (worldshare.py)
+    "forms": "17c",            # others see the form of your look you're in (sprites.py, the E menu)
+    "big_looks": "17c fix 1",  # looks up to 1 MB, content in parts (sharing.py)
 }
 MISSING = "This server's version doesn't have this."
 

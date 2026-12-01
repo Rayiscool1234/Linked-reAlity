@@ -58,6 +58,7 @@ class Player:
         self.idle_time = 0.0
         self.action = None
         self.action_time = 0.0
+        self.form = None          # (17c) the form you've picked (None: Normal)
 
     def box(self, x=None, y=None):
         """Hitbox (left, top, right, bottom) with the feet at (x, y)."""
@@ -68,12 +69,13 @@ class Player:
 
     def frame(self):
         """The sprites.Frame to draw now (an image and the point that stands on the ground)."""
+        form = self.form
         if self.action:
-            return self.sprite.frame(self.action, self.facing, self.action_time)
+            return self.sprite.frame(self.action, self.facing, self.action_time, form)
         if self.walking:
-            name = "run" if self.running and self.sprite.has("run") else "walk"
-            return self.sprite.frame(name, self.facing, self.anim)
-        return self.sprite.frame("idle", self.facing, self.idle_time)
+            name = "run" if self.running and self.sprite.has("run", form) else "walk"
+            return self.sprite.frame(name, self.facing, self.anim, form)
+        return self.sprite.frame("idle", self.facing, self.idle_time, form)
 
 
 class Actor:
@@ -115,6 +117,7 @@ class RemotePlayer:
         self.facing = "down"
         self.walking = self.running = False
         self.action = None
+        self.form = None          # (17c) the form they're in, as their game said
         self.battle = False       # in a battle (shown on the name tag)
         self.editing = False      # (16c.5) editing a room live (shown on the name tag too)
         self.shop = False         # (16d) their shop is open ("(shop)"), or they're in someone's
@@ -136,6 +139,7 @@ class RemotePlayer:
         action = data.get("action") if isinstance(data.get("action"), str) else None
         if action != self.action:
             self.action, self.action_time = action, 0.0
+        self.form = data.get("form") if isinstance(data.get("form"), str) else None   # (17c)
         if "battle" in data:
             self.battle = data["battle"] is True
         if "editing" in data:
@@ -159,12 +163,13 @@ class RemotePlayer:
         self.action_time += dt
 
     def frame(self):
+        form = self.form if self.form in self.sheet.forms else None   # (17c)
         if self.action and self.sheet.has(self.action):
-            return self.sheet.frame(self.action, self.facing, self.action_time)
+            return self.sheet.frame(self.action, self.facing, self.action_time, form)
         if self.walking:
-            name = "run" if self.running and self.sheet.has("run") else "walk"
-            return self.sheet.frame(name, self.facing, self.anim + 1 / self.sheet.animations["walk"].fps)
-        return self.sheet.frame("idle", self.facing, self.idle_time)
+            name = "run" if self.running and self.sheet.has("run", form) else "walk"
+            return self.sheet.frame(name, self.facing, self.anim + 1 / self.sheet.animations["walk"].fps, form)
+        return self.sheet.frame("idle", self.facing, self.idle_time, form)
 
 
 class Overworld:
@@ -516,6 +521,13 @@ class Overworld:
         actor.play(animation)
         return actor.sheet.duration(animation) or 0
 
+    def set_form(self, form):
+        """(17c) Look like one of your look's forms (None: Normal). False if it hasn't got it."""
+        if form is not None and form not in self.player.sprite.forms:
+            return False
+        self.player.form = form
+        return True
+
     def place(self, x, y, facing=None):
         """Move the player to a spot in this room at once (for cutscenes and seats)."""
         p = self.player
@@ -619,7 +631,7 @@ class Overworld:
             # start on a step frame, so the first press looks responsive
             walk = p.sprite.animations["walk"]
             p.anim = 1 / walk.fps if walk else FRAME_TIME
-        p.anim += dt * (1.5 if running and not p.sprite.has("run") else 1.0)
+        p.anim += dt * (1.5 if running and not p.sprite.has("run", p.form) else 1.0)
 
         # Facing: keep the current one while it's still one of the held directions
         horizontal = "right" if dx > 0 else "left" if dx < 0 else None

@@ -24,8 +24,8 @@ import time
 
 from assets import LOOK
 from serverrules import parse_rules
-from sharing import ShareError
-from versions import clean as clean_version, has as version_has
+from sharing import LIMITS, OLD_LIMITS, Incoming, Outgoing, ShareError, in_parts, size_text
+from versions import FEATURES, clean as clean_version, has as version_has, shown as shown_version
 
 SEND_EVERY = 0.1   # seconds between position updates while moving
 LEAVE_WAIT = 2.0   # seconds to wait, when leaving, for the server to confirm the last save
@@ -60,6 +60,9 @@ class OnlineSession:
         self.since_send = 0.0
         self.lost = None      # why the connection ended, once it has
         self.exchange = exchange
+        self.outgoing = Outgoing(client.send)   # (17c fix 1) our content going in parts
+        self.incoming = Incoming()              # (17c fix 1) others' arriving in parts
+        self.too_big_told = set()               # (17c fix 1) (kind, fp) we've said can't be sent
         self.on_content = on_content
         self.looks = {}       # other players' looks, by id (to show them once they arrive)
         self.portraits = {}   # other players' portraits ({"fp", "faces"}), by id
@@ -125,6 +128,7 @@ class OnlineSession:
             return
         self._send_position(dt)
         self._retry_save()
+        self.outgoing.expire()
 
     def _retry_save(self):
         if self.retry_at is not None and time.monotonic() >= self.retry_at:
@@ -137,18 +141,18 @@ class OnlineSession:
         if room != self.room_sent:
             self.client.send({"t": "enter", "room": room, "x": x, "y": y, "facing": facing})
             self.room_sent = room
-            self.sent = (x, y, facing, False, False, None)
+            self.sent = (x, y, facing, False, False, None, None)
             ow.jumped = False
             return
         self.since_send += dt
-        motion = (x, y, facing, p.walking, p.running, p.action)
+        motion = (x, y, facing, p.walking, p.running, p.action, p.form)
         if motion == self.sent:
             return
         stopped = self.sent is not None and self.sent[3] and not p.walking
         turned = self.sent is not None and self.sent[2] != facing
         if self.since_send >= SEND_EVERY or ow.jumped or stopped or turned:
             self.client.send({"t": "move", "x": x, "y": y, "facing": facing, "walking": p.walking,
-                              "running": p.running, "action": p.action, "jump": ow.jumped})
+                              "running": p.running, "action": p.action, "form": p.form, "jump": ow.jumped})
             ow.jumped = False
             self.sent = motion
             self.since_send = 0.0
@@ -224,22 +228,32 @@ class OnlineSession:
             if isinstance(reasons, list) and reasons:
                 self.report(" ".join(str(r) for r in reasons)[:300])
         elif kind == "want" and self.exchange is not None:   # the server lacks our own things
+            big = self.server_has("big_looks")   # (17c fix 1) takes 1 MB looks, in parts
             for item in _list(message.get("items")):
                 if isinstance(item, list) and len(item) == 2:
-                    content = self.exchange.pack_own(item[0], item[1])
-                    self.client.send(content or {"t": "cant_share", "kind": item[0], "fp": item[1]})
+                    content = self.exchange.pack_own(item[0], item[1], LIMITS if big else OLD_LIMITS)
+                    if content is None:
+                        self.client.send({"t": "cant_share", "kind": item[0], "fp": item[1]})
+                        self._too_big(tuple(item), big)
+                    elif big and in_parts(content):
+                        self.outgoing.add(content)
+                    else:
+                        self.client.send(content)
         elif kind == "content" and self.exchange is not None:
+            self._content(message)
+        elif kind == "content_part" and self.exchange is not None:   # (17c fix 1)
+            item = (message.get("kind"), message.get("fp"))
+            if item not in self.exchange.asked:
+                return
             try:
-                fingerprint = self.exchange.store.add(message)
+                whole = self.incoming.add(message)
             except ShareError:
                 return
-            if self.on_content is not None:
-                self.on_content(message.get("kind"), fingerprint)
-            if message.get("kind") == "look":
-                self._look_arrived(fingerprint)
-                for player_id, look in self.looks.items():
-                    if isinstance(look, dict) and look.get("fp") == fingerprint and player_id in ow.others:
-                        ow.others[player_id].sheet = self.resolve_look(look)
+            self.client.send({"t": "content_ok", "kind": item[0], "fp": item[1], "n": message.get("n")})
+            if whole is not None:
+                self._content(whole)
+        elif kind == "content_ok":
+            self.outgoing.ack(message.get("kind"), message.get("fp"), message.get("n"))
         elif kind == "saved":
             self.unconfirmed = max(0, self.unconfirmed - 1)
             error = str(message.get("error", "The server couldn't save."))
@@ -250,6 +264,35 @@ class OnlineSession:
                     self.retry_at = time.monotonic() + RETRY_SAVE
             else:
                 self.report(error[:200])
+
+    def _content(self, message):
+        """Another player's look, voice or portraits came: kept, and shown."""
+        ow = self.overworld
+        try:
+            fingerprint = self.exchange.store.add(message)
+        except ShareError:
+            return
+        if self.on_content is not None:
+            self.on_content(message.get("kind"), fingerprint)
+        if message.get("kind") == "look":
+            self._look_arrived(fingerprint)
+            for player_id, look in self.looks.items():
+                if isinstance(look, dict) and look.get("fp") == fingerprint and player_id in ow.others:
+                    ow.others[player_id].sheet = self.resolve_look(look)
+
+    def _too_big(self, item, big):
+        """(17c fix 1) Our look couldn't be sent: say why, once."""
+        size = self.exchange.too_big.get(item)
+        if item[0] != LOOK or size is None or item in self.too_big_told:
+            return
+        self.too_big_told.add(item)
+        if not big and size <= LIMITS[LOOK]:
+            self.report(f"This server runs {shown_version(self.server_version)}. Looks over "
+                        f"{size_text(OLD_LIMITS[LOOK])} need {shown_version(FEATURES['big_looks'])} or newer on "
+                        "the server, so other players see you as the Default look.")
+        else:
+            self.report(f"Your look is {size_text(size)}; only {size_text(LIMITS[LOOK])} can be sent to other "
+                        "players, so they see you as the Default look.")
 
     # --- Live placing (16c.5) ---
 

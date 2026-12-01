@@ -57,7 +57,7 @@ from rulesmenu import RulesScreen
 from paths import ASSETS_DIR, FONTS_DIR, USER_DIR, USER_SPRITES_DIR, USER_VOICES_DIR, WORLDS_DIR
 from playersmenu import PlayersScreen
 from portraits import load_portraits
-from sharing import ContentStore, Exchange, pack
+from sharing import LIMITS as SHARE_LIMITS, ContentStore, Exchange, look_size, pack, size_text
 from saves import (Progress, SaveError, load_progress, play_time_text, progress_from_dict, time_ago,
                    write_progress)
 from server import Server
@@ -73,6 +73,7 @@ from world_library import (WorldImportError, cleanup_leftovers, content_hash, de
 from world_library import MAX_WORLD_NAME, check_world_name, duplicate_world, export_world   # (17b)
 from importer import ImportKindError, recognise   # (17b: one Import for everything)
 from lookimport import LookImporter, LookImportError, compose, preset_from_names, read_pictures   # (17b fix 1)
+from lookshare import LookShareError, export_look, install as install_look, prepare_look_import   # (17c)
 from importmenu import ImportWhere
 import patternlib
 from versions import (VERSION as GAME_VERSION, differs as version_differs,   # (16b.5)
@@ -140,7 +141,8 @@ toast = Toast(font)
 textbox = TextBox(font, panel, WINDOW_SIZE)  # dialogue; uses the same border as the menus
 words = WordFilter()   # Settings > Chat > Word filter (wordfilter.py)
 chat = Chat(font, small_font, panel, audio, settings, report=toast.show, textbox=textbox,
-            words=words, on_pose=lambda name: play_pose(name))  # chatui.py
+            words=words, on_pose=lambda name: play_pose(name),
+            on_form=lambda name: form_command(name))  # chatui.py
 battle_screen = CoopBattleScreen(font, small_font, panel, audio, WINDOW_SIZE)   # battlescreen.py, coop.py
 duel_screen = DuelScreen(font, small_font, panel, audio, WINDOW_SIZE)   # battles between players: duel.py
 version_label = small_font.render(f"Version {shown_version(GAME_VERSION)}", True, GREY)   # (16b.5)
@@ -232,6 +234,7 @@ class Game:
     trade = None                # 16e: the trade you're in (its id), shown by trade_screen
     import_back = None          # 17b: a character import from the one Import: where to go afterwards
     duplicating = None          # 17b: the world Worlds > Duplicate is copying (its entry)
+    form_warned = None          # 17c: the session already told that its server doesn't pass forms on
     look_from_gallery = False   # 17b fix 1: the look importer came from the gallery or the editor
     look_back = None            # ...or where it goes back to otherwise
     edit_select = None          # 16c.5: a world thing to pick when Edit this room opens (F on it)
@@ -292,7 +295,8 @@ clash_menu = Menu(panel, screen_center, size=(860, None), spacing=12)  # importi
 char_menu = CharacterMenu(font, small_font, panel)  # C in a world; see charmenu.py
 rules_screen = RulesScreen(panel, screen_center, font, small_font)   # a server's rules; rulesmenu.py
 players_screen = PlayersScreen(panel, screen_center, font, small_font)   # Pause > Players; playersmenu.py
-emote_menu = EmoteMenu(panel, screen_center, font, small_font, on_pick=lambda name: play_pose(name))  # E
+emote_menu = EmoteMenu(panel, screen_center, font, small_font, on_pick=lambda name: play_pose(name),
+                       on_form=lambda form: pick_form(form))  # E (17c: and forms)
 chat_settings_menu = Menu(panel, screen_center, min_size=(560, 0))   # Settings > Chat
 spell_menu = Menu(panel, screen_center, size=(900, None), spacing=10)   # the editor's Spells
 attack_menu = Menu(panel, screen_center, size=(900, None), spacing=10)  # the editor's Attacks
@@ -607,6 +611,7 @@ def start_battle(args, done):
     you = Member(game.character.name, state.stats["hp"], state.stats["max_hp"], state.stat("at"),
                  state.stat("df"), spells=game.character.spells, sheet=overworld.player.sprite,
                  player=True, lv=state.stat("lv"))
+    you.form = overworld.player.form   # (17c: a form's battle poses, if it has them)
     party = [you]
     for ally in fight_def.party:
         sheet = world.sheet(ally.sprite)[0] if ally.sprite else None
@@ -672,8 +677,14 @@ def coop_setup():
         other = overworld.others.get(pid)
         return other.sheet if other is not None else None
 
+    def form_for(pid):   # (17c)
+        if pid == session.you:
+            return overworld.player.form
+        other = overworld.others.get(pid)
+        return other.form if other is not None else None
+
     return Coop(session.send_coop, session.you, session.rules.choose_time, sheet_for, world.battles().patterns,
-                session.version_of)
+                session.version_of, form_for)
 
 
 def handle_coop(message):
@@ -969,6 +980,12 @@ def show_duel(opponent_id, state, lead, duel=None):
         other = overworld.others.get(pid)
         return other.sheet if other is not None else None
 
+    def form_for(pid):   # (17c)
+        if pid == session.you:
+            return overworld.player.form
+        other = overworld.others.get(pid)
+        return other.form if other is not None else None
+
     close_menu()
     overworld.player.walking = False
     game.battle_done = None
@@ -979,7 +996,7 @@ def show_duel(opponent_id, state, lead, duel=None):
                            lead=lead, duel=duel, choose_time=session.rules.choose_time,
                            patterns=world.battles().patterns, sheet_for=sheet_for, alert=chat.alert,
                            lock=chat.lock, spells=session.rules.spells, own=game.duel_own,
-                           blocked=game.duel_blocked)
+                           blocked=game.duel_blocked, form_for=form_for)
     chat.enter_battle(duel_screen)
     session.send_status(True)
 
@@ -2077,6 +2094,7 @@ def show_gallery_look(note=None):
     copy_look_button.enabled = asset is not None and asset.fingerprint is not None
     own_look_button.enabled = (asset is not None and asset.usable and asset.source != "character"
                                and game.editing is not None)
+    edit_look_button.enabled = export_look_button.enabled = asset is not None and asset.source == "yours"   # (17c)
     lines = [note] if note else []
     if asset is None:
         lines.append(("No looks yet. Press Import to make one from pictures, or put a look's .png and .json "
@@ -2089,7 +2107,19 @@ def show_gallery_look(note=None):
         if asset.warnings:
             lines.append((f"{len(asset.warnings)} small problem(s): {asset.warnings[0]}",
                           NOTE_COLOR))
+        big = big_look_note(asset.path)
+        if big:
+            lines.append((big, NOTE_COLOR))
     gallery_details.set_lines(lines)
+
+
+def big_look_note(json_path):
+    """(17c fix 1) What to say when a look is too big to send to other players online, or None."""
+    size = look_size(json_path) if json_path is not None else None
+    if size is None or size <= SHARE_LIMITS[LOOK]:
+        return None
+    return (f"This look is {size_text(size)}: other players can only be sent {size_text(SHARE_LIMITS[LOOK])}, "
+            "so online they'd see you as the Default look.")
 
 
 def choose_look():
@@ -2097,6 +2127,9 @@ def choose_look():
     if asset is not None and asset.usable:
         game.edit_look = asset.name
         return_to_editor()
+        big = big_look_note(asset.path)
+        if big:
+            toast.show(big, NOTE_COLOR)
 
 
 def make_own(kind):
@@ -2390,12 +2423,15 @@ gallery_menu.add(gallery_for)
 gallery_menu.add(Row([big_preview, look_grid], spacing=30), space_before=4)
 gallery_menu.add(gallery_details)
 own_look_button = Button("Make Own", font, (0, 0), lambda: make_own(LOOK))
+edit_look_button = Button("Edit", font, (0, 0), lambda: edit_selected_look())          # (17c)
+export_look_button = Button("Export", font, (0, 0), lambda: export_selected_look())
 gallery_menu.add(Row([choose_look_button, own_look_button, copy_look_button,
-                      Button("Refresh", font, (0, 0), refresh_looks),
-                      Button("Import", font, (0, 0), lambda: import_look_with_dialog()),
+                      Button("Back", font, (0, 0), go_back)], spacing=24))
+gallery_menu.add(Row([Button("Import", font, (0, 0), lambda: import_look_with_dialog()), edit_look_button,
+                      export_look_button,
                       Button("Folder", font, (0, 0), lambda: open_asset_folder(
                           USER_SPRITES_DIR, "a look's .png and .json", show_gallery_look)),
-                      Button("Back", font, (0, 0), go_back)], spacing=12))
+                      Button("Refresh", font, (0, 0), refresh_looks)], spacing=24), space_before=-4)
 
 voice_for = Label("", small_font, color=GREY)
 voice_list = ListBox(font, small_font, 820, rows=4, on_select=show_voice, empty_text="No voices")
@@ -3081,8 +3117,11 @@ def import_anything(path, back=None):
     if found.kind == "character":
         import_character_from(path, back=back)
         return
-    if found.kind == "look":   # (17b fix 1)
+    if found.kind == "pictures":   # (17b fix 1)
         open_look_importer(path, back=back)
+        return
+    if found.kind == "look":   # (17c: a finished look, shared)
+        import_look_file(path, back=back)
         return
     places = [p for p in patternlib.places() if not p.read_only and (p.is_world or found.kind == "pattern")]
     close_menu()
@@ -3120,26 +3159,31 @@ def pick_look_source(kind):
         import_anything(path, back=lambda: open_menu(gallery_menu))
 
 
-def open_look_importer(path, back=None):
+def open_look_importer(path, back=None, edit=False):
     """Open the look importer on a .png, or on a sheet lined up from a .zip or folder of
-    PNGs. Made from the gallery or the character editor, the new look is then selected in
-    the gallery; from anywhere else, `back` is shown again with a note."""
+    PNGs, or (edit: 17c) on one of your looks (path: its .json). Made from the gallery or
+    the character editor, the look is then selected in the gallery; from anywhere else,
+    `back` is shown again with a note."""
     path = Path(path)
-    sheet = frame = preset = None
+    sheet = frame = preset = battle_grid = None
     notes = []
-    if path.is_dir() or path.suffix.lower() == ".zip":
+    if not edit and (path.is_dir() or path.suffix.lower() == ".zip"):
         try:
             pictures, notes = read_pictures(path)
-            sheet, frame, cells = compose(pictures)
+            composed = compose(pictures)
         except LookImportError as err:
             print(f"[looks] {path}: {err}")
             toast.show(str(err), ERROR_COLOR)
             return
-        preset = preset_from_names(cells)
+        sheet, frame, battle_grid = composed.sheet, composed.frame, composed.battle_grid
+        preset = preset_from_names(composed)
+        notes = preset.get("notes", []) + notes   # (17c fix 1: DELTARUNE's names, what was left out)
         notes.insert(0, f"{len(pictures)} picture{'s' if len(pictures) != 1 else ''} lined up into one sheet"
-                     + (", walking filled from their names." if preset else "."))
+                     + (", filled in from their names." if preset["frames"] else "."))
+    pick = pick_png if desktop.dialogs_available() else None
     error = look_importer.open(path, on_done=look_import_done, ask=look_ask, sheet=sheet, frame=frame,
-                               preset=preset, notes=notes)
+                               preset=preset, notes=notes, battle_grid=battle_grid, pick=pick,
+                               look=path if edit else None)
     if error:
         print(f"[looks] {path}: {error}")
         toast.show(error, ERROR_COLOR)
@@ -3156,19 +3200,94 @@ def look_ask(question, choices):
     ask(question, on_yes, on_no, back_to=False, yes=yes, no=no)
 
 
+def import_look_file(path, back=None):
+    """(17c) A finished look someone shared: checked, then into your looks (asking before
+    replacing one of yours with the same name)."""
+    from_gallery = gallery_menu.visible or edit_menu.visible
+    try:
+        pending = prepare_look_import(path)
+    except (LookShareError, OSError) as err:
+        print(f"[looks] {path}: {err}")
+        if from_gallery and gallery_menu.visible:
+            show_gallery_look(note=(str(err), ERROR_COLOR))
+        else:
+            toast.show(str(err), ERROR_COLOR)
+        return
+    back = back or close_menu
+
+    def go(replace):
+        try:
+            look_id = install_look(pending, replace)
+        except OSError as err:
+            toast.show(f"Couldn't import it: {err}", ERROR_COLOR)
+            return
+        print(f"[looks] Imported the look {look_id} into {USER_SPRITES_DIR}")
+        note = f"Imported the look {pending.title}." + \
+            (f" ({len(pending.warnings)} small problem(s): {pending.warnings[0]})" if pending.warnings else "")
+        if from_gallery:
+            open_look_gallery(note=(note, OK_COLOR), select=look_id)
+        else:
+            back()
+            toast.show(f"{note} It's in the Look gallery when you make or edit a character.", OK_COLOR)
+
+    if pending.taken:
+        gallery_back = gallery_menu if from_gallery else False
+        ask(f"You already have a look called {pending.look_id}. Replace it, or keep both?",
+            lambda: go(True), lambda: go(False), back_to=gallery_back, yes="Replace", no="Keep both",
+            third=("Cancel", None if from_gallery else back))
+        return
+    go(False)
+
+
+def selected_own_look():
+    """(17c) The gallery's look when it's one of yours (in UserData/sprites), else None."""
+    asset = look_grid.selected_asset
+    return asset if asset is not None and asset.source == "yours" else None
+
+
+def edit_selected_look():
+    asset = selected_own_look()
+    if asset is None:
+        return
+    open_look_importer(asset.path, edit=True)
+
+
+def export_selected_look():
+    asset = selected_own_look()
+    if asset is None:
+        return
+    try:
+        path = export_look(asset.path)
+    except (LookShareError, OSError) as err:
+        show_gallery_look(note=(f"Couldn't export it: {err}", ERROR_COLOR))
+        return
+    desktop.open_folder(path.parent)
+    show_gallery_look(note=(f"Exported to {path.name} (in UserData/exports): send that file to share the look.",
+                            OK_COLOR))
+
+
 def look_import_done(made):
     game.state = "menu"
     if made is not None:
         print(f"[looks] Made the look {made} in {USER_SPRITES_DIR}")
+    big = big_look_note(USER_SPRITES_DIR / f"{made}.json") if made is not None else None   # (17c fix 1)
     if game.look_from_gallery:
-        open_look_gallery(note=(f"Made the look {made}. Choose it to wear it, or Make Own to keep it with "
-                                "this character.", OK_COLOR) if made else None,
-                          select=made)
+        if made is not None and look_importer.editing:   # (17c: Edit)
+            note = (f"Saved {made}. A character who has it as their own (Make Own) keeps the old one until "
+                    "you press Make Own again.", OK_COLOR)
+        elif made is not None:
+            note = (f"Made the look {made}. Choose it to wear it, or Make Own to keep it with this character.",
+                    OK_COLOR)
+        else:
+            note = None
+        if big:
+            note = (f"{note[0]} {big}", NOTE_COLOR)
+        open_look_gallery(note=note, select=made or (look_importer.editing if look_importer.editing else None))
         return
     game.look_back()
     if made is not None:
-        toast.show(f"Made the look {made}: it's in the Look gallery when you make or edit a character.",
-                   OK_COLOR)
+        toast.show(f"Made the look {made}: it's in the Look gallery when you make or edit a character."
+                   + (f" {big}" if big else ""), NOTE_COLOR if big else OK_COLOR)
 
 
 def handle_look_import_event(evt):
@@ -4357,11 +4476,50 @@ def message_player(name):
 
 
 def open_poses():
-    names = pose_names(game.overworld.player.sprite)
-    if not names:
-        toast.show("This look has no poses to play (looks can have ones like sit or wave).")
+    player = game.overworld.player
+    names, forms = pose_names(player.sprite), player.sprite.form_names()
+    if not names and not forms:
+        toast.show("This look has no poses or forms (looks can have poses like sit or wave, and forms: "
+                   "make them in the look importer).")
         return
-    emote_menu.open(names)
+    emote_menu.open(names, forms, player.form)
+
+
+def pick_form(form):
+    """(17c) Look like one of your look's forms (None: Normal), from the E menu or /form."""
+    overworld = game.overworld
+    if overworld is None or not overworld.set_form(form):
+        return False
+    close_menu()
+    name = "Normal" if form is None else overworld.player.sprite.forms[form].name
+    toast.show(f"Form: {name}.")
+    if form is not None and game.session is not None and not game.session.server_has("forms") \
+            and game.form_warned is not game.session:
+        game.form_warned = game.session
+        toast.show(f"Others here see your Normal look: this server's version "
+                   f"({shown_version(game.session.server_version)}) can't pass forms on (that needs "
+                   f"{shown_version(FEATURES['forms'])} or newer).")
+    return True
+
+
+def form_command(name):
+    """(17c) /form in chat: no name lists the forms; a name (or Normal) picks one."""
+    overworld = game.overworld
+    if overworld is None:
+        return False
+    forms = overworld.player.sprite.form_names()
+    if not name:
+        toast.show("Your forms: " + ", ".join(["Normal"] + [n for _k, n in forms]) + ". (/form name)" if forms
+                   else "This look has no forms. (Make them in the look importer.)")
+        return True
+    wanted = name.strip().lower()
+    if wanted == "normal":
+        return pick_form(None)
+    key = next((k for k, n in forms if wanted in (k.lower(), n.lower())), None)
+    if key is None:
+        toast.show(f"This look has no form called {name}.")
+        return True
+    return pick_form(key)
 
 
 def play_pose(name):

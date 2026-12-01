@@ -42,7 +42,7 @@ import pygame
 
 from battle import SPELLS, BattleDef, BattleError, Fight, Member, apply_effect
 from battlerelay import LEFT_REASON, MAX_PLAYERS
-from battlescreen import BACK, TALK_TIME, BattleScreen, _heart, _move
+from battlescreen import BACK, RESOLVED_POSES, TALK_TIME, BattleScreen, _heart, _move
 from bullets import Wave
 from ui import DISABLED, GREY, WHITE, YELLOW, fit_text, wrap_text
 from versions import note as version_note
@@ -58,7 +58,7 @@ ASK_KEYS = {pygame.K_y: "yes", pygame.K_n: "no", pygame.K_r: "refuse"}
 ASK_RIGHT, ASK_TOP = 1264, 12   # the box's top-right corner on screen
 ASK_WIDTH, ASK_GAP = 300, 24    # at most this wide (the biggest bullet box ends at x 940)
 
-Coop = namedtuple("Coop", "net you choose_time sheet_for patterns version_of", defaults=(None,))
+Coop = namedtuple("Coop", "net you choose_time sheet_for patterns version_of form_for", defaults=(None, None))
 Coop.__doc__ = """net(action, **fields): sends a "coop" message (online.OnlineSession.send_coop);
 you: your id on the server; choose_time: seconds to pick (the server's rules when the
 battle started); sheet_for(pid, sprite): the look to draw a player (pid) or a world ally
@@ -245,6 +245,7 @@ class CoopBattleScreen(BattleScreen):
         if reason is None:
             joiner = _joiner(pid, me)
             joiner.sheet = self.coop.sheet_for(pid, None)
+            joiner.form = self.coop.form_for(pid) if self.coop.form_for else None   # (17c)
             self.pending.append(joiner)
             self._send("joining", to=pid)
         if choice in ("yes", "no", "refuse"):
@@ -305,6 +306,7 @@ class CoopBattleScreen(BattleScreen):
         self._tidy_party()
         self.phase = "choose"
         self.plans, self.remote_plans = {}, {}
+        self._new_turn_poses()   # (17c fix 1: Defend and ready poses end, as on your own)
         self.member = -1
         self.flavor = self.fight.flavor()
         humans = self._humans()
@@ -377,7 +379,8 @@ class CoopBattleScreen(BattleScreen):
                     if plan[0] == "item" and party[i].remote]
             effects = [[pid, [[kind, value] for kind, value in done]] for pid, done in self.fight.remote_effects]
             self.fight.remote_effects = []
-            self._send("resolve", lines=lines, bars=bars, used=used, effects=effects)
+            self._send("resolve", lines=lines, bars=bars, used=used, effects=effects,
+                       poses=self.resolved_poses)   # (17c: older games ignore it)
         super()._after_resolve(lines)
 
     # --- Leader: the FIGHT bars, then the enemies ---
@@ -608,6 +611,7 @@ class CoopBattleScreen(BattleScreen):
 
     def _follow_choose(self, data):
         self._cut_short()
+        self._new_turn_poses()
         self.lock(False)
         self.alert(False)
         self.wave = None
@@ -649,6 +653,10 @@ class CoopBattleScreen(BattleScreen):
                     and type(entry[1]) is int and 0 <= entry[1] < len(self.fight.foes):
                 self.my_bar = self.fight.foes[entry[1]]
         lines = [line for line in _list(data.get("lines")) if isinstance(line, str)]
+        for entry in _list(data.get("poses"))[:8]:   # (17c) what each of the party is doing
+            if isinstance(entry, list) and len(entry) == 2 and type(entry[0]) is int \
+                    and 0 <= entry[0] < len(self.fight.party) and entry[1] in RESOLVED_POSES:
+                self.set_pose(self.fight.party[entry[0]], entry[1])
         for entry in _list(data.get("effects")):   # (16a) your ACT's flags and items, in your game
             if isinstance(entry, list) and len(entry) == 2 and entry[0] == self.coop.you:
                 for effect in _list(entry[1])[:4]:
@@ -681,6 +689,8 @@ class CoopBattleScreen(BattleScreen):
 
     def _follow_strike(self, data):
         member, foe_index, damage = data.get("member"), data.get("foe"), data.get("damage")
+        if type(member) is int and 0 <= member < len(self.fight.party):   # (17c)
+            self.set_pose(self.fight.party[member], "fight")
         if type(foe_index) is not int or not 0 <= foe_index < len(self.fight.foes):
             return
         foe = self.fight.foes[foe_index]
@@ -738,6 +748,7 @@ class CoopBattleScreen(BattleScreen):
                                 pid=data.get("pid") if player else None,
                                 sprite=data.get("sprite") if isinstance(data.get("sprite"), str) else None)
                 member.sheet = coop.sheet_for(member.pid, member.sprite)
+                member.form = coop.form_for(member.pid) if coop.form_for and player else None   # (17c)
                 self.members_by_key[key] = member
             member.remote = not (player and data.get("pid") == coop.you)
             member.rogue = data.get("rogue") is True
@@ -792,6 +803,7 @@ class CoopBattleScreen(BattleScreen):
                 you = self._you()
                 if you is not None and not you.down:
                     self.plans = {}
+                    self._drop_ready(you)
                     self._tell("plan", plan=None)
                     self.phase = "choose"
                     self.member = self.fight.party.index(you)
@@ -805,6 +817,7 @@ class CoopBattleScreen(BattleScreen):
     def _plan(self, plan):
         if self.role != "follower":
             return super()._plan(plan)
+        self.show_ready(self.fight.party[self.member], plan[0])   # (17c fix 1)
         self.plans[self.member] = plan
         self._follow_member_done()
 

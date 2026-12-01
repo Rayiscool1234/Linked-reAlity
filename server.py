@@ -86,14 +86,15 @@ from liveplace import LiveRooms
 from playershops import PlayerShops
 from trades import Trades
 from worldshare import WorldShare
-from netproto import (DEFAULT_PORT, DISCOVER_MAGIC, DISCOVERY_PORT, FACINGS, JOIN_PREFIX, PROTOCOL,
+from netproto import (DEFAULT_PORT, DISCOVER_MAGIC, DISCOVERY_PORT, FACINGS, JOIN_PREFIX, MAX_MESSAGE, PROTOCOL,
                       Connection, ProtocolError)
 from rendezvous import MasterLink, master_address
 from upnp import PortMapping
-from versions import VERSION, clean as clean_version, note as version_note, shown as shown_version
+from versions import FEATURES, VERSION, clean as clean_version, has as version_has, note as version_note, \
+    shown as shown_version
 from saves import progress_from_dict, read_json, write_json_atomic
 from serverrules import load_rules, parse_rules, save_rules
-from sharing import ContentStore, ShareError
+from sharing import OLD_LIMITS, ContentStore, Incoming, Outgoing, ShareError, in_parts
 from world_library import file_list, list_hash
 from worlds import WorldError, open_world
 
@@ -133,6 +134,9 @@ class Player:
     def __init__(self, server, conn):
         self.id = server.next_id()
         self.conn = conn
+        self.outgoing = Outgoing(conn.send)   # (17c fix 1) content going to them in parts
+        self.incoming = Incoming()            # (17c fix 1) and theirs arriving in parts
+        self.told_big = False                 # (17c fix 1) told their version can't see some looks
         self.status = "new"        # new -> challenged -> joined
         self.connected_at = self.seen = time.monotonic()
         self.nonce = None
@@ -156,6 +160,7 @@ class Player:
         self.facing = "down"
         self.walking = self.running = False
         self.action = None
+        self.form = None           # (17c) the form of their look they're in (sprites.py)
         self.moved_at = 0.0
         self.dirty = False
         self.last_save = 0.0
@@ -177,13 +182,13 @@ class Player:
         return {"id": self.id, "name": self.name, "look": self.look, "voice": self.voice,
                 "voice_fp": self.voice_fp, "portraits": self.portraits, "x": self.x, "y": self.y,
                 "facing": self.facing, "walking": self.walking, "running": self.running,
-                "action": self.action, "battle": self.battle, "editing": self.editing is not None,
+                "action": self.action, "form": self.form, "battle": self.battle, "editing": self.editing is not None,
                 "shop": self.shop is not None, "shopping": self.shopping is not None,
                 "trading": self.trading is not None}
 
     def motion(self):
         return {"id": self.id, "x": self.x, "y": self.y, "facing": self.facing,
-                "walking": self.walking, "running": self.running, "action": self.action}
+                "walking": self.walking, "running": self.running, "action": self.action, "form": self.form}
 
 
 class Server:
@@ -397,6 +402,8 @@ class Server:
                 if player.status in ("joined", "download"):   # (17a: downloads are kept alive too)
                     player.conn.send({"t": "ping"})
         self.share.pump()   # (17a: world downloads, paced)
+        for player in self.players.values():
+            player.outgoing.expire(now)   # (17c fix 1)
         for player in list(self.players.values()):
             settled = player.status in ("joined", "download")
             limit = TIMEOUT if settled else JOIN_TIMEOUT
@@ -717,7 +724,50 @@ class Server:
             return
         for waiter in self.waiting.pop(item, []):
             if waiter.status == "joined" and not waiter.conn.closed:
-                waiter.conn.send(self.content.message(*item))
+                self._send_content(waiter, item)
+
+    def _send_content(self, player, item):
+        """(17c fix 1) Kept content to a player: in parts to a copy of 17c fix 1 or newer
+        when it's bigger than one part; as one message to an older copy, when it's within
+        what that takes (OLD_LIMITS), else not at all (they see the default), and they're
+        told once why."""
+        message = self.content.message(*item)
+        if message is None:
+            player.conn.send({"t": "missing", "kind": item[0], "fp": item[1]})
+            return
+        if version_has(player.version, "big_looks"):
+            if in_parts(message):
+                player.outgoing.add(message)
+            else:
+                player.conn.send(message)
+            return
+        size = sum(len(text) * 3 // 4 for text in message["files"].values())
+        if size <= OLD_LIMITS[item[0]] + 1024 and len(json.dumps(message)) < MAX_MESSAGE - 1024:
+            player.conn.send(message)
+            return
+        player.conn.send({"t": "missing", "kind": item[0], "fp": item[1]})
+        if not player.told_big:
+            player.told_big = True
+            self.chat.tell(player, f"Some players here have looks that need {shown_version(FEATURES['big_looks'])} "
+                                   "or newer to see.")
+
+    def _on_content_part(self, player, message):
+        """(17c fix 1) Part of their own content the server asked for."""
+        item = (message.get("kind"), message.get("fp"))
+        if item not in player.wanted:
+            return
+        try:
+            whole = player.incoming.add(message)
+        except ShareError as err:
+            self.log(f"[server] {player.name}'s {item[0]} came in a bad part: {err}")
+            return
+        player.conn.send({"t": "content_ok", "kind": item[0], "fp": item[1], "n": message.get("n")})
+        if whole is not None:
+            self._on_content(player, whole)
+
+    def _on_content_ok(self, player, message):
+        """(17c fix 1) They have a part of what's going to them in parts."""
+        player.outgoing.ack(message.get("kind"), message.get("fp"), message.get("n"))
 
     def _on_fetch(self, player, message):
         item = (message.get("kind"), message.get("fp"))
@@ -726,7 +776,7 @@ class Server:
             return
         if self.content.find(*item) is not None:
             self.content.touch(*item)
-            player.conn.send(self.content.message(*item))
+            self._send_content(player, item)
         elif any(item in p.wanted for p in self.players.values() if p is not player):
             waiters = self.waiting.setdefault(item, [])
             if player not in waiters:
@@ -950,6 +1000,8 @@ class Server:
         player.running = message.get("running") is True
         action = message.get("action")
         player.action = action if isinstance(action, str) and _ID.fullmatch(action) else None
+        form = message.get("form")   # (17c)
+        player.form = form if isinstance(form, str) and _ID.fullmatch(form) else None
         player.dirty = True
 
     def _correct(self, player):

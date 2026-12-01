@@ -214,11 +214,12 @@ class DuelScreen(BattleScreen):
 
     def start_duel(self, you, opponent, state, world=None, on_end=None, net=None, lead=False, duel=None,
                    choose_time=30, patterns=None, sheet_for=None, alert=None, lock=None, spells=None,
-                   own=None, blocked=None):
+                   own=None, blocked=None, form_for=None):
         """you, opponent: player ids; state: the leader's Duel.snapshot(). lead: you challenged
         (duel: the Duel, run here). net(action, **fields): coop messages. sheet_for(pid).
         own: {pid: {"@id": Pattern}}, both players' own attacks; blocked: [(name, reason)],
-        your own attacks that can't be used here (shown greyed out in FIGHT)."""
+        your own attacks that can't be used here (shown greyed out in FIGHT). form_for(pid):
+        the form each player is in (17c: battle poses)."""
         self.you, self.opponent_id = you, opponent
         self.own = own or {}
         self.blocked = list(blocked or [])
@@ -230,6 +231,9 @@ class DuelScreen(BattleScreen):
         sides = {d.get("pid"): d for d in _list(state.get("sides")) if isinstance(d, dict)}
         me, them = sides.get(you, {}), sides.get(opponent, {})
         member = Member(str(me.get("name", "You")), 1, 1, 0, 0, sheet=self.sheet_for(you), player=True, pid=you)
+        form_for = form_for or (lambda pid: None)
+        member.form = form_for(you)
+        self.foe_form, self.foe_pose = form_for(opponent), None   # (17c) how the opponent is drawn
         enemy = EnemyDef("opponent", str(them.get("name", "?")), scale=3)
         fight = Fight(BattleDef("duel", ["opponent"], intro=f"* {enemy.name} wants a friendly battle!"),
                       [enemy], [member], flee=False, items=None, state=None)
@@ -317,6 +321,7 @@ class DuelScreen(BattleScreen):
 
     def _choose(self):
         self._cut_short()
+        self._new_turn_poses()   # (17c fix 1)
         self.phase = "choose"
         self.plans = {}
         self.choosing = True
@@ -405,6 +410,7 @@ class DuelScreen(BattleScreen):
         if isinstance(plan, tuple):
             kind = plan[0]
             plan = (["check"] if kind == "act" else ["spell", plan[1]] if kind == "spell" else [kind])
+        self.show_ready(self.fight.party[0], plan[0])   # (17c fix 1)
         self.plans = {0: plan}
         self.phase = "wait"
         self.wait_text = f"* Waiting for {self.fight.foes[0].name}...  (X: change your mind)"
@@ -452,6 +458,7 @@ class DuelScreen(BattleScreen):
         self._ready(None)
 
     def _strike(self, accuracy):
+        self.set_pose(self.fight.party[0], "fight")   # (17c)
         self.struck = True
         self.bar_wait = 0.7
         self.defeat_line = None
@@ -569,6 +576,7 @@ class DuelScreen(BattleScreen):
         if pid == self.you:
             x, y = self._member_spot(self.fight.party[0])
             self.popups.append([str(damage), x, y - 80, (255, 70, 70), 1.0])
+            self.set_pose(self.fight.party[0], "hurt")   # (17c)
         else:
             x, y = self._foe_spot(self.fight.foes[0])
             self.popups.append([str(damage), x, y - 60, (255, 70, 70), 1.0])
@@ -595,11 +603,18 @@ class DuelScreen(BattleScreen):
             outcome, words = "draw", "* It's a draw."
         elif winner == self.you:
             outcome, words = "won", "* You won!"
+            self.set_pose(self.fight.party[0], "victory")   # (17c)
         else:
             outcome, words = "lost", "* You lost..."
+            self.foe_pose = "victory"
         self.result = outcome
         self.outcome = outcome
         self._messages(list(lines) + [words, HP_NOTE], lambda: self._finish(None))
+
+    def _foe_frame(self, foe, sheet, animation):
+        """(17c) The opponent in their battle poses, facing left (standing, if their look has none)."""
+        pose = "hurt" if foe.index in self.hurt else (self.foe_pose or "idle")
+        return sheet.battle_frame(pose, self.time, getattr(self, "foe_form", None), facing="left")
 
     def leave(self):
         if self.active and not self.ended:

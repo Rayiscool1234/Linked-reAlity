@@ -49,6 +49,21 @@ left, right and up. Assets/look_template.png is a sheet to draw on: 4 rows
 (down, left, right, up) of 4 frames, each 20 by 38 pixels. Its pink guide lines
 disappear when you import it, and "Rows" fills in walking in one click.
 
+You can also add your own poses (any name, played from the E menu), forms (other
+outfits or transformations, picked in the E menu), and battle poses (how you
+look in battles; Assets/battle_template.png has the ten in order).
+
+Separate pictures fill themselves in from their names: walk_down_1.png,
+battle_fight_1.png, wave_1.png... and the names DELTARUNE gives its own
+(spr_krisd_dark_0.png, spr_krisb_attack_3.png...). Up to 1,000 pictures; a
+folder inside makes a form. The mouse wheel scrolls a big sheet, and Ctrl+wheel
+(or + and -) zooms.
+
+To share a look, press Export in the Look gallery and send the .zip it makes.
+Drop a look's .zip on the window (or press Import) to add someone else's.
+Online, a look can be up to 1 MB; players on versions before 17c fix 1 see one
+over 256 KB as the Default look.
+
 
 If the game crashes
 -------------------

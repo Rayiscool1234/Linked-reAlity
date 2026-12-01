@@ -614,6 +614,7 @@ class Member:
         self.remote = remote
         self.sprite = sprite
         self.left = False         # a player who left the battle (out of it until it's tidied)
+        self.form = None          # (17c) the form of their look they're in (its battle poses)
         self.defending = False
 
     @property
