@@ -1,0 +1,84 @@
+Linked Reality {version} for Mac
+================================
+
+A multiplayer DELTARUNE-style roleplaying game by .rayiscool.
+It's a free fan game, not made by or connected to Toby Fox.
+
+
+Starting
+--------
+1. Unzip the download (double-click it) if your Mac didn't already.
+2. Drag "Linked Reality.app" into your Applications folder (or anywhere).
+3. Double-click it.
+
+Nothing to install, and no Python needed.
+
+Which download? "Apple chip" is for Macs from late 2020 on (M1, M2, M3 and
+newer). "Intel" is for older Macs. Apple menu > About This Mac says which
+you have.
+
+
+"Apple could not verify Linked Reality"
+---------------------------------------
+Your Mac says this the first time, because the game isn't signed by Apple
+(that costs money every year). To open it anyway, once:
+1. Click Done (not Move to Trash).
+2. Open System Settings > Privacy & Security and scroll down to Security.
+3. Next to "Linked Reality was blocked", click Open Anyway.
+4. Type your Mac's password if it asks, then click Open Anyway again.
+After that it opens like any other app. This only allows Linked Reality:
+nothing else about your Mac's protection changes.
+
+
+Your saves
+----------
+Everything you make and play is kept in one folder that every version of the
+game uses: your characters, saves, worlds, downloads, exports and settings.
+It's ~/Library/Application Support/Linked Reality (in Finder: Go > Go to
+Folder..., then paste that). Settings > Your data shows it and opens it.
+
+To update to a new version: download it and replace the app. Nothing to copy.
+
+Never share identity.json from that folder. It's how servers know you're you:
+anyone with it can play as you. (Copy it yourself to stay "you" on another
+computer.)
+
+
+Hosting
+-------
+The first time you host a game, your Mac asks whether Linked Reality may
+accept incoming network connections. Click Allow, or nobody can join.
+
+
+Keys
+----
+Wherever the game says Ctrl, Cmd works too (Cmd+Z undoes, Cmd+S saves).
+On a trackpad, a two-finger click is a right-click. Hold Backspace to keep
+deleting; Cmd+Backspace deletes a whole word in names, bios and chat.
+
+
+Your own look
+-------------
+In a character's Look, press Import (or drag a .png, a .zip of pictures or a
+folder of pictures onto the window), then click the frames for walking down,
+left, right and up. To share a look, press Export in the Look gallery and send
+the .zip it makes.
+
+
+Making rooms
+------------
+Create > Maps lists your worlds (a map is a world). Open one, press New room,
+give it a name and a size, and paint it on the Tiles tab. To make rooms in the
+Sandbox, duplicate it in Worlds first: built-in worlds can only be looked at.
+
+
+If the game crashes
+-------------------
+The error is written to crash.log in the folder above. Send that file to
+.rayiscool.
+
+
+Licences
+--------
+See the licences folder. The game's font, 8bitoperator JVE by nipcen, may only
+be used in things that aren't sold, so Linked Reality is free and must stay free.
