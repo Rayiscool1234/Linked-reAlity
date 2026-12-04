@@ -1,5 +1,5 @@
 """The Create hub, and the lists of a world's enemies (step 16a), battles (step 16b),
-rooms (step 16c), items and shops (step 16d).
+rooms (step 16c), items and shops (step 16d), and (18a) the maps.
 
     hub = CreateHub(panel, center, font, small, on_patterns=..., on_enemies=..., on_battles=..., on_close=...,
                     on_rooms=..., on_items=..., on_shops=...)
@@ -9,14 +9,19 @@ rooms (step 16c), items and shops (step 16d).
 Enemies, Battles, Rooms, Items and Shops (below). Items (ItemList) live in one file,
 items.json: Rename only changes the name players see (16d).
 
+(18a) Create > Maps (MapList) lists the maps: a map is a world (yours, or a built-in one to
+look at), "Sandbox (4 rooms)". Open shows its rooms (RoomList, for that map only), with New
+room (a name and a size, empty or from a template: a copy of any room), Export (a room as a
+template .zip) and Import (one, as a new room). The room editor's Tiles tab paints them.
+
     screen = EnemyScreen(panel, center, font, small, on_edit=..., on_close=...)   # or BattleList
     screen.open();  screen.menus;  screen.back()  (Escape, in any of them)
     screen.drop(path)                 a .json or .zip dragged onto the window while it's open
     screen.ask(question, [(label, action), ...])   a question (its editor asks with it too)
 
 Each is a ListScreen over a Kind: what it lists, and the library that does the work
-(enemylib.py, battlelib.py, placelib.py). Rooms (RoomList) have no New, Export or Import:
-a room starts as a Tiled map, and Duplicate copies one in the same world (16c). Renaming
+(enemylib.py, battlelib.py, placelib.py). Rooms (RoomList) had no New, Export or Import
+before 18a: a room started as a Tiled map, and Duplicate copies one in the same world (16c). Renaming
 an enemy, battle or room offers to change the placed things that use it too (16c). on_edit(place, id, data, saved) opens the editor (id None: a new
 one; saved: what's saved, when `data` is a draft). on_close() goes back to the hub.
 
@@ -33,6 +38,7 @@ import battlelib
 import desktop
 import enemylib
 import itemlib
+import maplib
 import placelib
 import shoplib
 from ui import GREY, WHITE, Button, Cycle, Label, ListBox, Menu, Row, TextBlock, TextField, wrap_text
@@ -70,7 +76,8 @@ BATTLES = Kind(battlelib, "Battles", "battle", "battles", ("A new battle", "The 
 ROOMS = Kind(placelib, "Rooms", "room", "rooms", None, None, placelib.list_rooms,
              lambda e: f"rooms/{e.id}.tmj  -  " + (f"{e.things} placed" if e.things else "nothing placed yet")
              + ("; the start room" if e.start else ""),
-             None, None, None, "Draw a room's floor and walls in Tiled; place everything else here.", placed="room")
+             None, None, None, "Paint a room on its Tiles tab (or in Tiled); place everything else in it here.",
+             placed="room")
 ITEMS = Kind(itemlib, "Items", "item", "items", ("A simple item", "A consumable that heals 10 HP, worth 10"),
              itemlib.new_item, itemlib.list_items, itemlib.summary, None, None, None,
              "Shops, chests, enemies and scripts there use them.")
@@ -90,7 +97,8 @@ class CreateHub:
         self.patterns_button = Button("Patterns", font, (0, 0), on_patterns)
         self.enemies_button = Button("Enemies", font, (0, 0), on_enemies)
         self.battles_button = Button("Battles", font, (0, 0), on_battles)
-        self.rooms_button = Button("Rooms", font, (0, 0), on_rooms or (lambda: None))   # (16c)
+        self.rooms_button = Button("Maps", font, (0, 0), on_rooms or (lambda: None))   # (16c; 18a: the maps)
+        self.maps_button = self.rooms_button
         self.items_button = Button("Items", font, (0, 0), on_items or (lambda: None))   # (16d)
         self.shops_button = Button("Shops", font, (0, 0), on_shops or (lambda: None))
         self.menu.add(self.patterns_button, space_before=6)
@@ -551,27 +559,165 @@ class BattleList(ListScreen):
         super().__init__(panel, center, font, small, BATTLES, on_edit, on_close)
 
 
+class MapList:
+    """(18a) Create > Maps: the maps (worlds) to make rooms in: yours, then the built-in ones
+    (to look at, and to start rooms from). Open shows a map's rooms."""
+
+    def __init__(self, panel, center, font, small, on_open, on_close):
+        self.font, self.small = font, small
+        self.on_open, self.on_close = on_open, on_close
+        self.places = []
+        self.menu = Menu(panel, center, size=(1000, None), spacing=10)
+        self.note = TextBlock(small, WIDTH, lines=2, align="center")
+        self.list = ListBox(font, small, WIDTH, rows=5, on_select=lambda i: None,
+                            empty_text="No worlds yet. Import or duplicate one in Worlds.")
+        self.open_button = Button("Open", font, (0, 0), self.open_map)
+        self.folder_button = Button("Folder", font, (0, 0), self.open_folder)
+        self.menu.add(Label("Maps", font))
+        self.menu.add(Label("A map is a world: open one to make its rooms and paint them", small, color=GREY))
+        self.menu.add(self.note)
+        self.menu.add(self.list)
+        self.menu.add(Row([self.open_button, self.folder_button, Button("Back", font, (0, 0), self.back)], spacing=60),
+                      space_before=4)
+
+    @property
+    def menus(self):
+        return [self.menu]
+
+    @property
+    def visible(self):
+        return self.menu.visible
+
+    def open(self, select=None, note=None):
+        self.places = placelib.places()
+        rows = []
+        for place in self.places:
+            count = maplib.room_count(place)
+            title = f"{place.name} ({count} room{'s' if count != 1 else ''})"
+            sub = ("Built-in: its rooms can be looked at, and copied to start new ones" if place.read_only
+                   else f"Yours (UserData/worlds/{place.world_root.name})")
+            rows.append((title, sub, WHITE))
+        index = next((i for i, p in enumerate(self.places) if p.key == select), 0 if rows else None)
+        self.list.set_items(rows, index)
+        if isinstance(note, str):
+            note = (note, GREY)
+        has_own = any(not p.read_only for p in self.places)
+        self.note.set_text(*(note or ("Open a map to make its rooms." if has_own else
+                                      "Built-in maps can only be looked at. Duplicate one in Worlds to make a map "
+                                      "of your own.", GREY)))
+        self.open_button.enabled = self.folder_button.enabled = bool(rows)
+        self.menu.open()
+
+    @property
+    def place(self):
+        index = self.list.selected
+        return self.places[index] if index is not None and index < len(self.places) else None
+
+    def open_map(self):
+        place = self.place
+        if place is not None:
+            self.menu.close()
+            self.on_open(place)
+
+    def open_folder(self):
+        place = self.place
+        if place is not None:
+            desktop.open_folder(place.world_root)
+
+    def close(self):
+        self.menu.close()
+
+    def back(self):
+        self.menu.close()
+        self.on_close()
+
+
 class RoomList(ListScreen):
-    """Create > Rooms (16c): Edit, Duplicate, Rename and Delete; no New, Export or Import.
+    """Create > Maps > a map's rooms (16c; 18a: one map's): New room, Edit, Duplicate,
+    Rename, Delete, Export (a room template) and Import (one, as a new room).
     (16c.5) "From your server" copies what's placed live in a room on your own server
     (hosted from the game) into the world; hosting() says whether you're hosting now."""
 
     def __init__(self, panel, center, font, small, on_edit, on_close):
         super().__init__(panel, center, font, small, ROOMS, on_edit, on_close)
-        self.list.empty_text = "This world has no rooms (rooms/*.tmj)."
+        self.list.empty_text = "This map has no rooms yet. New room makes one."
         self.hosting = lambda: False
+        self.new_room = None    # (18a) the room just made: the editor opens on its Tiles tab
         self.from_server_button = Button("From your server", small, (0, 0), self.from_server)
-        self.menu.items = [item for item in self.menu.items if not isinstance(item[0], Row)]
-        self.menu.add(Row([self.edit_button, self.duplicate_button, self.rename_button, self.delete_button],
-                          spacing=34), space_before=4)
-        self.menu.add(Row([self.folder_button, self.from_server_button, Button("Back", font, (0, 0), self.back)],
-                          spacing=34))
+        self.new_button.set_text("New room")
+        self.title = Label("Rooms", font)
+        self.menu.items = []
+        self.menu.add(self.title)
+        self.menu.add(self.note)
+        self.menu.add(self.list)
+        self.menu.add(Row([self.new_button, self.edit_button, self.duplicate_button, self.rename_button,
+                           self.delete_button], spacing=30), space_before=4)
+        self.menu.add(Row([self.export_button, self.import_button, self.folder_button, self.from_server_button,
+                           Button("Back", font, (0, 0), self.back)], spacing=30))
+
+        # (18a) New room: a name, a size, and what to start from
+        self.make_menu = Menu(panel, center, size=(1000, None), spacing=8)
+        self.make_title = Label("New room", font)
+        self.make_name = TextField(font, 520, placelib.MAX_NAME, placeholder="Its name",
+                                   on_enter=lambda: self.make_w.focus())
+        self.make_w = TextField(font, 110, 3, placeholder=str(maplib.DEFAULT_SIZE[0]),
+                                on_enter=lambda: self.make_h.focus())
+        self.make_h = TextField(font, 110, 3, placeholder=str(maplib.DEFAULT_SIZE[1]), on_enter=self.make_room)
+        self.make_start = ListBox(font, small, WIDTH, rows=3, on_select=lambda i: self._make_note())
+        self.make_note = TextBlock(small, WIDTH, lines=2, align="center")
+        self.make_menu.add(self.make_title)
+        self.make_menu.add(self.make_name)
+        self.make_menu.add(Row([Label("Size", small, color=GREY), self.make_w, Label("x", font), self.make_h,
+                                Label(f"tiles (up to {maplib.MAX_SIDE})", small, color=GREY)], spacing=14))
+        self.make_menu.add(Label("Start from", small, color=GREY), space_before=4)
+        self.make_menu.add(self.make_start)
+        self.make_menu.add(self.make_note)
+        self.make_menu.add(Row([Button("Make it", font, (0, 0), self.make_room),
+                                Button("Cancel", font, (0, 0), self._back_to_list)], spacing=60))
+        self.templates = []
+
+    @property
+    def menus(self):
+        return super().menus + [self.make_menu]
+
+    def close(self):
+        super().close()
+        for field in (self.make_name, self.make_w, self.make_h):
+            if field.has_focus:
+                field.blur()
+
+    def open(self, select=None, note=None, place_key=None):
+        super().open(select=select, note=note, place_key=place_key)
+        self._title()
+
+    def _show(self, key):
+        super()._show(key)
+        self._title()
+
+    def _title(self):
+        self.title.set_text(f"Rooms in {self.place.name}" if self.place is not None else "Rooms")
+        self.menu.layout()
+
+    def _back_to_list(self):
+        for field in (self.make_name, self.make_w, self.make_h):
+            if field.has_focus:
+                field.blur()
+        super()._back_to_list()
+
+    def back(self):
+        if self.make_menu.visible:
+            self._back_to_list()
+            return
+        super().back()
 
     def _place_note(self):
         place = self.place
         if place is not None and place.read_only:
-            return "A built-in world: its rooms can only be looked at. Import the world into Worlds to change them."
-        return super()._place_note()
+            return ("A built-in map: its rooms can be looked at, and copied to start new rooms in your own maps "
+                    "(New room there).")
+        if place is None:
+            return "There are no maps to make rooms in. Import or duplicate a world in Worlds first."
+        return f"Rooms in {place.name} (its rooms/ folder). New room makes one; its Tiles tab paints it."
 
     def _enable(self):
         super()._enable()
@@ -579,7 +725,134 @@ class RoomList(ListScreen):
         entry = self.entry
         self.edit_button.enabled = entry is not None   # (a built-in world's rooms open to look at)
         self.duplicate_button.enabled = writable and entry is not None
+        self.export_button.enabled = entry is not None
         self.from_server_button.enabled = writable and entry is not None and self._live_file() is not None
+
+    # --- (18a) New room ---
+
+    def new(self):
+        if self.place is None or self.place.read_only:
+            self._refresh(note=("Built-in maps can't be changed. Duplicate the world in Worlds to make rooms in "
+                                "a map of your own.", ERROR))
+            return
+        root = self.place.world_root
+        name = "room" if not (root / "rooms" / "room.tmj").exists() else placelib.free_name("room", self.place)
+        self.make_title.set_text(f"New room in {self.place.name}")
+        self.make_name.set_text(name)
+        self.make_w.set_text("")
+        self.make_h.set_text("")
+        self.templates = maplib.templates(placelib.places())
+        first = maplib.first_tileset(root)
+        rows = [("Empty", "Floor, Walls (solid), Props and Above" + (f", with the tileset {first[1].name or first[0]}"
+                                                                      if first else "; add a tileset on its Tiles tab"),
+                 WHITE)]
+        for t in self.templates:
+            same = maplib.same_world(t.root, root)
+            rows.append((f"{t.place_name}: {t.room_id}", f"{t.width}x{t.height} tiles; " +
+                         ("a copy, with what's placed in it" if same else
+                          "its tiles, layers and walls (its tilesets are copied in)"), WHITE))
+        self.make_start.set_items(rows, 0)
+        self._make_note()
+        self._open(self.make_menu)
+        self.make_name.focus()
+
+    def _make_note(self):
+        index = self.make_start.selected
+        text = ("The size is in tiles. It can be changed later by dragging an edge of the room."
+                if not index else "A copy keeps its own size (drag an edge of the room later to change it).")
+        self.make_note.set_text(text, GREY)
+
+    def make_room(self):
+        index = self.make_start.selected or 0
+        sizes = []
+        for field, default in ((self.make_w, maplib.DEFAULT_SIZE[0]), (self.make_h, maplib.DEFAULT_SIZE[1])):
+            text = field.text.strip()
+            if not text:
+                sizes.append(default)
+            elif text.isdigit():
+                sizes.append(int(text))
+            else:
+                self.make_note.set_text(f"'{text}' isn't a number of tiles.", ERROR)
+                return
+        template = self.templates[index - 1] if index else None
+        try:
+            room_id = maplib.make_room(self.place, self.make_name.text, tuple(sizes), template)
+        except (maplib.MapError, OSError) as err:
+            self.make_note.set_text(str(err), ERROR)
+            return
+        for field in (self.make_name, self.make_w, self.make_h):
+            if field.has_focus:
+                field.blur()
+        self._refresh(select=room_id, note=(f"Made the room {room_id}.", OK))
+        self.new_room = room_id
+        self._edit(room_id, placelib.load_layer(self.place.world_root, room_id)[0])
+
+    # --- (18a) Export and import: room templates ---
+
+    def export(self):
+        entry = self.entry
+        if entry is None:
+            return
+        try:
+            path = maplib.export_room(self.place, entry.id)
+        except (maplib.MapError, OSError) as err:
+            self.note.set_text(f"Couldn't export it: {err}", ERROR)
+            return
+        desktop.open_folder(path.parent)
+        self.note.set_text(f"Exported {entry.id} as a room template: {path.name} (in UserData/exports), with its "
+                           "tilesets. Its tiles, layers and walls go; what's placed in it doesn't.", OK)
+
+    def import_from(self, path):
+        if self.place is None or self.place.read_only:
+            self.note.set_text("Pick one of your maps first: built-in maps can't be changed.", ERROR)
+            return
+        try:
+            room_id, note = maplib.import_room(self.place, path)
+        except (maplib.MapError, OSError) as err:
+            print(f"[rooms] Import of {path} refused: {err}")
+            self.note.set_text(f"Import failed: {err}", ERROR)
+            return
+        self._refresh(select=room_id, note=(f"Imported the room template as {room_id}." + (f" {note}" if note else ""),
+                                            OK))
+
+    def import_with_dialog(self):
+        if not desktop.dialogs_available():
+            self.note.set_text("Drag a room template's .zip onto this window to import it.", GREY)
+            return
+        was_fullscreen = pygame.display.is_fullscreen()
+        if was_fullscreen:
+            pygame.display.toggle_fullscreen()
+        try:
+            path = desktop.pick_file("Choose a room template (.zip)", [("Room templates", "*.zip"),
+                                                                       ("All files", "*.*")])
+        finally:
+            if was_fullscreen:
+                pygame.display.toggle_fullscreen()
+        if path is not None:
+            self.import_from(path)
+
+    def edit(self):   # (18a: unsaved tiles count too)
+        entry = self.entry
+        if entry is None:
+            return
+        if self.place is not None and self.place.read_only:
+            self._edit(entry.id, entry.data)
+            return
+        draft = placelib.load_draft(self.place, entry.id)
+        tiles = maplib.load_draft(self.place, entry.id)
+        if draft is None and tiles is None:
+            self._edit(entry.id, entry.data)
+            return
+        when = max(d[1] for d in (draft, tiles) if d is not None)
+        data = draft[0] if draft is not None else entry.data
+
+        def saved_one():
+            placelib.drop_draft(self.place, entry.id)
+            maplib.drop_draft(self.place, entry.id)
+            self._edit(entry.id, entry.data)
+        self.ask(f"{entry.name} has unsaved changes from {_when(when)}. Open them?", [
+            ("Open them", lambda: self._edit(entry.id, data, saved=entry.data)),
+            ("Open the saved one", saved_one), ("Cancel", None)], back=self.menu)
 
     def _live_file(self):
         """(16c.5) The selected room's live things on your server, if there are any."""
@@ -628,16 +901,15 @@ class RoomList(ListScreen):
                  "fingerprint, so friends need your updated copy.",
                  [("Copy them", copy_in), ("Cancel", None)], back=self.menu)
 
-    def edit(self):
-        entry = self.entry
-        if entry is not None and self.place is not None and self.place.read_only:
-            self._edit(entry.id, entry.data)
-            return
-        super().edit()
-
     def drop(self, path):
-        self.note.set_text("Rooms can't be imported here: put a Tiled map (.tmj) in the world's rooms/ folder "
-                           "(Folder opens it).", GREY)
+        if self.prompt.visible or self.name_menu.visible or self.make_menu.visible:
+            self.note.set_text("Finish what's open first, then drop it again.", GREY)
+            return
+        if str(path).lower().endswith(".tmj"):   # (a Tiled map on its own: it needs its tilesets)
+            self.note.set_text("A Tiled map on its own can't come in (its tilesets would be missing): put it in the "
+                               "map's rooms/ folder (Folder opens it), or import a room template's .zip.", GREY)
+            return
+        super().drop(path)
 
     def delete(self):
         entry = self.entry

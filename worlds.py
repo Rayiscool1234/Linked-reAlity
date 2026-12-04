@@ -41,6 +41,10 @@ Things placed with the room editor (16c) are kept in placed/<room>.json and laid
 map when the room loads (placelib.py): they become objects like the ones above. Worlds
 with placed things say "format_version": 2, so copies older than 16c refuse them; worlds
 with shops (16d, shops/ and shoplib.py) say 3, so copies older than 16d refuse them.
+
+(18a) Rooms can also be made and painted in the game (Create > Maps, maplib.py): the same
+Tiled files, so nothing above changes. Its invisible walls are a hidden tile layer named
+"Solid" with "collision" = true.
 """
 import json
 import re
@@ -61,7 +65,7 @@ from sprites import SpriteError, load_image_sheet, load_sheet
 from stats import StatRules
 from textmarkup import parse as parse_markup
 from tiled import (FLIP_D, FLIP_H, FLIP_V, GID_MASK, ObjectLayer, TiledError, TileLayer,
-                   load_map)
+                   load_map, map_from_data)
 
 FORMAT_VERSION = 3           # newest manifest format this game understands (2: placed things, 16c; 3: shops, 16d)
 MAX_MANIFEST_BYTES = 64 * 1024
@@ -280,6 +284,9 @@ class World:
         self.shared_look = None    # (16c.5) find(fingerprint) -> a shared look's .json, or None
         self._shops = None
         self.server_shops = {}     # (16d) shop id -> a server's own shop (live/shops/ there), checked
+        self.maps = {}             # (18a) room id -> its map's JSON to use instead of rooms/<room>.tmj
+                                   # (the room editor's unsaved tiles, for Walk around)
+        self.tileset_data = {}     # (18a) a .tsj's resolved path -> its JSON (unsaved changes to it)
 
     def forget(self, room_id):
         """Load a room afresh next time (16c.5: its live layer changed)."""
@@ -297,11 +304,14 @@ class World:
             if not isinstance(room_id, str) or not _ID.fullmatch(room_id):
                 raise WorldError(f"{self.info.name}: {room_id!r} is not a valid room id")
             path = self.root / "rooms" / f"{room_id}.tmj"
-            if not path.is_file():
+            if room_id not in self.maps and not path.is_file():
                 raise WorldError(f"{self.info.name}: there is no room '{room_id}' "
                                  f"(expected rooms/{room_id}.tmj)")
             try:
-                tmap = load_map(path, self.root)
+                if room_id in self.maps:
+                    tmap = map_from_data(self.maps[room_id], path, self.root, self.tileset_data)
+                else:
+                    tmap = load_map(path, self.root)
             except TiledError as err:
                 raise WorldError(f"{self.info.name}: {err}") from None
             import placelib   # (here: it needs worlds' neighbours loaded first)

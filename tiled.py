@@ -1,6 +1,8 @@
 """Reads maps made in the Tiled editor (https://www.mapeditor.org), saved as JSON.
 
     tiled_map = load_map(world_root / "rooms" / "hall.tmj", world_root)
+    tiled_map = map_from_data(data, path, world_root)    (18a) a map already read (unsaved)
+    tileset = load_tileset(world_root / "tilesets" / "a.tsj", world_root)
 
 Supports orthogonal, fixed-size maps (.tmj) with tilesets embedded or saved as
 .tsj files, tile layers (CSV, or base64 plain/zlib/gzip), object layers, group
@@ -126,8 +128,17 @@ class TiledMap:
 def load_map(path, root):
     """Read a .tmj map. `root` is the world folder that every file must stay inside."""
     path, root = Path(path), Path(root)
+    return map_from_data(_read_json(path, root, _display(path, root)), path, root)
+
+
+def map_from_data(data, path, root, tilesets=None):
+    """(18a) A map from its JSON, already read (the room editor's unsaved tiles), as if it
+    were the file at `path`. tilesets: {a .tsj's resolved path: its JSON} to use instead
+    of the files (unsaved changes to them)."""
+    path, root = Path(path), Path(root)
     name = _display(path, root)
-    data = _read_json(path, root, name)
+    if not isinstance(data, dict):
+        raise TiledError(f"{name}: not a Tiled file")
     if data.get("type", "map") != "map":
         raise TiledError(f"{name}: not a Tiled map (type is {data.get('type')!r})")
 
@@ -152,11 +163,12 @@ def load_map(path, root):
         properties=_properties(data.get("properties"), name),
     )
 
+    overrides = tilesets or {}
     tilesets = data.get("tilesets", [])
     if not isinstance(tilesets, list) or len(tilesets) > MAX_TILESETS:
         raise TiledError(f"{name}: 'tilesets' must be a list of at most {MAX_TILESETS}")
     for entry in tilesets:
-        tmap.tilesets.append(_load_tileset(entry, path, root, name))
+        tmap.tilesets.append(_load_tileset(entry, path, root, name, overrides))
     tmap.tilesets.sort(key=lambda ts: ts.firstgid)
 
     _read_layers(data.get("layers", []), tmap, name, visible=True, opacity=1.0,
@@ -166,7 +178,15 @@ def load_map(path, root):
 
 # --- Tilesets ---
 
-def _load_tileset(entry, map_path, root, map_name):
+def load_tileset(path, root, data=None):
+    """(18a) One tileset file (.tsj) on its own, as a Tileset whose first tile ID is 1.
+    data: its JSON, already read (unsaved changes), instead of the file's."""
+    path = Path(path)
+    return _load_tileset({"firstgid": 1, "source": path.name}, path, Path(root), _display(path, Path(root)),
+                         {path.resolve(): data} if data is not None else None)
+
+
+def _load_tileset(entry, map_path, root, map_name, overrides=None):
     if not isinstance(entry, dict):
         raise TiledError(f"{map_name}: a tileset entry is not an object")
     firstgid = _int(entry, "firstgid", map_name, 1, GID_MASK)
@@ -177,7 +197,9 @@ def _load_tileset(entry, map_path, root, map_name):
         if ts_path.suffix.lower() != ".tsj":
             raise TiledError(f"{ts_name}: tilesets must be saved as JSON (.tsj). In Tiled, "
                              "open the tileset and use File > Save As... > JSON tileset")
-        data = _read_json(ts_path, root, ts_name)
+        data = (overrides or {}).get(ts_path)
+        if not isinstance(data, dict):
+            data = _read_json(ts_path, root, ts_name)
         base_dir = ts_path.parent
     else:
         data, ts_name, base_dir = entry, map_name, map_path.parent

@@ -34,13 +34,14 @@ from other people are safe to play.
 
 | | What you get |
 |---|---|
-| 🗺️ **Worlds** | Rooms made in [Tiled](https://www.mapeditor.org/), warps, NPCs, triggers, music, and scripts with dialogue, choices, flags, items and stats |
+| 🗺️ **Worlds** | Rooms made in the game or in [Tiled](https://www.mapeditor.org/), warps, NPCs, triggers, music, and scripts with dialogue, choices, flags, items and stats |
+| 🖌️ **Map maker** | Make rooms without Tiled (**Create > Maps**): open a map (one of your worlds), **New room** with a name and a size (empty, or a copy of any room), then paint it on the room editor's **Tiles** tab: layers (one can block the way or be drawn over the player), a tileset palette, Pencil, Rectangle, Fill, Eraser and Pick up (right-click), **Solid** for invisible walls (shown in red), always-solid tiles like water, and dragging an edge to change the room's size. Add tilesets from a picture or another map, keep areas of tiles as **stamps** for any map, and share stamps, tilesets and rooms as `.zip` files. Rooms stay Tiled files, so they open in both |
 | 🧍 **Characters** | Your own characters with looks, voices, portraits and a bio; progress is saved per character and per world; export a character as a `.zip` to share it |
 | ⚔️ **Battles** | FIGHT, ACT, MAGIC, ITEM, SPARE and DEFEND with a timing bar, TP, spells and mercy; bullet patterns as files, including blue and orange bullets |
 | 🤝 **Together** | Co-op battles (others nearby can ask to join yours) and friendly one-on-one battles between players |
 | 🎨 **Pattern editor** | Make bullet patterns in the game: a timeline, a live preview, test them with your own heart, fairness warnings; use them as your own attacks |
 | 👾 **Enemy and battle editors** | Make a world's enemies (**Create > Enemies**): stats, looks (import a sprite sheet), attacks, words, ACTs with effects, item drops, sounds and music, balance warnings. Put them in battles (**Create > Battles**) with allies, a background, music and their own rules. Fight either straight away |
-| 🏠 **Room editor** | Fill a world's rooms in the game (**Create > Rooms**): people with pages, choices and effects, signs, chests, doors (locked ones too), spawn points, triggers, enemies to bump into, walls and decorations. Drag them into place, pick looks from a sprite library, change what was made in Tiled without touching the map, and walk around the room to try it |
+| 🏠 **Room editor** | Fill a world's rooms in the game (**Create > Maps**, then a map's rooms): people with pages, choices and effects, signs, chests, doors (locked ones too), spawn points, triggers, enemies to bump into, walls and decorations. Drag them into place, pick looks from a sprite library, change what was made in Tiled without touching the map, and walk around the room to try it |
 | 📍 **Live placing** | On a server, place things while you play: **/place** puts one in front of you, and staff can **Pause > Edit this room**. Everyone sees changes at once. **F** on a placed thing to edit, move, remove or report it, **/unstuck** if you're stuck, and each room's last 20 saves can be put back. The rules say who may place: off, staff, or everyone |
 | 🎒 **Items** | Make a world's items in the game (**Create > Items**): healing, weapons, armor and key items, what they're worth, and what using one does |
 | 🛒 **Shops** | DELTARUNE-style shops (**Create > Shops**): what they sell and for how much, stock that refills, what they buy back, talk topics and the shopkeeper's lines, a background and music. Put the shopkeeper in a room with the room editor, and try a shop as any character with pretend money |
@@ -159,7 +160,7 @@ python server.py --world sandbox --name "My server" --data server_data
 
 A server keeps what was placed on it live in `live/` in its data folder, in the same
 format as a world's `placed/` folder, so it can be copied into the world by hand. When you
-host from the game, **Create > Rooms > From your server** copies it into your world.
+host from the game, **Create > Maps > (your world) > From your server** copies it into your world.
 
 The master server and relay (join codes, the public list, and connections through
 strict routers) are set up as described in [`Deploy/SETUP.md`](Deploy/SETUP.md).
@@ -173,7 +174,7 @@ A world is a folder in `Worlds/` (or `UserData/worlds/` for ones you add):
 ```
 my_world/
 ├── manifest.json        name, author, version, where you start
-├── rooms/               one Tiled map (.tmj) per room
+├── rooms/               one Tiled map (.tmj) per room (made in Tiled or with Create > Maps)
 ├── placed/              what the room editor placed in each room (laid over its map)
 ├── tilesets/            what the maps are drawn with
 ├── sprites/             NPC and enemy looks (.png + .json)
@@ -194,6 +195,7 @@ Every format is explained at the top of the file that reads it:
 |---|---|
 | Worlds and how to build rooms in Tiled | [`worlds.py`](worlds.py) |
 | What the room editor places in rooms | [`placelib.py`](placelib.py) |
+| Rooms, tilesets and stamps made in the game | [`maplib.py`](maplib.py), [`stamplib.py`](stamplib.py) |
 | Placing things live on a server | [`liveplace.py`](liveplace.py) |
 | Scripts, conditions and actions | [`events.py`](events.py), [`gamestate.py`](gamestate.py) |
 | Dialogue, faces and voices | [`dialogue.py`](dialogue.py), [`textmarkup.py`](textmarkup.py) |
@@ -300,6 +302,8 @@ look is over 1 MB.
 - [x] Holding Backspace keeps deleting, a look importer, and two Sandbox secrets (17b fix 1)
 - [x] Looks: sharing, your own poses, forms and battle poses (17c)
 - [x] Looks: big picture sets, DELTARUNE's picture names, ready pictures and 1 MB looks online (17c fix 1)
+- [x] A map maker: new rooms, painting tiles, layers, invisible walls, tilesets and stamps (Create > Maps, 18a)
+- [ ] A sprite maker (18b) and sharing what you make (18c)
 - [ ] Vessels and magic
 
 ## ✦ Credits

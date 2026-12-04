@@ -22,6 +22,9 @@ the checks each Import screen already makes, in this order (none of them overlap
 (17b fix 1) pictures, when none of the above is there:
     a .png, or a folder or .zip with PNGs and no .json   pictures for a new look
     a .gif                                               "Save each frame as a PNG"
+(18a) maps: a .zip with rooms/<room>.tmj (and its tilesets/)             a room template
+    a .zip with only tilesets/ (a .tsj and its picture)                     a tileset
+    a .zip with stamp.json at the top (made with a stamp's Export)          a stamp
 Anything else: "This isn't something Linked Reality can import."
 """
 import json
@@ -30,9 +33,10 @@ from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
 LABEL = ".linked-reality.json"
-KINDS = ("world", "character", "pattern", "enemy", "battle", "shop", "look")
+KINDS = ("world", "character", "pattern", "enemy", "battle", "shop", "look", "room", "tileset", "stamp")
 NOUNS = {"world": "a world", "character": "a character", "pattern": "a bullet pattern", "enemy": "an enemy",
-         "battle": "a battle", "shop": "a shop", "look": "a look", "pictures": "pictures for a look"}
+         "battle": "a battle", "shop": "a shop", "look": "a look", "pictures": "pictures for a look",
+         "room": "a room template", "tileset": "a tileset", "stamp": "a stamp"}
 MAX_JSON = 2 * 1024 * 1024   # bytes of a main .json read to tell what it is
 NOT_KNOWN = "This isn't something Linked Reality can import."
 GIF = ("That's a GIF: the game can only read its first frame. Save each frame as a PNG, "
@@ -110,6 +114,9 @@ def _in_zip(archive):
         return Found("world", _zip_name(archive, visible, "world"))
     if any(PurePosixPath(n).name == "character.json" and n.count("/") <= 1 for n in visible):
         return Found("character", _zip_name(archive, visible, "character"))
+    maps = _map_kind(visible)   # (18a)
+    if maps is not None:
+        return Found(maps, _zip_name(archive, visible, maps))
     top = [n for n in visible if "/" not in n and n.lower().endswith(".json")]
     candidates = top   # (17c) a look: its one .json, at the top or in the one folder inside
     if not top:
@@ -215,8 +222,27 @@ def _by_shape(data):
     raise ImportKindError(NOT_KNOWN)
 
 
+def _map_kind(names):
+    """(18a) "room", "tileset" or "stamp" from what's in a .zip, or None."""
+    lower = [n.lower() for n in names]
+    if "stamp.json" in lower and all(n == "stamp.json" or n.startswith("tilesets/") for n in lower):
+        return "stamp"
+    if any(n.startswith("rooms/") and n.endswith(".tmj") and n.count("/") == 1 for n in lower) \
+            and all(n.startswith(("rooms/", "tilesets/")) for n in lower):
+        return "room"
+    if any(n.startswith("tilesets/") and n.endswith(".tsj") for n in lower) and all(n.startswith("tilesets/")
+                                                                                    for n in lower):
+        return "tileset"
+    return None
+
+
 def _zip_name(archive, names, kind):
     """The name inside, when it's easy to find (for the question about where it goes)."""
+    if kind in ("room", "tileset"):   # (18a: the file's name)
+        suffix = ".tmj" if kind == "room" else ".tsj"
+        return next((PurePosixPath(n).stem for n in names if n.lower().endswith(suffix)), "")
+    if kind == "stamp":
+        names = [n for n in names if n.lower() == "stamp.json"]
     try:
         if kind in ("world", "character"):
             target = "manifest.json" if kind == "world" else "character.json"

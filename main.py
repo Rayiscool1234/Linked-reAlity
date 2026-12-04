@@ -16,7 +16,9 @@ from audio import AudioManager
 from assets import (LOOK, PORTRAITS, SOURCE_NAMES, VOICE, Checker, character_look,
                     character_portraits, character_voice, find, list_looks, list_voices,
                     look_asset, look_fingerprint, voice_asset)
+import maplib   # (18a)
 import placelib
+import stamplib   # (18a)
 from characters import (MAX_BIO, MAX_CHARACTERS, MAX_NAME, OWN, CharacterImportError,
                         check_name, clean_text, export_character, prepare_character_import,
                         delete_character, list_characters, mark_played, new_character,
@@ -31,7 +33,7 @@ from patterneditor import PatternEditor
 from patternmenu import PatternScreen
 import enemylib
 from enemyeditor import EnemyEditor
-from enemymenu import BattleList, CreateHub, EnemyScreen, ItemList, RoomList, ShopList
+from enemymenu import BattleList, CreateHub, EnemyScreen, ItemList, MapList, RoomList, ShopList
 import battlelib
 from battleeditor import BattleEditor
 from roomeditor import RoomEditor
@@ -303,7 +305,7 @@ attack_menu = Menu(panel, screen_center, size=(900, None), spacing=10)  # the ed
 create_hub = CreateHub(panel, screen_center, font, small_font,   # * Create (16a); enemymenu.py
                        on_patterns=lambda: open_patterns(), on_enemies=lambda: open_enemies(),
                        on_battles=lambda: open_battles(), on_close=lambda: close_menu(),
-                       on_rooms=lambda: open_rooms(), on_items=lambda: open_items(), on_shops=lambda: open_shops(),
+                       on_rooms=lambda: open_maps(), on_items=lambda: open_items(), on_shops=lambda: open_shops(),
                        on_import=lambda: import_with_picker())
 pattern_screen = PatternScreen(panel, screen_center, font, small_font,   # Create > Patterns; patternmenu.py
                                on_edit=lambda *args: open_pattern_editor(*args), on_close=lambda: open_create())
@@ -315,8 +317,11 @@ look_importer = LookImporter(font, small_font)   # (17b fix 1) a character's loo
 battle_list = BattleList(panel, screen_center, font, small_font,   # Create > Battles (16b); enemymenu.py
                          on_edit=lambda *args: open_battle_editor(*args), on_close=lambda: open_create())
 battle_editor = BattleEditor(font, small_font)   # the battle editor; battleeditor.py
-room_list = RoomList(panel, screen_center, font, small_font,   # Create > Rooms (16c); enemymenu.py
-                     on_edit=lambda *args: open_room_editor(*args), on_close=lambda: open_create())
+map_list = MapList(panel, screen_center, font, small_font,   # (18a) Create > Maps; enemymenu.py
+                   on_open=lambda place: open_rooms(place_key=place.key), on_close=lambda: open_create())
+room_list = RoomList(panel, screen_center, font, small_font,   # Create > Maps > a map's rooms (16c); enemymenu.py
+                     on_edit=lambda *args: open_room_editor(*args),
+                     on_close=lambda: open_maps(select=room_list.place.key if room_list.place else None))
 room_list.hosting = lambda: game.server is not None   # (16c.5: "From your server" waits until you stop)
 room_editor = RoomEditor(font, small_font)   # the room editor; roomeditor.py
 item_list = ItemList(panel, screen_center, font, small_font,   # Create > Items (16d); enemymenu.py
@@ -335,7 +340,7 @@ submenus = [join_menu, download_menu, host_menu, settings_menu, pause_menu, worl
             pick_menu, edit_menu, gallery_menu, voice_menu, char_menu, rules_screen.menu,
             portrait_menu, clash_menu, players_screen.menu, emote_menu.menu, chat_settings_menu,
             spell_menu, attack_menu] + pattern_screen.menus + [create_hub.menu] + enemy_screen.menus \
-    + battle_list.menus + room_list.menus + [live_menu] + item_list.menus + shop_list.menus \
+    + battle_list.menus + map_list.menus + room_list.menus + [live_menu] + item_list.menus + shop_list.menus \
     + [import_where.menu, world_name_menu]
 
 
@@ -380,6 +385,9 @@ def go_back():
         return
     if room_list.visible:
         room_list.back()
+        return
+    if map_list.visible:   # (18a)
+        map_list.back()
         return
     if item_list.visible:   # (16d)
         item_list.back()
@@ -2979,8 +2987,11 @@ def handle_menu_event(evt):
     if evt.type == pygame.DROPFILE and battle_list.visible:   # a battle's .zip or .json
         battle_list.drop(evt.file)
         return
-    if evt.type == pygame.DROPFILE and room_list.visible:   # (rooms aren't imported: it says so)
+    if evt.type == pygame.DROPFILE and room_list.visible:   # (18a: a room template's .zip)
         room_list.drop(evt.file)
+        return
+    if evt.type == pygame.DROPFILE and map_list.visible:   # (18a: anything, as the one Import takes it)
+        import_anything(evt.file)
         return
     if evt.type == pygame.DROPFILE and (item_list.visible or shop_list.visible):   # (items aren't; 17b: shops are)
         (item_list if item_list.visible else shop_list).drop(evt.file)
@@ -3122,6 +3133,15 @@ def import_anything(path, back=None):
         return
     if found.kind == "look":   # (17c: a finished look, shared)
         import_look_file(path, back=back)
+        return
+    if found.kind == "stamp":   # (18a: stamps are yours, for any map)
+        try:
+            stamp = stamplib.import_stamp(path)
+        except (maplib.MapError, OSError) as err:
+            toast.show(f"Import failed: {err}", ERROR_COLOR)
+            return
+        toast.show(f"Imported the stamp {stamp.name}: it's on the Stamps tab of a room's Tiles (Create > Maps).",
+                   OK_COLOR)
         return
     places = [p for p in patternlib.places() if not p.read_only and (p.is_world or found.kind == "pattern")]
     close_menu()
@@ -3311,7 +3331,19 @@ def import_into(kind, path, place):
     """Open the list for that kind at the place picked, and import the file there."""
     if place.is_world:
         set_setting(settings, "last_import_world", place.key)
-    screen = {"pattern": pattern_screen, "enemy": enemy_screen, "battle": battle_list, "shop": shop_list}[kind]
+    if kind == "tileset":   # (18a: into the map's tilesets; its rooms' Tiles tab has it)
+        unpin_worlds()
+        try:
+            key = maplib.import_tileset(place.world_root, path)
+        except (maplib.MapError, OSError) as err:
+            open_create()
+            toast.show(f"Import failed: {err}", ERROR_COLOR)
+            return
+        open_maps(select=place.key, note=(f"Imported the tileset into {place.name}: {key}. Its rooms' Tiles tab "
+                                          "has it.", OK_COLOR))
+        return
+    screen = {"pattern": pattern_screen, "enemy": enemy_screen, "battle": battle_list, "shop": shop_list,
+              "room": room_list}[kind]
     unpin_worlds()
     close_menu()
     screen.open(place_key=place.key)
@@ -3559,7 +3591,13 @@ def fight_battle(model, party, invincible):
     start_test_fight(world, fight, back_to_battle_editor, battle_list.ask, invincible, game_over, background)
 
 
-# --- Create > Rooms (16c): the list (enemymenu.py) and the room editor (roomeditor.py) ---
+# --- Create > Maps (18a) > a map's rooms (16c): the lists (enemymenu.py) and the room editor (roomeditor.py) ---
+
+def open_maps(select=None, note=None):
+    unpin_worlds()
+    close_menu()
+    map_list.open(select=select, note=note)
+
 
 def open_rooms(select=None, place_key=None, note=None):
     close_menu()
@@ -3575,7 +3613,13 @@ def open_room_editor(place, room_id, data, saved=None):
                          pick_png=pick_png if desktop.dialogs_available() else None)
     except WorldError as err:
         game.state = "menu"
+        room_list.new_room = None
         open_rooms(select=room_id, place_key=place.key, note=(f"Can't open the room: {err}", ERROR_COLOR))
+        return
+    if room_list.new_room == room_id:   # (18a: a room just made: its Tiles tab first, all of it in view)
+        room_editor._switch(room_editor.TABS.index("Tiles"))
+        room_editor._fit(whole=True)
+    room_list.new_room = None
 
 
 def leave_room_editor(room_id):
@@ -3623,6 +3667,7 @@ def walk_room(layer, party, start):
         world = World(read_manifest(place.world_root, place.read_only))
         if live is None:
             world.placed = {room_id: layer}
+            world.maps, world.tileset_data = room_editor.unsaved_map()   # (18a: the tiles as they are in the editor)
         else:   # (16c.5: on a server, the live things as they are in the editor, over the world's own)
             world.live = dict(game.session.live, **{room_id: layer})
             world.shared_look = live.shared_look

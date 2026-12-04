@@ -20,9 +20,15 @@ the mouse wheel scrolls, Ctrl+wheel zooms, dragging empty floor or the right but
 the view); under it a bar to add things; on the right three tabs: Thing (what's picked),
 Talk (what it says: pages, choices, effects) and Room (its music, what happens on entering
 it, and a list of everything in it). Things made in Tiled show with a lock: they can be
-hidden, moved, and have their look and words changed, but the map file is never touched.
+hidden, moved, and have their look and words changed (placed/<room>.json keeps that; the
+Tiles tab, 18a, is what changes the map file itself).
 Keys: Delete removes (or hides) what's picked, Ctrl+D copies it, the arrow keys nudge it
 (Shift: a tile), Ctrl+Z / Ctrl+Y undo and redo, Ctrl+S saves, Escape goes back.
+
+(18a) A fourth tab, Tiles, paints the room itself: its tiles, layers and walls, its size,
+with the map's tilesets and your stamps (tilestab.py; the map is maplib.MapDoc). Save
+writes rooms/<room>.tmj too then, in Tiled's format. Undo and redo go through the tiles
+and the placed things together (RoomHistory). Not on a server (live mode).
 
 Everything you change is kept in `model`, the placed layer; placelib.clean() tidies it for
 saving into placed/<room>.json. The panel is a formeditor.FormEditor.
@@ -50,14 +56,16 @@ from types import SimpleNamespace
 
 import pygame
 
+import maplib
 import placelib as lib
 import worldfiles as wf
-from editorkit import DARK, OK, RED, WARN, History, Hot, held_ctrl, held_shift
+from editorkit import DARK, HISTORY, OK, RED, WARN, History, Hot, held_ctrl, held_shift
 from formeditor import FormEditor
 from overworld import _object_box
 from paths import FONTS_DIR, MUSIC_DIR, VOICES_DIR
 from spritelib import SpriteLibrary
 from tiled import ObjectLayer
+from tilestab import TilesTab
 from ui import GREY, WHITE, YELLOW, fit_text
 from worlds import World, WorldError, read_manifest
 
@@ -65,10 +73,11 @@ TOP = pygame.Rect(0, 0, 1280, 50)
 VIEW = pygame.Rect(0, 51, 766, 590)
 BAR = pygame.Rect(0, 645, 766, 75)
 PANEL = pygame.Rect(776, 56, 498, 658)
-TABS = ("Thing", "Talk", "Room")
+TABS = ("Thing", "Talk", "Room", "Tiles")
 TAB_HELP = {"Thing": "What you picked in the room: where it is, how it looks, what it does.",
             "Talk": "What it says when you talk to it (or step on it): pages, choices and what they do.",
-            "Room": "The room's music, what happens when you come in, and everything in it."}
+            "Room": "The room's music, what happens when you come in, and everything in it.",
+            "Tiles": "Paint the room itself: its tiles, layers and walls, and its size (18a)."}
 LABEL_W = 150
 ROW = 36
 ZOOMS = (1, 2, 3, 4)
@@ -114,8 +123,12 @@ class _Files:
     def check_name(name, place, editing=None):
         return editing, None
 
-    save, save_draft, drop_draft, clean = (staticmethod(lib.save_layer), staticmethod(lib.save_draft),
-                                           staticmethod(lib.drop_draft), staticmethod(lib.clean))
+    save, save_draft, clean = staticmethod(lib.save_layer), staticmethod(lib.save_draft), staticmethod(lib.clean)
+
+    @staticmethod
+    def drop_draft(place, room_id):   # (18a: the tiles' draft too)
+        lib.drop_draft(place, room_id)
+        maplib.drop_draft(place, room_id)
 
 
 FILES = _Files()
@@ -170,8 +183,43 @@ class Offer:
         return sorted(set(names))
 
 
-class RoomEditor(FormEditor):
+class RoomHistory(History):
+    """(18a) Undo and redo over the placed things and the room's tiles together: each step
+    also keeps how far along the map's own steps (maplib.MapDoc) it was."""
+
+    def __init__(self, model, doc):
+        super().__init__(model)
+        self.doc = doc
+        self.marks = [doc.pos]
+
+    def commit(self, model, merge=None):
+        same = merge is not None and merge == self.merge and time.time() - self.merge_time < 1.0
+        pos = self.doc.pos
+        if same and pos == self.marks[self.i]:
+            self.steps[self.i] = copy.deepcopy(model)
+        elif model != self.steps[self.i] or pos != self.marks[self.i]:
+            self.steps = self.steps[:self.i + 1] + [copy.deepcopy(model)]
+            self.marks = self.marks[:self.i + 1] + [pos]
+            if len(self.steps) > HISTORY:
+                self.steps, self.marks = self.steps[-HISTORY:], self.marks[-HISTORY:]
+                self.doc.prune(self.marks[0])
+            self.i = len(self.steps) - 1
+        self.merge, self.merge_time = merge, time.time()
+
+    def undo(self):
+        model = super().undo()
+        self.doc.goto(self.marks[self.i])
+        return model
+
+    def redo(self):
+        model = super().redo()
+        self.doc.goto(self.marks[self.i])
+        return model
+
+
+class RoomEditor(TilesTab, FormEditor):
     flash_area = VIEW
+    VIEW_AREA, BAR_AREA = VIEW, BAR
     NUMBERS, NUMBER_START, TABS, TAB_HELP, PANEL, LABEL_W, ROW = NUMBERS, NUMBER_START, TABS, TAB_HELP, PANEL, LABEL_W, ROW
     TEXT_LIMIT = lib.MAX_TEXT
     NOUN = "room"
@@ -211,7 +259,7 @@ class RoomEditor(FormEditor):
         self.layer_name = "live" if live is not None else "placed"
         self.only = live.only if live is not None else None
         self.staff = live.staff if live is not None else True
-        self.TABS = TABS if self.only is None else TABS[:2]
+        self.TABS = TABS[:2] if self.only is not None else TABS[:3] if live is not None else TABS
         self.waiting = None        # (16c.5) an answer from the server we're waiting for: (then,)
         self.restoring = False     # (16c.5) a room put back: take the server's layer when it comes
         self.history_saves = None  # (16c.5) the room's saves, once asked for
@@ -220,7 +268,7 @@ class RoomEditor(FormEditor):
         self.party = self.parties[0][0]
         self.model = lib.check_layer(data)[0]
         self.saved = lib.check_layer(saved)[0] if saved is not None else copy.deepcopy(self.model)
-        self.history = History(self.model)
+        self.doc = None
         self.tab = 0
         self.scroll = {t: 0 for t in TABS}
         self.typing = None
@@ -236,6 +284,15 @@ class RoomEditor(FormEditor):
         self.zoom = 2
         self.view_x = self.view_y = 0
         self._load_world()
+        draft = None
+        if live is None and saved is not None:   # (18a: opened with its unsaved changes: the tiles' too)
+            found = maplib.load_draft(place, room_id)
+            draft = maplib.doc_from_draft(place, room_id, found[0]) if found is not None else None
+        try:
+            self._tiles_open(draft)
+        except maplib.MapError as err:
+            raise WorldError(str(err)) from None
+        self.history = RoomHistory(self.model, self.doc)
         self._fit()
         self.visible = True
         if self.only is not None:   # (16c.5: one thing: picked, and in view)
@@ -243,7 +300,7 @@ class RoomEditor(FormEditor):
             if thing is not None and live.new:
                 self._defaults(thing)
                 self.saved = copy.deepcopy(self.model)
-                self.history = History(self.model)
+                self.history = RoomHistory(self.model, self.doc)
             self.selected = self._only_sel()
             if self.selected is not None:
                 self._pick(self.selected)
@@ -258,11 +315,6 @@ class RoomEditor(FormEditor):
         else:
             self.world.placed = {self.room_id: lib.empty()}   # (the map as drawn in Tiled, nothing placed)
         self.room = self.world.room(self.room_id)
-        self.image = pygame.Surface((self.room.width, self.room.height))
-        self.image.fill(self.room.background)
-        self.room.draw(self.image, 0, 0, above=False)
-        self.room.draw(self.image, 0, 0, above=True)
-        self.scaled = {}
         self.tiled = [obj for layer in self.room.tmap.layers if isinstance(layer, ObjectLayer)
                       and layer.name != self.layer_name for obj in layer.objects]
         self.offer = Offer(self.world, self.room_id, self.model)
@@ -285,7 +337,19 @@ class RoomEditor(FormEditor):
 
     def close(self):
         self.library.close()
+        if self.tdrag is not None:
+            self._t_cancel()
         super().close()
+
+    @property
+    def dirty(self):
+        """(18a) Changed: what's placed, or the tiles."""
+        return FormEditor.dirty.fget(self) or (self.doc is not None and self.live is None and self.doc.dirty)
+
+    def keep_draft(self):
+        super().keep_draft()
+        if (self.visible or self.away) and self.live is None and self.doc is not None and self.doc.dirty:
+            maplib.save_draft(self.place, self.room_id, self.doc)   # (18a: the tiles too)
 
     # --- The model ---
 
@@ -300,13 +364,18 @@ class RoomEditor(FormEditor):
             self.selected = None
         if sel and sel[0] == "tiled" and not any(o.id == sel[1] for o in self.tiled):
             self.selected = None
+        self._sync_tiles()
 
     def undo(self):
         self.drag = None
+        if self.tdrag is not None:
+            self._t_cancel()
         super().undo()
 
     def redo(self):
         self.drag = None
+        if self.tdrag is not None:
+            self._t_cancel()
         super().redo()
 
     @property
@@ -337,16 +406,21 @@ class RoomEditor(FormEditor):
             self.ask(f"Saving changes {self.place.name}'s fingerprint, so friends need your updated copy of the world "
                      f"to join your games in it.{older} Save?", [("Save", go_on), ("Cancel", None)])
             return
+        tiles = self.doc.dirty
         try:
+            if tiles:   # (18a: the room's map, and tilesets whose tiles were made solid or not)
+                self.doc.save()
+                maplib.drop_draft(self.place, self.room_id)
             lib.save_layer(self.place, self.room_id, self.model)
-        except OSError as err:
+        except (OSError, maplib.MapError) as err:
             self._flash(f"Couldn't save: {err}", RED)
             return
         self.world_format = max(self.world_format, lib.WORLD_FORMAT if not lib.is_empty(self.model) else 1)
         self.saved = copy.deepcopy(self.model)
         problems = self._problems()
-        self._flash(f"Saved (placed/{self.room_id}.json)." + (f" {len(problems)} thing(s) to fix: {problems[0]}"
-                                                               if problems else ""), WARN if problems else OK)
+        where = f"rooms/{self.room_id}.tmj and placed/{self.room_id}.json" if tiles else f"placed/{self.room_id}.json"
+        self._flash(f"Saved ({where})." + (f" {len(problems)} thing(s) to fix: {problems[0]}"
+                                           if problems else ""), WARN if problems else OK)
         if then:
             then()
 
@@ -420,6 +494,7 @@ class RoomEditor(FormEditor):
         try:
             world = World(read_manifest(self.place.world_root, self.place.read_only))
             world.placed = {self.room_id: copy.deepcopy(self.model)}
+            world.maps, world.tileset_data = self.unsaved_map()   # (18a: the tiles as they are here)
             room = world.room(self.room_id)
         except WorldError as err:
             return [str(err)]
@@ -541,14 +616,20 @@ class RoomEditor(FormEditor):
         now = time.time()
         if self.dirty and now - self.last_draft >= DRAFT_EVERY and not self.place.read_only:
             self.last_draft = now
-            lib.save_draft(self.place, self.room_id, self.model)
+            if FormEditor.dirty.fget(self):
+                lib.save_draft(self.place, self.room_id, self.model)
+            if self.live is None and self.doc.dirty:   # (18a)
+                maplib.save_draft(self.place, self.room_id, self.doc)
         self._hover(dt)
 
     def drop(self, path):
         if self.library.visible:
             self.library.drop(path)
+        elif self._tiles_on() and self.tiles_drop(path):   # (18a: a picture for a tileset, a stamp's .zip...)
+            return
         else:
-            self._flash("To make a look from a PNG, pick a Look's Library... and drop it there.", GREY)
+            self._flash("To make a look from a PNG, pick a Look's Library... and drop it there."
+                        + (" (On the Tiles tab, a PNG becomes a tileset.)" if self.live is None else ""), GREY)
 
     def handle_event(self, evt):
         if self.library.visible:
@@ -564,19 +645,34 @@ class RoomEditor(FormEditor):
         elif evt.type == pygame.MOUSEBUTTONDOWN:
             if self.typing is not None:
                 self._stop_typing()
+            self.press_pos = evt.pos
+            if self.tdrag is not None:   # (18a: another button in the middle of a stroke: it ends)
+                self._t_release(evt.pos)
             if VIEW.collidepoint(evt.pos) and evt.button in (1, 2, 3):
                 if evt.button == 1 and self._hot_at(evt.pos) is not None and not self._in_view_hot(evt.pos):
                     self._press(evt.pos, 1)
+                elif self._tiles_on():
+                    self._t_view_press(evt.pos, evt.button)
                 else:
                     self._view_press(evt.pos, evt.button)
+            elif evt.button == 2 and self._tiles_on():
+                self._tiles_panel_middle(evt.pos)
             elif evt.button in (1, 3):
                 self._press(evt.pos, evt.button)
         elif evt.type == pygame.MOUSEMOTION:
-            self._view_motion(evt.pos)
+            if self.tdrag is not None:
+                self._t_motion(evt.pos)
+            else:
+                self._view_motion(evt.pos)
         elif evt.type == pygame.MOUSEBUTTONUP:
-            self._view_release()
+            if self.tdrag is not None:
+                self._t_release(evt.pos)
+            else:
+                self._view_release()
         elif evt.type == pygame.MOUSEWHEEL:
             mouse = pygame.mouse.get_pos()
+            if PANEL.collidepoint(mouse) and self._tiles_on() and self._tiles_wheel(mouse, evt):
+                return
             if VIEW.collidepoint(mouse):
                 if held_ctrl():
                     self._zoom_at(mouse, 1 if evt.y > 0 else -1)
@@ -599,6 +695,14 @@ class RoomEditor(FormEditor):
     def _key(self, evt):
         ctrl, shift = held_ctrl(), held_shift()
         key = evt.key
+        if key == pygame.K_ESCAPE and self.tdrag is not None:   # (18a: a stroke, a rectangle, an edge: put back)
+            self._t_cancel()
+            return
+        if key == pygame.K_ESCAPE and self._tiles_on() and self.adding is not None:
+            self.adding = None
+            return
+        if self._tiles_on() and not ctrl and self._tiles_key(key):
+            return
         if key == pygame.K_ESCAPE:
             drag, self.drag = self.drag, None
             if drag is not None and drag["mode"] in ("move", "resize"):   # (Escape mid-drag: put it back)
@@ -615,14 +719,14 @@ class RoomEditor(FormEditor):
             self.redo() if shift else self.undo()
         elif ctrl and key == pygame.K_y:
             self.redo()
-        elif ctrl and key == pygame.K_d:
+        elif ctrl and key == pygame.K_d and not self._tiles_on():
             self.duplicate()
-        elif key == pygame.K_DELETE:
+        elif key == pygame.K_DELETE and not self._tiles_on():
             self.remove()
         elif key in (pygame.K_LEFT, pygame.K_RIGHT, pygame.K_UP, pygame.K_DOWN):
             dx = {pygame.K_LEFT: -1, pygame.K_RIGHT: 1}.get(key, 0)
             dy = {pygame.K_UP: -1, pygame.K_DOWN: 1}.get(key, 0)
-            if self.selected is not None and not self.place.read_only:
+            if self.selected is not None and not self.place.read_only and not self._tiles_on():
                 step = self.room.tile_w if shift else 1
                 x, y = self._position(self.selected)
                 self._place(self.selected, x + dx * step, y + dy * (self.room.tile_h if shift else 1))
@@ -802,7 +906,7 @@ class RoomEditor(FormEditor):
         pygame.draw.line(surface, DARK, (0, TOP.bottom), (1279, TOP.bottom))
         pygame.draw.line(surface, DARK, (PANEL.left - 5, TOP.bottom), (PANEL.left - 5, 719))
         self._draw_flash(surface)
-        self._draw_help(surface, dragging=self.drag is not None)
+        self._draw_help(surface, dragging=self.drag is not None or self.tdrag is not None)
 
     def _draw_top(self, surface):
         y = 9
@@ -839,21 +943,27 @@ class RoomEditor(FormEditor):
     def _draw_view(self, surface):
         self.areas = []
         surface.fill((12, 12, 18), VIEW)
-        image = self.scaled.get(self.zoom)
-        if image is None:
-            image = pygame.transform.scale(self.image, (self.room.width * self.zoom, self.room.height * self.zoom))
-            self.scaled[self.zoom] = image
-        surface.blit(image, (VIEW.x - self.view_x, VIEW.y - self.view_y))
-        for obj in self.tiled:
-            self._draw_tiled(surface, obj)
-        for rects in (True, False):   # (doors, triggers and walls under what stands in the room)
-            for i, thing in enumerate(self.model["things"]):
-                if (thing["kind"] in lib.RECT_KINDS) == rects:
-                    self._draw_thing(surface, i, thing)
+        self._draw_tiles_view(surface)   # (18a: drawn in pieces, from the map as it is in the editor)
+        tiles = self._tiles_on()
+        if self.show_things or not tiles:
+            for obj in self.tiled:
+                self._draw_tiled(surface, obj)
+            for rects in (True, False):   # (doors, triggers and walls under what stands in the room)
+                for i, thing in enumerate(self.model["things"]):
+                    if (thing["kind"] in lib.RECT_KINDS) == rects:
+                        self._draw_thing(surface, i, thing)
+        if tiles:
+            self._draw_tiles_over(surface)
         if self.place.read_only:
             self._text(surface, "A built-in world: look only.", (VIEW.x + 8, VIEW.bottom - 26), GREY, font=self.tiny)
-        self.hot.append(Hot(VIEW, None, "The room. Click something to pick it; drag it to move it (Shift: freely). "
-                                        "Drag the floor or use the right button to move the view; Ctrl+wheel zooms."))
+        if tiles:
+            self.hot.append(Hot(VIEW, None, "The room: paint here with the tool picked under it. Right-click picks "
+                                            "up a tile (drag: an area; Shift: every layer). Drag an edge of the room "
+                                            "to change its size. The middle button or the wheel moves the view; "
+                                            "Ctrl+wheel zooms."))
+        else:
+            self.hot.append(Hot(VIEW, None, "The room. Click something to pick it; drag it to move it (Shift: freely). "
+                                            "Drag the floor or use the right button to move the view; Ctrl+wheel zooms."))
 
     def _sheet(self, name):
         return self.world.sheet(name)[0] if name else None
@@ -1011,6 +1121,9 @@ class RoomEditor(FormEditor):
             self.areas.append((rect, sel, False))
 
     def _draw_bar(self, surface):
+        if self._tiles_on():   # (18a: the tools)
+            self._draw_tiles_bar(surface)
+            return
         if self.only is not None:   # (16c.5: one thing; zoom only)
             self._draw_zoom(surface, BAR.right - 230, BAR.y + 40)
             self._text(surface, "Drag it where it goes, then press " + ("Place it." if self.live.new else "Save."),

@@ -65,6 +65,18 @@ Online, a look can be up to 1 MB; players on versions before 17c fix 1 see one
 over 256 KB as the Default look.
 
 
+Making rooms
+------------
+Create > Maps lists your worlds (a map is a world). Open one, press New room,
+give it a name and a size, and paint it on the Tiles tab: pick a tile on the
+right, then draw with the Pencil, Rectangle or Fill. Right-click picks up a
+tile from the room. Solid paints invisible walls (red). Drag an edge of the
+room to change its size. Rooms are Tiled maps, so they open in Tiled too.
+
+To make rooms in the Sandbox, duplicate it in Worlds first: built-in worlds
+can only be looked at.
+
+
 If the game crashes
 -------------------
 The error is written to UserData/crash.log. Send that file to .rayiscool.
