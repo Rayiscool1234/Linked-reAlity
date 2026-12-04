@@ -12,6 +12,7 @@ crashlog.install()
 import pygame
 
 import desktop
+import paths   # (18a fix 1: where your data is)
 from audio import AudioManager
 from assets import (LOOK, PORTRAITS, SOURCE_NAMES, VOICE, Checker, character_look,
                     character_portraits, character_voice, find, list_looks, list_voices,
@@ -19,6 +20,7 @@ from assets import (LOOK, PORTRAITS, SOURCE_NAMES, VOICE, Checker, character_loo
 import maplib   # (18a)
 import placelib
 import stamplib   # (18a)
+import userdata   # (18a fix 1: your data in one place for every version)
 from characters import (MAX_BIO, MAX_CHARACTERS, MAX_NAME, OWN, CharacterImportError,
                         check_name, clean_text, export_character, prepare_character_import,
                         delete_character, list_characters, mark_played, new_character,
@@ -300,6 +302,7 @@ players_screen = PlayersScreen(panel, screen_center, font, small_font)   # Pause
 emote_menu = EmoteMenu(panel, screen_center, font, small_font, on_pick=lambda name: play_pose(name),
                        on_form=lambda form: pick_form(form))  # E (17c: and forms)
 chat_settings_menu = Menu(panel, screen_center, min_size=(560, 0))   # Settings > Chat
+data_menu = Menu(panel, screen_center, min_size=(820, 0), spacing=10)   # (18a fix 1) Settings > Your data
 spell_menu = Menu(panel, screen_center, size=(900, None), spacing=10)   # the editor's Spells
 attack_menu = Menu(panel, screen_center, size=(900, None), spacing=10)  # the editor's Attacks
 create_hub = CreateHub(panel, screen_center, font, small_font,   # * Create (16a); enemymenu.py
@@ -339,7 +342,7 @@ world_name_menu = Menu(panel, screen_center, size=(860, None), spacing=12)   # (
 submenus = [join_menu, download_menu, host_menu, settings_menu, pause_menu, worlds_menu, confirm_menu,
             pick_menu, edit_menu, gallery_menu, voice_menu, char_menu, rules_screen.menu,
             portrait_menu, clash_menu, players_screen.menu, emote_menu.menu, chat_settings_menu,
-            spell_menu, attack_menu] + pattern_screen.menus + [create_hub.menu] + enemy_screen.menus \
+            spell_menu, attack_menu, data_menu] + pattern_screen.menus + [create_hub.menu] + enemy_screen.menus \
     + battle_list.menus + map_list.menus + room_list.menus + [live_menu] + item_list.menus + shop_list.menus \
     + [import_where.menu, world_name_menu]
 
@@ -358,12 +361,20 @@ def close_menu():
         m.close()
 
 
+settings_widgets = []   # (18a fix 1) (widget, key): shown again after settings come in from an older version
+
+
+def watch(widget, key):
+    settings_widgets.append((widget, key))
+    return widget
+
+
 def volume_slider(label, key, release_sound=None):
     # Dragging changes the volume live; settings.json is written once, on release
-    return Slider(label, font, settings[key],
-                  on_change=lambda value: set_setting(settings, key, value, save=False),
-                  on_release=lambda _value: save_settings(settings),
-                  release_sound=release_sound)
+    return watch(Slider(label, font, settings[key],
+                        on_change=lambda value: set_setting(settings, key, value, save=False),
+                        on_release=lambda _value: save_settings(settings),
+                        release_sound=release_sound), key)
 
 
 def go_back():
@@ -407,7 +418,7 @@ def go_back():
         answer(False)
     elif players_screen.visible:
         players_screen.back()
-    elif chat_settings_menu.visible:
+    elif chat_settings_menu.visible or data_menu.visible:
         open_menu(settings_menu)
     elif settings_menu.visible and game.state in ("overworld", "battle"):
         if game.settings_from_menu:
@@ -2924,7 +2935,7 @@ def keep_master_setting():
     return True
 
 
-fullscreen_toggle = Toggle("Fullscreen", font, settings["fullscreen"], on_fullscreen_toggled)
+fullscreen_toggle = watch(Toggle("Fullscreen", font, settings["fullscreen"], on_fullscreen_toggled), "fullscreen")
 master_field = TextField(font, 440, 120, placeholder="none (e.g. master.example.com)",
                          on_enter=keep_master_setting)
 master_field.set_text(settings["master_server"])
@@ -2932,9 +2943,10 @@ settings_menu.add(Label("Settings", font))
 settings_menu.add(volume_slider("Master", "master", release_sound="click"), space_before=8)
 settings_menu.add(volume_slider("Music", "music"))
 settings_menu.add(volume_slider("Sound FX", "sfx", release_sound="click"))
-settings_menu.add(Row([Toggle("Mute", font, settings["muted"], on_mute_toggled), fullscreen_toggle],
+settings_menu.add(Row([watch(Toggle("Mute", font, settings["muted"], on_mute_toggled), "muted"), fullscreen_toggle],
                       spacing=40), space_before=8)
 settings_menu.add(Row([Button("Chat", font, (0, 0), lambda: open_menu(chat_settings_menu)),
+                       Button("Your data", font, (0, 0), lambda: open_data_menu()),   # (18a fix 1)
                        Button("Copy my player ID", font, (0, 0), copy_player_id)], spacing=40))
 settings_menu.add(Label("Master server (join codes, online games)", small_font, color=GREY))
 settings_menu.add(master_field)
@@ -2942,19 +2954,33 @@ settings_menu.add(Button("Back", font, center=(0, 0), callback=go_back), space_b
 
 # Settings > Chat
 chat_settings_menu.add(Label("Chat", font))
-chat_settings_menu.add(Toggle("IC as boxes", font, settings["chat_boxes"],
-                              lambda on: set_setting(settings, "chat_boxes", on)), space_before=8)
+chat_settings_menu.add(watch(Toggle("IC as boxes", font, settings["chat_boxes"],
+                                    lambda on: set_setting(settings, "chat_boxes", on)), "chat_boxes"), space_before=8)
 chat_settings_menu.add(Label("Show every IC line as a Deltarune box, not a bubble", small_font, color=GREY))
-chat_settings_menu.add(Toggle("Save chat logs", font, settings["chat_logs"], on_chat_logs_toggled))
+chat_settings_menu.add(watch(Toggle("Save chat logs", font, settings["chat_logs"], on_chat_logs_toggled), "chat_logs"))
 chat_settings_menu.add(Label("A copy of chat in UserData/chatlogs", small_font, color=GREY))
-chat_settings_menu.add(Row([Toggle("Word filter", font, settings["word_filter"], on_word_filter_toggled),
+chat_settings_menu.add(Row([watch(Toggle("Word filter", font, settings["word_filter"], on_word_filter_toggled), "word_filter"),
                             Button("Edit list", font, (0, 0), edit_word_list)], spacing=40))
 chat_settings_menu.add(Label("Words on your list show as **** (only for you)", small_font, color=GREY))
-chat_settings_menu.add(Cycle("Trade requests", font, ["everyone", "nobody"], settings["trade_requests"],
-                             lambda value: set_setting(settings, "trade_requests", value),
-                             {"everyone": "Everyone", "nobody": "Nobody"}))   # (16e)
+chat_settings_menu.add(watch(Cycle("Trade requests", font, ["everyone", "nobody"], settings["trade_requests"],
+                                   lambda value: set_setting(settings, "trade_requests", value),
+                                   {"everyone": "Everyone", "nobody": "Nobody"}), "trade_requests"))   # (16e)
 chat_settings_menu.add(Label("Who may ask you to trade on a server", small_font, color=GREY))
 chat_settings_menu.add(Button("Back", font, (0, 0), go_back), space_before=8)
+
+# (18a fix 1) Settings > Your data: where it's kept, and bringing an older version's in
+data_where = TextBlock(small_font, 760, lines=2, align="center")
+data_words = TextBlock(small_font, 760, lines=2, align="center")
+data_note = TextBlock(small_font, 760, lines=3, align="center")
+data_bring_button = Button("Bring in an older version's data", font, (0, 0), lambda: bring_data_with_dialog())
+data_menu.add(Label("Your data", font))
+data_menu.add(Label("Characters, saves, worlds, settings and your player ID", small_font, color=GREY))
+data_menu.add(data_where, space_before=6)
+data_menu.add(data_words)
+data_menu.add(Button("Open the folder", font, (0, 0), lambda: desktop.open_folder(paths.USER_DIR)), space_before=4)
+data_menu.add(data_bring_button)
+data_menu.add(data_note)
+data_menu.add(Button("Back", font, (0, 0), go_back), space_before=4)
 
 # Pause menu (Escape while in a world)
 pause_menu.add(Label("Paused", font))
@@ -2998,6 +3024,9 @@ def handle_menu_event(evt):
         return
     if evt.type == pygame.DROPFILE and pick_menu.visible:   # a character's .zip
         import_character_from(evt.file)
+        return
+    if evt.type == pygame.DROPFILE and data_menu.visible:   # (18a fix 1) an older version's folder
+        ask_bring_data(evt.file)
         return
     if evt.type == pygame.DROPFILE:  # (17b) anything dragged onto the window: the one Import
         if confirm_menu.visible or clash_menu.visible or import_where.visible or world_name_menu.visible:
@@ -4601,6 +4630,113 @@ def open_settings(from_character_menu):
     open_menu(settings_menu)
 
 
+# --- (18a fix 1) Your data: one folder for every version (paths.py, userdata.py) ---
+
+def open_data_menu(note=None):
+    folder, words = userdata.where()
+    data_where.set_text(str(folder), WHITE)
+    data_words.set_text(words, GREY)
+    on_title = game.state == "menu"
+    data_bring_button.enabled = on_title
+    if note is None:
+        note = ("Pick the older version's game folder (or its UserData folder), or drag it onto this window. "
+                "It's copied: that folder isn't changed." if on_title else
+                "Bringing data in works from the title screen (not while you're in a world).", GREY)
+    text, color = note if isinstance(note, tuple) else (note, GREY)
+    data_note.set_text(text, color)
+    open_menu(data_menu)
+
+
+def bring_data_with_dialog():
+    if not desktop.dialogs_available():
+        open_data_menu(("File dialogs aren't available on this computer: drag the older version's game folder "
+                        "(or its UserData folder) onto this window.", GREY))
+        return
+    was_fullscreen = pygame.display.is_fullscreen()
+    if was_fullscreen:   # (the dialog can open behind a fullscreen game)
+        pygame.display.toggle_fullscreen()
+    try:
+        folder = desktop.pick_folder("Choose the older version's game folder (or its UserData folder)")
+    finally:
+        if was_fullscreen:
+            pygame.display.toggle_fullscreen()
+    if folder is not None:
+        ask_bring_data(folder)
+
+
+def ask_bring_data(folder, fresh=False, name=None):
+    """Ask, then copy an older version's data in (fresh: the first start, so all of it)."""
+    if game.state != "menu":
+        open_data_menu(("Go back to the title screen first, then bring the data in.", ERROR_COLOR))
+        return
+    source = Path(folder)
+    source = source / "UserData" if (source / "UserData").is_dir() else source
+    if not userdata.looks_like_data(source):
+        if fresh:
+            return
+        open_data_menu(("That folder has no Linked Reality data in it (a UserData folder with settings.json "
+                        "or characters).", ERROR_COLOR))
+        return
+    name = name or (source.parent.name if source.name == "UserData" else source.name)
+    if fresh:
+        question = (f"Linked Reality now keeps your characters, saves and worlds in one place that every version "
+                    f"uses. Bring them in from {name}? (That folder isn't changed.)")
+        ask(question, lambda: bring_data(source, True), back_to=False, yes="Bring them in", no="Start fresh")
+    else:
+        question = (f"Bring the characters, saves and worlds from {name} into your data? Nothing you have now is "
+                    "replaced, and that folder isn't changed.")
+        ask(question, lambda: bring_data(source, False), back_to=data_menu, yes="Bring them in", no="Cancel")
+
+
+def bring_data(source, fresh):
+    try:
+        brought = userdata.bring_in(source, fresh)
+    except (ValueError, OSError) as err:
+        toast.show(f"Couldn't bring it in: {err}", ERROR_COLOR)
+        return
+    if fresh:
+        reload_settings()
+        game.identity = None   # (your player ID: the one that came in, when next needed)
+    note = (f"Brought in {brought.copied} file{'s' if brought.copied != 1 else ''}"
+            f" ({brought.characters} character{'s' if brought.characters != 1 else ''}).")
+    if brought.kept:
+        note += f" {brought.kept} already here {'were' if brought.kept != 1 else 'was'} kept as they were."
+    if brought.kept_key:
+        note += " Your player ID stays the one you have here (the older version's is different)."
+    toast.show(note, OK_COLOR)
+    if data_menu.visible:
+        open_data_menu((note, OK_COLOR))
+
+
+def reload_settings():
+    """Settings that came in from an older version: in use now, and shown."""
+    loaded = load_settings()
+    settings.clear()
+    settings.update(loaded)
+    for widget, key in settings_widgets:
+        if isinstance(widget, Slider):
+            widget.value = widget._snap(float(settings[key]))
+        elif hasattr(widget, "set_value"):
+            widget.set_value(settings[key])
+    master_field.set_text(settings["master_server"])
+    if bool(settings["fullscreen"]) != pygame.display.is_fullscreen():
+        pygame.display.toggle_fullscreen()
+        fullscreen_toggle.set_value(pygame.display.is_fullscreen())
+
+
+def offer_older_data():
+    """At start: the first time the shared folder is used, offer an older version's data;
+    and say so when a newer version used this data last."""
+    newer = userdata.note_version(GAME_VERSION)
+    if newer:
+        toast.show(newer, NOTE_COLOR)
+    if not paths.DATA_FRESH:
+        return
+    found = userdata.old_copies()
+    if found:
+        ask_bring_data(found[0].folder, fresh=True, name=found[0].name)
+
+
 char_menu.on_exit = leave_character_menu
 char_menu.on_close = close_menu
 char_menu.on_settings = lambda: open_settings(True)
@@ -4668,6 +4804,9 @@ def handle_overworld_event(evt):
 # A port a crashed game left open on the router is closed again
 if upnp.record_file().exists():
     threading.Thread(target=upnp.cleanup_leftovers, name="upnp", daemon=True).start()
+
+# (18a fix 1) Your data in one place: an older version's to bring in, the first time; a newer one's warning
+offer_older_data()
 
 # --- Main loop ---
 key_repeat = KeyRepeat()   # (17b fix 1: holding Backspace keeps deleting, wherever you type)

@@ -612,7 +612,7 @@ class TextField(Widget):
             self.frames = 0
         elif evt.type == pygame.KEYDOWN:
             if evt.key == pygame.K_BACKSPACE and self.text:
-                if pygame.key.get_mods() & pygame.KMOD_CTRL:
+                if pygame.key.get_mods() & (pygame.KMOD_CTRL | getattr(pygame, "KMOD_META", 0)):   # (18a fix 1: Cmd on a Mac)
                     trimmed = self.text.rstrip()
                     cut = trimmed.rfind(" ") + 1
                     self.text = trimmed[:cut]

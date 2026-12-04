@@ -24,15 +24,25 @@ also flag games made this way by mistake.
 
 Your saves
 ----------
-Everything you make and play is kept in the UserData folder beside
-"Linked Reality.exe" (made the first time you play): your characters, saves,
-worlds, downloads, exports and settings.
+Everything you make and play is kept in one folder that every version of the
+game uses: your characters, saves, worlds, downloads, exports and settings.
+It's %APPDATA%\Linked Reality (paste that into File Explorer's address bar).
+Settings > Your data shows it and opens it.
 
-To update to a new version: unzip the new one, then copy your UserData folder
-into it.
+To update to a new version: unzip the new one and play. Nothing to copy.
 
-Never share UserData/identity.json. It's how servers know you're you: anyone
-with it can play as you. (Copy it yourself to stay "you" on another computer.)
+Coming from a version before 18a fix 1? Those kept everything in a UserData
+folder beside "Linked Reality.exe". The first time you start this one, it
+offers to bring that in, if the old folder is beside this one (in Downloads,
+say). Otherwise use Settings > Your data > Bring in an older version's data.
+The old folder isn't changed.
+
+Rather keep everything beside the game, as before? Make an empty folder named
+UserData beside "Linked Reality.exe": this copy then uses that one.
+
+Never share identity.json from that folder. It's how servers know you're you:
+anyone with it can play as you. (Copy it yourself to stay "you" on another
+computer.)
 
 
 Typing
@@ -79,7 +89,7 @@ can only be looked at.
 
 If the game crashes
 -------------------
-The error is written to UserData/crash.log. Send that file to .rayiscool.
+The error is written to crash.log in that folder. Send that file to .rayiscool.
 
 
 Licences

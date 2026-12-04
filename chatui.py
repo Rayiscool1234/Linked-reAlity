@@ -605,7 +605,7 @@ class ChatInput:
         return False
 
     def _key(self, key):
-        ctrl = pygame.key.get_mods() & pygame.KMOD_CTRL
+        ctrl = pygame.key.get_mods() & (pygame.KMOD_CTRL | getattr(pygame, "KMOD_META", 0))   # (18a fix 1: Cmd on a Mac)
         if key in (pygame.K_RETURN, pygame.K_KP_ENTER):
             text = " ".join(self.text.split())
             if text:

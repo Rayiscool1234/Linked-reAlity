@@ -3,3 +3,6 @@ release/build/
 release/dist/
 release/*.zip
 release/*.zip.part
+
+# (18a fix 1) Your own saves and your private player key (identity.json): never in git
+UserData/

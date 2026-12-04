@@ -62,9 +62,46 @@ pip install pygame          # or: uv sync
 python main.py              # or: uv run main.py
 ```
 
-The first time it starts, the game makes a `UserData/` folder for your settings,
-characters and saves. If the game ever crashes, what happened is written to
-`UserData/crash.log`.
+### Where your data is kept
+
+Your settings, characters, saves, worlds and player ID are kept in **one folder that
+every version of the game uses** (18a fix 1), so a new version finds them with nothing
+to copy:
+
+| System  | Folder                                              |
+|---------|-----------------------------------------------------|
+| Windows | `%APPDATA%\Linked Reality`                           |
+| Mac     | `~/Library/Application Support/Linked Reality`      |
+| Linux   | `~/.local/share/linked-reality`                     |
+
+**Settings > Your data** shows the folder, opens it, and brings in an older version's
+data (pick its game folder or drag it onto the window: nothing you have is replaced).
+The first time a version uses the shared folder, it offers to bring in the newest
+older version it finds beside it. If the game ever crashes, what happened is written to
+`crash.log` in that folder.
+
+To keep a copy's data to itself (two copies on one PC, or a USB stick), make an empty
+`UserData` folder beside it: a copy with one uses that, as before 18a fix 1. Test
+copies always use their own. Never share or commit `identity.json`: it's your private
+key (`UserData/` is in `.gitignore`).
+
+### Playing on a Mac
+
+Download the Mac zip from the repo's **Releases** page: **Apple chip** for M1 and newer,
+**Intel** for older Macs. Unzip it and drag `Linked Reality.app` into Applications.
+The game isn't signed by Apple (that costs money every year), so the first time it
+says it couldn't be checked: click **Done**, then **System Settings > Privacy &
+Security > Open Anyway**, once. After that it opens like any other app. The
+`Read me.txt` in the zip says the same, step by step.
+
+Or, from Terminal (this way the Mac doesn't ask; it works while the repo is public):
+
+```bash
+cd ~/Downloads && curl -LO https://github.com/Rayiscool1234/Linked-reAlity/releases/latest/download/Linked-Reality-Mac-Apple-chip.zip && ditto -x -k Linked-Reality-Mac-Apple-chip.zip . && open .
+```
+
+(For an Intel Mac, change both `Apple-chip` to `Intel`.) Wherever the game says Ctrl,
+Cmd works too.
 
 ### Making a release
 
@@ -79,10 +116,18 @@ python release/build_release.py          # asks, then makes release/Linked Reali
 
 It holds `Linked Reality.exe` with its `_internal` folder, `Assets/`, `Fonts/`, `Worlds/`,
 a `Read me.txt` for players and a `licences/` folder. `UserData/` is never in it: each
-player's game makes its own next to the .exe. The build stops if it finds anything
-private (like `identity.json`) or any of the game's source code in what it made.
+player's game keeps its data in the shared folder above. The build stops if it finds
+anything private (like `identity.json`) or any of the game's source code in what it made.
 Unzip the result somewhere new and play it before sharing it. The font's licence
 (CC BY-NC-SA 3.0) means a release may not be sold.
+
+**Mac versions** are built by GitHub on its own Macs, so you don't need one: on the
+repo's page, **Actions > Build the Mac versions > Run workflow** (tick *Put them on the
+Releases page too* to publish them). A few minutes later there are two zips, Apple
+chip and Intel, at the bottom of that run's page. It runs the same
+`release/build_release.py` (`.github/workflows/build-mac.yml`). It's free on a public
+repo; a private one uses its free monthly minutes. Have someone with a Mac try each
+new one before sharing it.
 
 ## ✦ Controls
 
@@ -303,6 +348,7 @@ look is over 1 MB.
 - [x] Looks: sharing, your own poses, forms and battle poses (17c)
 - [x] Looks: big picture sets, DELTARUNE's picture names, ready pictures and 1 MB looks online (17c fix 1)
 - [x] A map maker: new rooms, painting tiles, layers, invisible walls, tilesets and stamps (Create > Maps, 18a)
+- [x] Your data in one place for every version, Mac versions built by GitHub, and Cmd as Ctrl (18a fix 1)
 - [ ] A sprite maker (18b) and sharing what you make (18c)
 - [ ] Vessels and magic
 
