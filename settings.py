@@ -37,6 +37,7 @@ DEFAULTS = {
     "word_filter": False,  # star out words on UserData/wordfilter.txt in chat (wordfilter.py)
     "trade_requests": "everyone",   # (16e) who may ask you to trade: "everyone" or "nobody"
     "last_import_world": "",       # (17b) the world the one Import put something into last ("world:<id>")
+    "pens": [],                    # (18b) the sprite maker's saved pens: [[size, "square" or "round"], ...]
 }
 
 VOLUME_KEYS = ("master", "music", "sfx")
@@ -150,6 +151,9 @@ def _coerce(key, value):
 
     if key == "trade_requests":
         return value if value in ("everyone", "nobody") else default
+    if key == "pens":   # (18b: a new list each time, so DEFAULTS' own is never changed)
+        from pixellib import clean_pens
+        return clean_pens(value)
     if isinstance(default, str):
         return value if isinstance(value, str) else default
 

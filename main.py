@@ -77,6 +77,8 @@ from world_library import (WorldImportError, cleanup_leftovers, content_hash, de
 from world_library import MAX_WORLD_NAME, check_world_name, duplicate_world, export_world   # (17b)
 from importer import ImportKindError, recognise   # (17b: one Import for everything)
 from lookimport import LookImporter, LookImportError, compose, preset_from_names, read_pictures   # (17b fix 1)
+from lookimport import drop_look_draft, find_look_draft   # (18b)
+import pixeleditor   # (18b) the sprite maker
 from lookshare import LookShareError, export_look, install as install_look, prepare_look_import   # (17c)
 from importmenu import ImportWhere
 import patternlib
@@ -317,6 +319,7 @@ enemy_screen = EnemyScreen(panel, screen_center, font, small_font,   # Create > 
                            on_edit=lambda *args: open_enemy_editor(*args), on_close=lambda: open_create())
 enemy_editor = EnemyEditor(font, small_font)   # the enemy editor; enemyeditor.py
 look_importer = LookImporter(font, small_font)   # (17b fix 1) a character's look from pictures; lookimport.py
+pixeleditor.pens_store = (lambda: settings["pens"], lambda pens: set_setting(settings, "pens", pens))   # (18b)
 battle_list = BattleList(panel, screen_center, font, small_font,   # Create > Battles (16b); enemymenu.py
                          on_edit=lambda *args: open_battle_editor(*args), on_close=lambda: open_create())
 battle_editor = BattleEditor(font, small_font)   # the battle editor; battleeditor.py
@@ -2446,7 +2449,8 @@ edit_look_button = Button("Edit", font, (0, 0), lambda: edit_selected_look())   
 export_look_button = Button("Export", font, (0, 0), lambda: export_selected_look())
 gallery_menu.add(Row([choose_look_button, own_look_button, copy_look_button,
                       Button("Back", font, (0, 0), go_back)], spacing=24))
-gallery_menu.add(Row([Button("Import", font, (0, 0), lambda: import_look_with_dialog()), edit_look_button,
+gallery_menu.add(Row([Button("Import", font, (0, 0), lambda: import_look_with_dialog()),
+                      Button("Draw", font, (0, 0), lambda: draw_new_look()), edit_look_button,   # (18b)
                       export_look_button,
                       Button("Folder", font, (0, 0), lambda: open_asset_folder(
                           USER_SPRITES_DIR, "a look's .png and .json", show_gallery_look)),
@@ -3208,7 +3212,7 @@ def pick_look_source(kind):
         import_anything(path, back=lambda: open_menu(gallery_menu))
 
 
-def open_look_importer(path, back=None, edit=False):
+def open_look_importer(path, back=None, edit=False, editing=None):
     """Open the look importer on a .png, or on a sheet lined up from a .zip or folder of
     PNGs, or (edit: 17c) on one of your looks (path: its .json). Made from the gallery or
     the character editor, the look is then selected in the gallery; from anywhere else,
@@ -3232,7 +3236,7 @@ def open_look_importer(path, back=None, edit=False):
     pick = pick_png if desktop.dialogs_available() else None
     error = look_importer.open(path, on_done=look_import_done, ask=look_ask, sheet=sheet, frame=frame,
                                preset=preset, notes=notes, battle_grid=battle_grid, pick=pick,
-                               look=path if edit else None)
+                               look=path if edit else None, editing=editing)
     if error:
         print(f"[looks] {path}: {error}")
         toast.show(error, ERROR_COLOR)
@@ -3298,7 +3302,53 @@ def edit_selected_look():
     asset = selected_own_look()
     if asset is None:
         return
+    found = find_look_draft(asset.path.stem, asset.path)   # (18b: a drawing not saved)
+    if found is not None:
+        draft, when = found
+        ask(f"You were drawing {asset.path.stem} when the game closed ({time.strftime('%d %b, %H:%M', time.localtime(when))}"
+            "). Open that drawing?", lambda: open_look_importer(draft, edit=True, editing=asset.path.stem),
+            lambda: (drop_look_draft(asset.path.stem), open_look_importer(asset.path, edit=True)),
+            back_to=gallery_menu, yes="Open it", no="Start again", third=("Cancel", None))
+        return
     open_look_importer(asset.path, edit=True)
+
+
+def draw_new_look():
+    """(18b) Draw a look from nothing: a blank sheet, and the sprite maker on walking down."""
+    found = find_look_draft("new")
+    if found is not None:
+        draft, when = found
+        ask(f"You were drawing a look when the game closed ({time.strftime('%d %b, %H:%M', time.localtime(when))}). "
+            "Open that drawing?", lambda: open_look_importer(draft, edit=True, editing="new"),
+            lambda: (drop_look_draft("new"), ask_new_look_size()), back_to=gallery_menu, yes="Open it",
+            no="Start again", third=("Cancel", None))
+        return
+    ask_new_look_size()
+
+
+def ask_new_look_size():
+    ask("Draw a new look: how big is one frame? 20 x 38 is the template's size (like DELTARUNE's Kris); "
+        "32 x 48 has room for more detail.", lambda: start_new_look((20, 38)), lambda: start_new_look((32, 48)),
+        back_to=gallery_menu, yes="20 x 38", no="32 x 48", third=("Cancel", None))
+
+
+def start_new_look(size):
+    w, h = size
+    sheet = pygame.Surface((w * 4, h * 4), pygame.SRCALPHA)   # (room for walking: four frames each way)
+    pick = pick_png if desktop.dialogs_available() else None
+    error = look_importer.open(Path("My Look.png"), on_done=look_import_done, ask=look_ask, sheet=sheet, frame=size,
+                               pick=pick, notes=["Drawn from nothing. Draw fills walking first: Down, then Left, "
+                                                 "Right and Up. Then pick Standing, Battle poses or a pose of "
+                                                 "your own and Draw again."])
+    if error:
+        toast.show(error, ERROR_COLOR)
+        return
+    look_importer.half = look_importer.doubled = False   # (an empty sheet only looks doubled)
+    game.look_from_gallery = gallery_menu.visible or edit_menu.visible
+    game.look_back = close_menu
+    close_menu()
+    game.state = "lookimport"
+    look_importer.draw_frames()
 
 
 def export_selected_look():
@@ -5037,6 +5087,8 @@ if game.state == "rooms" or game.walk_test:
     room_editor.keep_draft()      # (16c: the room editor's, also from Walk around)
 if game.state == "items":
     item_editor.keep_draft()      # (16d: the item editor's and the shop editor's, also from Try it)
+if game.state == "lookimport":
+    look_importer.keep_draft()    # (18b: a look being drawn)
 if game.state in ("shops", "shoptest") and shop_editor.server is None:
     shop_editor.keep_draft()
 leave_online()

@@ -15,17 +15,28 @@ listed first, to move in or remove. Everything is one undo history with the plac
 
 The room is drawn in pieces of 16x16 tiles, each kept until something on it changes, so
 big rooms stay quick.
+
+(18b) Draw, by a picked tile, opens the sprite maker (pixeleditor.py) on the tileset's tiles
+(New adds tiles, making its picture taller); Done saves the picture (and the tileset's
+palette) straight away, for every room of the map. Add tileset > Draw one makes an empty
+tileset to draw on. Closing the window while drawing keeps a draft (UserData/drafts/pixels).
 """
 import bisect
 import os
+import time
 
 import pygame
 
 import desktop
 import maplib
+import pixellib
 import stamplib
+import tiled
+import worldfiles as wf
 from editorkit import DARK, OK, RED, WARN, Hot, held_shift
 from maplib import Brush, MapError
+from paths import USER_DIR
+from pixeleditor import Frame, PixelEditor, Track
 from ui import GREY, WHITE, YELLOW, fit_text
 from worlds import WorldError
 
@@ -42,6 +53,7 @@ TOOLS = (("pencil", "Pencil", pygame.K_b, "Paint with the brush: click, or drag 
 TILE_SIZES = (8, 10, 12, 16, 20, 24, 32, 40, 48, 64)
 WALL_TINT = (255, 60, 60, 70)
 STAMP_BOX = 112
+TILE_DRAFTS = USER_DIR / "drafts" / "pixels"   # (18b) tiles being drawn when the window closed
 
 
 class TilesTab:
@@ -1120,6 +1132,11 @@ class TilesTab:
                          "This tile is a wall wherever it's used, like water (it belongs to the tileset, so it "
                          "counts in every room of the map that uses it).", enabled=not self.doc.read_only,
                          active=value, font=self.tiny)
+            self._button(surface, (self.PANEL.right - 66, y + 2, 60, 28), "Draw", lambda: self.draw_tile(key, local),
+                         "Draw this tile pixel by pixel, or new ones (the sprite maker). It changes the tileset, so "
+                         "every room of this map that uses the tile shows it." if not self.doc.read_only else
+                         "A built-in map: look only. Duplicate the world in Worlds to draw its tiles.",
+                         enabled=not self.doc.read_only, font=self.tiny)
         elif brush is not None:
             text = f"Brush: {brush.w}x{brush.h} tiles" + (f" on {len(brush.parts)} layers" if len(brush.parts) > 1 else "")
             self._text(surface, text, (x, y + 6), WHITE)
@@ -1166,6 +1183,164 @@ class TilesTab:
         self._small_button(surface, bx, y + 4, "Export", self._export_tileset,
                            "Make a .zip of this tileset and its picture (in UserData/exports) to share.",
                            self.doc.tileset(self.palette_key) is not None)
+
+    # --- (18b) Drawing tiles: the sprite maker ---
+
+    def _new_blank_tileset(self):
+        if self.doc.read_only:
+            return
+        size = (self.doc.tile_w, self.doc.tile_h)
+        if max(size) > pixellib.MAX_SIDE:
+            self._flash(f"This map's tiles are {size[0]}x{size[1]}: too big to draw here.", RED)
+            return
+        try:
+            key = maplib.add_blank_tileset(self.doc.root, size[0], size[1], "My tiles")
+        except (MapError, OSError) as err:
+            self._flash(f"Couldn't make one: {err}", RED)
+            return
+        self._tileset_added(key, "Made")
+        self.draw_tile(key, 0)
+
+    def draw_tile(self, key, local):
+        """Open the sprite maker on a tileset, at one of its tiles."""
+        if self.doc.read_only:
+            self._flash("A built-in map: look only. Duplicate the world in Worlds to draw its tiles.", GREY)
+            return
+        ts = self.doc.tileset(key)
+        if ts is None or maplib.is_solid_tileset(key, ts):
+            return
+        if max(ts.tile_w, ts.tile_h) > pixellib.MAX_SIDE:
+            self._flash(f"Its tiles are {ts.tile_w}x{ts.tile_h}: too big to draw here (up to "
+                        f"{pixellib.MAX_SIDE}x{pixellib.MAX_SIDE}).", RED)
+            return
+        try:
+            picture = pygame.image.load(str(ts.image))
+        except (OSError, pygame.error) as err:
+            self._flash(f"Couldn't open its picture ({err}).", RED)
+            return
+        width, height = picture.get_size()
+        raw = _tobytes(picture)
+        frames = []
+        for i in range(ts.tilecount):
+            x, y, w, h = ts.source_rect(i)
+            canvas = pixellib.from_rgba(raw, width, (x, y, w, h)) if x + w <= width and y + h <= height else \
+                pixellib.Canvas(w, h)
+            frames.append(Frame.of(canvas, i))
+        tracks = [Track("tiles", ts.name or key, frames)]
+        self._drawing_tiles = {"key": key, "image": ts.image}
+
+        def go(tracks, index):
+            error = self.pixel.open(f"Drawing tiles: {ts.name or key}", tracks,
+                                    on_done=lambda editor: self._tiles_drawn(editor, key), ask=self.ask,
+                                    current="tiles", index=index, palette=maplib.tileset_palette(self.doc.root, key),
+                                    kind="tile", can_add=not key.startswith("room:"), can_delete=False,
+                                    max_frames=4096, pick_png=getattr(self, "pick_png", None),
+                                    on_cancel=lambda: _drop_tile_draft(self.place, key))
+            if error:
+                self._flash(error, RED)
+        found = _find_tile_draft(self.place, key, ts.image)
+        if found is not None:
+            draft, when = found
+            restored = PixelEditor.tracks_from_draft(draft, lambda ref: isinstance(ref, int) and 0 <= ref < ts.tilecount)
+
+            def resume():
+                if restored is None:
+                    go(tracks, local)
+                    return
+                go(restored, draft.get("index", local))
+                if draft.get("palette"):
+                    self.pixel.palette = pixellib.clean_palette(draft["palette"])
+            self.ask(f"You were drawing these tiles when the game closed ({time.strftime('%d %b, %H:%M', time.localtime(when))}). "
+                     "Open that drawing?", [("Open it", resume), ("Start again", lambda: (_drop_tile_draft(self.place, key),
+                                                                                         go(tracks, local)))])
+            return
+        go(tracks, local)
+
+    def keep_tile_draft(self):
+        drawing = getattr(self, "_drawing_tiles", None)
+        if drawing is None or not self.pixel.dirty:
+            return
+        try:
+            TILE_DRAFTS.mkdir(parents=True, exist_ok=True)
+            wf.write_json(_tile_draft_path(self.place, drawing["key"]), {"saved": time.time(), "draft": self.pixel.draft()})
+        except OSError as err:
+            print(f"[maps] couldn't keep a drawing: {err}")
+
+    def _tiles_drawn(self, editor, key):
+        """Done: the tiles into the tileset's picture (saved now). Returns None or why not."""
+        ts = self.doc.tileset(key)
+        if ts is None:
+            return f"{key} can't be found any more."
+        try:
+            picture = pygame.image.load(str(ts.image))
+        except (OSError, pygame.error) as err:
+            return f"Couldn't open its picture ({err})."
+        width, height = picture.get_size()
+        raw = bytearray(_tobytes(picture))
+        frames = editor.tracks[0].frames
+        count = ts.tilecount
+        added = [f for f in frames if f.ref is None]
+        if added:
+            columns = max(1, ts.columns)
+            total = count + len(added)
+            rows = -(-total // columns)
+            need_w = ts.margin * 2 + columns * ts.tile_w + (columns - 1) * ts.spacing
+            need_h = ts.margin * 2 + rows * ts.tile_h + (rows - 1) * ts.spacing
+            new_w, new_h = max(width, need_w), max(height, need_h)
+            if max(new_w, new_h) > maplib.MAX_TILESET_SIDE:
+                return f"The tileset's picture would be too big ({new_w}x{new_h}): fewer new tiles."
+            if (new_w, new_h) != (width, height):
+                grown = bytearray(new_w * new_h * 4)
+                for y in range(height):
+                    grown[y * new_w * 4:y * new_w * 4 + width * 4] = raw[y * width * 4:(y + 1) * width * 4]
+                raw, width, height = grown, new_w, new_h
+        number = count
+        for frame in frames:
+            local = frame.ref
+            if local is None:
+                local, number = number, number + 1
+                frame.ref = local
+            if frame.changed:
+                x, y, _w, _h = ts.source_rect(local)
+                pixellib.into_rgba(raw, width, frame.canvas, x, y)
+        try:
+            image = pygame.image.frombytes(bytes(raw), (width, height), "RGBA")
+            temp = ts.image.with_name(ts.image.name + ".tmp")
+            with open(temp, "wb") as file:
+                pygame.image.save(image, file, ts.image.name)
+            temp.replace(ts.image)
+            if added:
+                maplib.grow_tileset(self.doc.root, key, number, width, height)
+            if editor.palette_changed:
+                maplib.set_tileset_palette(self.doc.root, key, editor.palette)
+        except (OSError, pygame.error, MapError) as err:
+            return f"Couldn't save the tiles: {err}"
+        _drop_tile_draft(self.place, key)
+        self._tiles_reload(key, ts.image)
+        self._flash(f"Saved the tiles ({ts.name or key}" + (f", {len(added)} new" if added else "") +
+                    "): every room of this map that uses them shows them.", OK)
+        return None
+
+    def _tiles_reload(self, key, image):
+        """The tileset's picture (and maybe its size) changed: everything showing it again."""
+        self.world._images.pop(image, None)
+        for k in [k for k in self.world._tiles if k[0] == image]:
+            self.world._tiles.pop(k, None)
+        for k in [k for k in self.sheets if str(image) in (str(k[0]), str(k[1]) if len(k) > 1 else "")]:
+            self.sheets.pop(k, None)
+        self.brush_images.clear()
+        self.doc.refresh_map_tilesets()
+        for t in self.doc.tilesets:
+            if t.key == key and t.path is not None:
+                try:
+                    fresh = tiled.load_tileset(t.path, self.doc.root)
+                except (tiled.TiledError, OSError, ValueError):
+                    continue
+                fresh.firstgid = t.firstgid
+                t.ts = fresh
+        self.doc._spread_tilesets()
+        self.doc.version += 1
+        self._rebuild_room()
 
     # --- The bar under the room ---
 
@@ -1297,8 +1472,10 @@ class TilesTab:
             path = self._pick_file("Choose a tileset picture (.png)", [("Pictures", "*.png"), ("All files", "*.*")])
             if path is not None:
                 self.start_png_tileset(path)
-        self.ask("Add a tileset to this map from a picture (.png, cut into tiles), or copy one from another map?",
-                 [("A picture", picture), ("Another map", self._other_maps), ("Cancel", None)])
+        self.ask("Add a tileset to this map from a picture (.png, cut into tiles), draw one from nothing, or "
+                 "copy one from another map?",
+                 [("A picture", picture), ("Draw one", self._new_blank_tileset), ("Another map", self._other_maps),
+                  ("Cancel", None)])
 
     def start_png_tileset(self, path):
         """A picture to cut into tiles: the panel asks the tile size and name first."""
@@ -1690,3 +1867,35 @@ def lib_label(thing):
     import placelib
     return placelib.thing_label(thing)
 
+
+
+
+# --- (18b) Helpers for drawing tiles ---
+
+def _tobytes(surface):
+    return (getattr(pygame.image, "tobytes", None) or pygame.image.tostring)(surface, "RGBA")
+
+
+def _tile_draft_path(place, key):
+    return TILE_DRAFTS / f"{place.key.replace(':', '-')}__{key.replace('/', '-').replace(':', '-')}.json"
+
+
+def _find_tile_draft(place, key, image):
+    """(draft, when) of tiles drawn but not saved, newer than the tileset's picture, or None."""
+    raw = wf.read_json(_tile_draft_path(place, key), 64 * 1024 * 1024)
+    if not isinstance(raw, dict) or not isinstance(raw.get("draft"), dict):
+        return None
+    when = raw.get("saved")
+    try:
+        if not isinstance(when, (int, float)) or image.stat().st_mtime >= when:
+            return None
+    except OSError:
+        return None
+    return raw["draft"], when
+
+
+def _drop_tile_draft(place, key):
+    try:
+        _tile_draft_path(place, key).unlink(missing_ok=True)
+    except OSError:
+        pass

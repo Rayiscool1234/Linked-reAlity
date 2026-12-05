@@ -27,6 +27,11 @@ Keys: a tileset is known by its file, relative to the world ("tilesets/sandbox.t
 for one kept inside the room's map, "room:<first tile ID>". A brush cell is (key, tile
 number in that tileset, flip bits), or None for "leave it as it is".
 
+(18b) Tilesets drawn in the sprite maker: add_blank_tileset() makes an empty one to draw
+on, grow_tileset() records tiles added to one (its picture made taller), and a tileset's
+palette is its string property "palette". A room whose tilesets' numbers would overlap
+because one grew gets them spread out again when it's opened (and saved that way).
+
 Room templates: a copy of any room. From the same map it's a full copy (with what's placed
 in it); from another map (or an imported template .zip) its tiles, layers and walls come,
 with the tilesets they use, and the rest (people, doors, spawn points, music) stays behind.
@@ -222,6 +227,7 @@ class MapDoc:
         gids = [layer.gids for layer in tmap.layers if isinstance(layer, tiled.TileLayer)]
         gids.reverse()
         self.layers = self._read(data.get("layers") or [], gids)
+        self._spread_tilesets()
         self.solid = copy.deepcopy(solid) if solid else {}    # key -> {tile: bool}: "always solid" changed here
         self.ops, self.pos = [], 0
         self.base = _next_serial()
@@ -261,6 +267,34 @@ class MapDoc:
             else:
                 out.append(Layer(copy.deepcopy(raw)))
         return out
+
+    def _spread_tilesets(self):
+        """(18b) A tileset that grew (tiles drawn onto it) can reach the next one's first
+        tile ID: move the later ones up, and the tiles that use them."""
+        order = sorted(self.tilesets, key=lambda t: t.firstgid)
+        firsts, news, free = [t.firstgid for t in order], [], 1
+        for t in order:
+            news.append(max(t.firstgid, free))
+            free = news[-1] + t.ts.tilecount
+        if news == firsts:
+            return
+
+        def moved(gid):
+            bare = gid & GID_MASK
+            if not bare:
+                return gid
+            i = next((k for k in range(len(firsts) - 1, -1, -1) if firsts[k] <= bare), -1)
+            if i < 0 or news[i] == firsts[i]:
+                return gid
+            return (bare - firsts[i] + news[i]) | (gid & ~GID_MASK & 0xFFFFFFFF)
+        for layer in self.all_layers():
+            if layer.cells is not None:
+                layer.cells = array.array("I", (moved(g) for g in layer.cells))
+        for _layer, obj in self.objects():
+            if isinstance(obj.get("gid"), int):
+                obj["gid"] = moved(obj["gid"])
+        for t, new in zip(order, news):
+            t.firstgid = t.ts.firstgid = t.entry["firstgid"] = new
 
     # --- What's there ---
 
@@ -1147,6 +1181,52 @@ def add_png_tileset(root, png, tile_w, tile_h, name):
     (folder / f"{final}.png").write_bytes(blob)
     write_text(folder / f"{final}.tsj", dumps(data))
     return f"tilesets/{final}.tsj"
+
+
+def add_blank_tileset(root, tile_w, tile_h, name, columns=8, rows=4):
+    """(18b) An empty tileset to draw on (columns x rows see-through tiles). Returns its key."""
+    if not (1 <= tile_w <= tiled.MAX_TILE_SIZE and 1 <= tile_h <= tiled.MAX_TILE_SIZE):
+        raise MapError(f"Tiles can be 1 to {tiled.MAX_TILE_SIZE} pixels a side.")
+    final = free_tileset_name(root, name)
+    width, height = tile_w * columns, tile_h * rows
+    data = tileset_json(" ".join(str(name).split())[:MAX_NAME] or final, f"{final}.png", width, height, tile_w, tile_h)
+    folder = Path(root) / "tilesets"
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / f"{final}.png").write_bytes(_png(width, height, lambda x, y: (0, 0, 0, 0)))
+    write_text(folder / f"{final}.tsj", dumps(data))
+    return f"tilesets/{final}.tsj"
+
+
+def grow_tileset(root, key, tilecount, width, height):
+    """(18b) Tiles were added to a tileset (its picture is now width x height)."""
+    path = Path(root) / key
+    data = wf.read_json(path, MAX_TSJ_BYTES)
+    if not isinstance(data, dict):
+        raise MapError(f"{key} can't be read.")
+    data["tilecount"], data["imagewidth"], data["imageheight"] = int(tilecount), int(width), int(height)
+    write_text(path, dumps(data))
+
+
+def tileset_palette(root, key):
+    """(18b) The colours saved with a tileset (its "palette" property), or None."""
+    if key.startswith("room:"):
+        return None
+    data = wf.read_json(Path(root) / key, MAX_TSJ_BYTES)
+    for prop in (data.get("properties") or []) if isinstance(data, dict) else []:
+        if isinstance(prop, dict) and prop.get("name") == "palette" and isinstance(prop.get("value"), str):
+            return prop["value"].split()
+    return None
+
+
+def set_tileset_palette(root, key, palette):
+    if key.startswith("room:"):
+        return
+    path = Path(root) / key
+    data = wf.read_json(path, MAX_TSJ_BYTES)
+    if not isinstance(data, dict):
+        raise MapError(f"{key} can't be read.")
+    set_prop(data, "palette", " ".join(palette))
+    write_text(path, dumps(data))
 
 
 def _png(width, height, pixel):

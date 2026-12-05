@@ -62,6 +62,7 @@ import worldfiles as wf
 from editorkit import DARK, HISTORY, OK, RED, WARN, History, Hot, held_ctrl, held_shift
 from formeditor import FormEditor
 from overworld import _object_box
+from pixeleditor import PixelEditor
 from paths import FONTS_DIR, MUSIC_DIR, VOICES_DIR
 from spritelib import SpriteLibrary
 from tiled import ObjectLayer
@@ -233,6 +234,7 @@ class RoomEditor(TilesTab, FormEditor):
         self.model = lib.empty()
         self.place = None
         self.library = SpriteLibrary(font, small)
+        self.pixel = PixelEditor(font, small)   # (18b) Draw on a tile
         self.selected = None
         self.drag = None
         self.areas = []
@@ -350,6 +352,8 @@ class RoomEditor(TilesTab, FormEditor):
         super().keep_draft()
         if (self.visible or self.away) and self.live is None and self.doc is not None and self.doc.dirty:
             maplib.save_draft(self.place, self.room_id, self.doc)   # (18a: the tiles too)
+        if self.pixel.visible:
+            self.keep_tile_draft()   # (18b: tiles being drawn)
 
     # --- The model ---
 
@@ -607,6 +611,9 @@ class RoomEditor(TilesTab, FormEditor):
     # --- Each frame ---
 
     def update(self, dt, keys):
+        if self.pixel.visible:   # (18b)
+            self.pixel.update(dt, keys)
+            return
         if self.library.visible:
             self.library.update(dt, keys)
             return
@@ -623,7 +630,9 @@ class RoomEditor(TilesTab, FormEditor):
         self._hover(dt)
 
     def drop(self, path):
-        if self.library.visible:
+        if self.pixel.visible:   # (18b: a picture to trace)
+            self.pixel.drop(path)
+        elif self.library.visible:
             self.library.drop(path)
         elif self._tiles_on() and self.tiles_drop(path):   # (18a: a picture for a tileset, a stamp's .zip...)
             return
@@ -632,6 +641,9 @@ class RoomEditor(TilesTab, FormEditor):
                         + (" (On the Tiles tab, a PNG becomes a tileset.)" if self.live is None else ""), GREY)
 
     def handle_event(self, evt):
+        if self.pixel.visible:   # (18b)
+            self.pixel.handle_event(evt)
+            return
         if self.library.visible:
             self.library.handle_event(evt)
             return
@@ -888,6 +900,9 @@ class RoomEditor(TilesTab, FormEditor):
     # --- Drawing ---
 
     def draw(self, surface):
+        if self.pixel.visible:   # (18b)
+            self.pixel.draw(surface)
+            return
         if self.library.visible:
             self.library.draw(surface)
             return

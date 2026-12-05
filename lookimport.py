@@ -27,7 +27,12 @@ itself when every pixel comes in 2x2 blocks) shows art drawn doubled at half siz
 background colour (the top-left pixel, or the first one inside the template's guide line)
 can be removed, and the template's magenta guide lines (#ff00ff) always are. (17c fix 1)
 The sheet opens at a size you can read; the wheel scrolls it, Ctrl+wheel or + and -
-zoom.
+zoom. (18b) Draw opens the sprite maker (pixeleditor.py) on what's picked, every facing of
+it: drawn frames go back on the sheet (new ones in empty spots, the sheet growing when
+there are none; battle poses on a grid of their own, twice the frame size, when the look
+has none), and Save makes the look as usual. A look drawn at 2x is drawn at its own size.
+Closing the window with a drawing not saved keeps it as a draft (UserData/drafts/looks),
+offered again by Edit or Draw a look.
 
 Pictures from a .zip or folder: PNGs only, at most MAX_PICTURES, each at most
 MAX_PICTURE_SIDE a side, MAX_UNPACKED bytes in all, and no more together than one sheet
@@ -53,6 +58,7 @@ import json
 import os
 import re
 import sys
+import time
 from array import array
 from collections import Counter
 from dataclasses import dataclass, field
@@ -61,9 +67,11 @@ from pathlib import Path, PurePosixPath
 import pygame
 
 import patternlib
+import pixellib
 from editorkit import DARK, OK, RED, Hot, held_shift, tail
 from importer import GIF
-from paths import SPRITES_DIR, USER_SPRITES_DIR
+from paths import SPRITES_DIR, USER_DIR, USER_SPRITES_DIR
+from pixeleditor import Frame, PixelEditor, Track
 from sheetimport import AREA, MAX_BYTES, MAX_FRAMES, MAX_SIDE, PANEL, TOP, SheetImporter
 from sprites import BATTLE_NAMES, BATTLE_POSES, MAX_FORM_NAME, MAX_FORMS, READY, READY_POSES
 from ui import GREY, WHITE, YELLOW, fit_text, wrap_text
@@ -113,6 +121,7 @@ NOISE = {"frame", "frames", "sprite", "sprites", "png", "pose", "poses", "emote"
          "extra", "extras", "overworld", "normal", "img", "image"}   # (not part of a pose's name)
 WORD_FOLDERS = set(STD_WORDS) | set(BATTLE_WORDS) | NOISE | {"battle", "battles", "form", "forms"}
 DARK_WORLD, LIGHT_WORLD = "Dark World", "Light World"
+LOOK_DRAFTS = USER_DIR / "drafts" / "looks"   # (18b) drawings not saved when the window closed
 
 
 class LookImportError(Exception):
@@ -632,7 +641,7 @@ def read_look(json_path):
     state = {"name": data.get("name") if isinstance(data.get("name"), str) else "", "frames": {}, "settings": {},
              "poses": [], "forms": [], "frame": tuple(data["frame_size"]), "half": data.get("scale") == 0.5,
              "battle_grid": None, "keep": {k: v for k, v in data.items()
-                                           if k in ("hitbox", "origin", "transparent_color")}}
+                                           if k in ("hitbox", "origin", "transparent_color", "palette")}}
     if data.get("scale", 1) not in (1, 0.5):
         raise LookImportError(NOT_GRID)
 
@@ -698,11 +707,17 @@ class LookImporter(SheetImporter):
     SAVE_HELP = "Make the look: it goes in your looks (UserData/sprites), ready to Choose (Ctrl+S)."
     FILES_AT = "UserData/sprites/"
 
+    def __init__(self, font, small):
+        super().__init__(font, small)
+        self.pixel = PixelEditor(font, small)   # (18b) Draw
+        self.drawn = False
+
     def open(self, source, on_done, ask, sheet=None, frame=None, preset=None, notes=(), folder=None,
-             battle_grid=None, look=None, pick=None):
+             battle_grid=None, look=None, pick=None, editing=None):
         """source: the picture (or the .zip or folder the sheet was made from). look: a
         look's .json to edit (17c). pick(): a picture from a file dialog, or None (for
-        "Add a picture"; None: no button). Returns None, or why it can't be used."""
+        "Add a picture"; None: no button). editing: (18b) the look's id when look is a
+        draft of it. Returns None, or why it can't be used."""
         source = Path(source)
         state = None
         if look is not None:
@@ -729,8 +744,12 @@ class LookImporter(SheetImporter):
         self.folder = Path(folder) if folder is not None else USER_SPRITES_DIR
         self.world_root, self.source, self.original = self.folder.parent, source, sheet.copy()
         self.on_done, self.ask, self.pick = on_done, ask, pick
-        self.editing = Path(look).stem if look is not None else None
+        self.editing = editing if editing is not None else Path(look).stem if look is not None else None
+        if self.editing == "new":
+            self.editing = None
         self.keep = state["keep"] if state else {}
+        self.drawn = look is not None and Path(look).parent == LOOK_DRAFTS   # (a draft: not saved yet)
+        self.pixel.close()
         self._find_background()
         self._clean()
         self.frames = {}
@@ -777,6 +796,172 @@ class LookImporter(SheetImporter):
         self._fit(reset=True)
         self.visible = True
         return None
+
+    # --- (18b) Draw: the sprite maker on what's picked ---
+
+    def update(self, dt, keys):
+        if self.pixel.visible:
+            self.pixel.update(dt, keys)
+            return
+        super().update(dt, keys)
+
+    def draw(self, surface):
+        if self.pixel.visible:
+            self.pixel.draw(surface)
+            return
+        super().draw(surface)
+
+    def close(self, made=None):
+        self.pixel.close()
+        drop_look_draft(self.draft_key)   # (made, or left without saving: either way, no draft)
+        super().close(made)
+
+    @property
+    def draft_key(self):
+        return self.editing or "new"
+
+    def keep_draft(self):
+        """The window is closing: a drawing not saved is kept (offered again next time)."""
+        if not self.visible:
+            return
+        if self.pixel.visible:
+            self._apply_drawing(self.pixel, self._drawing)
+        if self.drawn:
+            save_look_draft(self.draft_key, self.image, self.data())
+
+    def _drawing_slots(self):
+        """[(track name, label, slot)] for what's picked: every facing of it."""
+        kind, name = self.group
+        if kind == "battle":
+            return [("right", BATTLE_SHORT[self.pose], slot_key(self.form, "battle", self.pose, "right"))]
+        if kind == "pose" and self._pose(name)["every"]:
+            return [("all", "Every facing", slot_key(NORMAL, "pose", name, "all"))]
+        form = NORMAL if kind == "pose" else self.form
+        return [(f, f.title(), slot_key(form, kind, name, f)) for f in FACINGS]
+
+    def draw_frames(self):
+        """Open the sprite maker on what's picked (every facing of it)."""
+        self._stop_typing()
+        battle = self.on_battle
+        new_grid = None
+        if battle and self.battle in (None, (self.frame_w, self.frame_h, 0, 0)) and \
+                not any(split_slot(s)[1] == "battle" and c for s, c in self.frames.items()):   # (no battle poses yet)
+            limit = pixellib.MAX_SIDE * (2 if self.half else 1)   # (agreed: a battle grid of its own, twice the size)
+            new_grid = (min(limit, self.frame_w * 2), min(limit, self.frame_h * 2))
+        gw, gh = new_grid or self._grid(battle)[:2]
+        size = (gw // 2, gh // 2) if self.half else (gw, gh)
+        if max(size) > pixellib.MAX_SIDE:
+            self._flash(f"These frames are {size[0]}x{size[1]}: too big to draw on here (up to "
+                        f"{pixellib.MAX_SIDE}x{pixellib.MAX_SIDE}).", RED)
+            return
+        raw, width = self._rgba(self.image), self.image.get_width()
+        tracks = []
+        for name, label, slot in self._drawing_slots():
+            frames = []
+            for cell in self.frames.get(slot, []):
+                rect = self._cell_rect(cell, battle)
+                canvas = pixellib.from_rgba(raw, width, (rect.x, rect.y, rect.w, rect.h)) \
+                    if rect.right <= width and rect.bottom <= self.image.get_height() else pixellib.Canvas(rect.w, rect.h)
+                frames.append(Frame.of(canvas.halved() if self.half else canvas, tuple(cell)))
+            tracks.append(Track(name, label, frames))
+        current = self.facing if self.facing in [t.name for t in tracks] else tracks[0].name
+        form, kind, key = self.animation_key
+        what = (BATTLE_SHORT[self.pose] + " (battle)" if battle else self._pose(key)["name"] if kind == "pose"
+                else GROUP_NAMES[key])
+        title = f"Drawing {what}" + (f": {self.form_name}" if self.form != NORMAL and kind != "pose" else "") + \
+            f" ({self.name.strip() or 'your look'})"
+        self._drawing = {"battle": battle, "new_grid": new_grid, "slots": {n: s for n, _l, s in self._drawing_slots()},
+                         "rows": {f: i for i, f in enumerate(FACINGS)} if self.group == ("std", "walk") else {}}
+        note = "Drawn at 2x: you draw at its own size." if self.half else None
+        error = self.pixel.open(title, tracks, on_done=lambda editor: self._apply_drawing(editor, self._drawing),
+                                ask=self.ask, current=current, fps=self._fps_of(form, kind, key),
+                                palette=self.keep.get("palette"), kind="look", max_frames=MAX_FRAMES, note=note,
+                                pick_png=self.pick, size=size)
+        if error:
+            self._flash(error, RED)
+
+    @staticmethod
+    def _rgba(surface):
+        """A picture's pixels as RGBA bytes."""
+        return bytearray(_tobytes(surface))
+
+    def _apply_drawing(self, editor, plan):
+        """Put the drawing on the sheet. Returns None, or why it can't (nothing changes then)."""
+        battle, new_grid = plan["battle"], plan["new_grid"]
+        width, height = self.original.get_size()
+        raw = self._rgba(self.original)
+        clean = self._rgba(self.image)
+        clean_w = self.image.get_width()
+        grid = self._grid(battle)
+        use_new = new_grid is not None and any(f.ref is None for t in editor.tracks for f in t.frames)
+        if use_new:
+            grid = (new_grid[0], new_grid[1], 0, height)   # (below everything on the sheet)
+        ours = set(plan["slots"].values())
+        taken = []
+        for slot, cells in self.frames.items():
+            if slot in ours:
+                continue
+            on_battle = split_slot(slot)[1] == "battle"
+            taken += [self._cell_rect(c, on_battle) for c in cells]
+        for track in editor.tracks:
+            taken += [self._cell_rect(f.ref, battle) for f in track.frames if f.ref is not None]
+        out = {}
+        for track in editor.tracks:
+            if all(f.ref is None and f.canvas.is_empty() for f in track.frames) and not track.removed:
+                continue   # (a facing opened but not drawn: it stays as it was, e.g. right mirroring left)
+            cells = []
+            for frame in track.frames:
+                cell = frame.ref
+                if cell is None:
+                    found = _free_cell(grid, taken, width, height, clean, clean_w, self.image.get_height(),
+                                       plan.get("rows", {}).get(track.name))   # (walking: the template's rows)
+                    if found is None:
+                        gw, gh, gx, gy = grid
+                        rows = max(0, (height - gy) // gh)
+                        new_w, new_h = max(width, gx + gw), gy + (rows + 1) * gh
+                        if max(new_w, new_h) > MAX_SIDE:
+                            return (f"The sheet would be too big ({new_w}x{new_h}; up to {MAX_SIDE} pixels a "
+                                    "side): fewer frames, or smaller ones.")
+                        raw = _grown(raw, width, height, new_w, new_h)
+                        width, height = new_w, new_h
+                        found = (0, rows)
+                    cell = found
+                    taken.append(pygame.Rect(grid[2] + cell[0] * grid[0], grid[3] + cell[1] * grid[1], grid[0], grid[1]))
+                if frame.changed:
+                    canvas = frame.canvas.doubled() if self.half else frame.canvas
+                    gw, gh, gx, gy = grid if frame.ref is None else self._grid(battle)
+                    pixellib.into_rgba(raw, width, self._kept_colours(canvas), gx + cell[0] * gw, gy + cell[1] * gh)
+                cells.append(tuple(cell))
+            out[plan["slots"][track.name]] = cells
+        if use_new:
+            self.battle = grid
+        self.original = pygame.image.frombytes(bytes(raw), (width, height), "RGBA")
+        for slot, cells in out.items():
+            if cells:
+                self.frames[slot] = cells
+            else:
+                self.frames.pop(slot, None)
+        if editor.palette_changed or "palette" in self.keep:
+            self.keep["palette"] = list(editor.palette)
+        self._clean()
+        self.drawn = True
+        self._fit()
+        self._flash("Drawn. Save makes the look (Ctrl+S).", OK)
+        return None
+
+    def _kept_colours(self, canvas):
+        """The drawing, with any pixel the sheet would make see-through (its background
+        colour, the template's magenta) changed by one shade so it stays."""
+        gone = {MAGENTA} | ({tuple(self.background)} if self._remove and self.background else set())
+        out = None
+        data = canvas.data
+        for i in range(0, len(data), 4):
+            if data[i + 3] and (data[i], data[i + 1], data[i + 2]) in gone:
+                if out is None:
+                    out = canvas.copy()
+                g = data[i + 1]
+                out.data[i + 1] = g + 1 if g < 255 else g - 1
+        return out or canvas
 
     # --- What's picked ---
 
@@ -982,7 +1167,9 @@ class LookImporter(SheetImporter):
                     "change it above.)", OK)
 
     def drop(self, path):
-        if Path(path).suffix.lower() == ".png":
+        if self.pixel.visible:   # (18b: a picture to trace)
+            self.pixel.drop(path)
+        elif Path(path).suffix.lower() == ".png":
             self.add_picture(path)
         else:
             self._flash("Finish this look first (Save or Cancel), then drop the next one.", GREY)
@@ -1412,6 +1599,9 @@ class LookImporter(SheetImporter):
     def handle_event(self, evt):
         if not self.visible:
             return
+        if self.pixel.visible:   # (18b)
+            self.pixel.handle_event(evt)
+            return
         if evt.type == getattr(pygame, "MOUSEWHEEL", -1) and self.typing is None:
             pos = pygame.mouse.get_pos()
             up = int(round(getattr(evt, "precise_y", evt.y) or evt.y))
@@ -1679,6 +1869,9 @@ class LookImporter(SheetImporter):
         self._button(surface, (bx + 104, y + 3, 22, 24), "+", lambda: self._fps(1), help)
         self._button(surface, (PANEL.right - 84, y, 76, 30), "Clear", lambda: self.frames.pop(self.current, None),
                      "Take every frame out of what's picked.", enabled=bool(self.frames.get(self.current)))
+        self._button(surface, (PANEL.right - 164, y, 76, 30), "Draw", self.draw_frames,
+                     "Draw what's picked, every facing of it, pixel by pixel (the sprite maker). New frames go "
+                     "in empty spots on the sheet.", active=not any(self.frames.values()))
         y += 36
         tw = self._text(surface, "Drawn at 2x", (x, y + 2), GREY)
         help = ("For art drawn doubled (every pixel a 2x2 block): shows it at half size, like everyone else."
@@ -1862,3 +2055,80 @@ _BATTLE_HELP = {
     "magic_ready": "Held from choosing a spell until it's cast. Optional.",
     "item_ready": "Held from choosing an item until it's used. Optional.",
 }
+
+
+
+# --- (18b) Helpers for Draw ---
+
+def _tobytes(surface):
+    return (getattr(pygame.image, "tobytes", None) or pygame.image.tostring)(surface, "RGBA")
+
+
+def _free_cell(grid, taken, width, height, clean, clean_w, clean_h, row=None):
+    """An empty spot on a grid: not used by any frame, and see-through on the sheet (in that
+    row first, when there's one). None: none."""
+    gw, gh, gx, gy = grid
+    cols, rows = max(0, (width - gx) // gw), max(0, (height - gy) // gh)
+    order = ([row] if row is not None and row < rows else []) + [r for r in range(rows) if r != row]
+    for r in order:
+        for c in range(cols):
+            rect = pygame.Rect(gx + c * gw, gy + r * gh, gw, gh)
+            if any(rect.colliderect(t) for t in taken):
+                continue
+            if rect.right <= clean_w and rect.bottom <= clean_h and \
+                    not pixellib.from_rgba(clean, clean_w, (rect.x, rect.y, gw, gh)).is_empty():
+                continue
+            return (c, r)
+    return None
+
+
+def _grown(raw, width, height, new_w, new_h):
+    out = bytearray(new_w * new_h * 4)
+    for y in range(height):
+        out[y * new_w * 4:y * new_w * 4 + width * 4] = raw[y * width * 4:(y + 1) * width * 4]
+    return out
+
+
+def _draft_paths(key):
+    return LOOK_DRAFTS / f"{key}.json", LOOK_DRAFTS / f"{key}.png"
+
+
+def save_look_draft(key, image, data):
+    """(18b) A look being drawn, kept when the window closes (a look's .json and .png)."""
+    json_path, png_path = _draft_paths(key)
+    try:
+        LOOK_DRAFTS.mkdir(parents=True, exist_ok=True)
+        temp = png_path.with_name(png_path.name + ".tmp")
+        with open(temp, "wb") as file:
+            pygame.image.save(image, file, png_path.name)
+        temp.replace(png_path)
+        temp = json_path.with_name(json_path.name + ".tmp")
+        temp.write_text(json.dumps(dict(data, draft_saved=time.time()), indent=4) + "\n", encoding="utf-8")
+        temp.replace(json_path)
+    except (OSError, pygame.error) as err:
+        print(f"[looks] couldn't keep a draft: {err}")
+
+
+def find_look_draft(key, look_json=None):
+    """(json path, when) of a drawing not saved, newer than the look (look_json), or None."""
+    json_path, png_path = _draft_paths(key)
+    try:
+        when = json.loads(json_path.read_bytes()).get("draft_saved")
+    except (OSError, ValueError, AttributeError):
+        return None
+    if not isinstance(when, (int, float)) or not png_path.is_file():
+        return None
+    try:
+        if look_json is not None and Path(look_json).stat().st_mtime >= when:
+            return None
+    except OSError:
+        pass
+    return json_path, when
+
+
+def drop_look_draft(key):
+    for path in _draft_paths(key):
+        try:
+            path.unlink(missing_ok=True)
+        except OSError:
+            pass

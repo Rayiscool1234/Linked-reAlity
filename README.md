@@ -36,6 +36,7 @@ from other people are safe to play.
 |---|---|
 | 🗺️ **Worlds** | Rooms made in the game or in [Tiled](https://www.mapeditor.org/), warps, NPCs, triggers, music, and scripts with dialogue, choices, flags, items and stats |
 | 🖌️ **Map maker** | Make rooms without Tiled (**Create > Maps**): open a map (one of your worlds), **New room** with a name and a size (empty, or a copy of any room), then paint it on the room editor's **Tiles** tab: layers (one can block the way or be drawn over the player), a tileset palette, Pencil, Rectangle, Fill, Eraser and Pick up (right-click), **Solid** for invisible walls (shown in red), always-solid tiles like water, and dragging an edge to change the room's size. Add tilesets from a picture or another map, keep areas of tiles as **stamps** for any map, and share stamps, tilesets and rooms as `.zip` files. Rooms stay Tiled files, so they open in both |
+| ✏️ **Sprite maker** | Draw looks and tiles pixel by pixel in the game: **Draw** in the Look gallery (a look from nothing) or in the look importer (every facing of what's picked, battle poses too), and **Draw** by a tile in the map maker (or **Add tileset > Draw one**). Pencil, eraser, fill, line, rectangle, colour picker, select and move, mirror drawing, the last frame shown faintly, a picture to trace, frames to copy, zoom, undo, and the animation playing as you draw; pens of any size, square or round, with up to 8 saved; a palette saved with each look or tileset |
 | 🧍 **Characters** | Your own characters with looks, voices, portraits and a bio; progress is saved per character and per world; export a character as a `.zip` to share it |
 | ⚔️ **Battles** | FIGHT, ACT, MAGIC, ITEM, SPARE and DEFEND with a timing bar, TP, spells and mercy; bullet patterns as files, including blue and orange bullets |
 | 🤝 **Together** | Co-op battles (others nearby can ask to join yours) and friendly one-on-one battles between players |
@@ -314,6 +315,43 @@ frame unless you pick others; right is optional (it's left, mirrored), and so is
 The look is saved in `UserData/sprites/`. **Make Own** copies it into the character, so it
 travels with them to servers.
 
+### The sprite maker (18b)
+
+Draw looks and tiles pixel by pixel, without another program.
+
+- **A look from nothing:** **Draw** in the Look gallery asks how big a frame is
+  (**20 x 38**, the template's size, or **32 x 48**), then opens on walking down. Draw down,
+  then press **Left**, **Right** and **Up** for the other facings; **Done** puts the frames
+  on the sheet in the template's rows, and **Save** makes the look as usual.
+- **In the look importer:** pick anything (walking, standing, a pose, a battle pose) and
+  press **Draw** beside Speed: you draw every facing of it, and new frames go in empty spots
+  on the sheet (it grows when there are none). Battle poses get a grid of their own, twice
+  the frame size, the first time. A look drawn at 2x is drawn at its own size.
+- **Tiles:** in a room's **Tiles** tab, pick a tile and press **Draw** beside it. **New**
+  adds tiles (the tileset's picture gets taller), and **Done** saves the tileset straight
+  away, for every room of the map. **Add tileset > Draw one** makes an empty tileset to
+  draw on. Built-in maps are look-only: duplicate the world in **Worlds** first.
+- **Tools:** Pencil (**B**), Eraser (**E**), Fill (**G**), Line (**L**), Rectangle (**R**,
+  hold Shift for a filled one), Picker (**I**; right-click picks a colour with any tool) and
+  Select (**S**: drag a box, then drag it to move it). **M** draws mirrored (left and
+  right, top and bottom, or both), **O** shows the last frame faintly, **H** and **V** flip,
+  and **Choose...** under *Trace a picture* (or a `.png` dropped on the window) puts a
+  picture faintly underneath to draw over.
+- **Pens:** any size from 1 to 32 (**[** and **]**, **Ctrl+wheel**, the bar, or type it),
+  square or round. **Save pen** keeps up to 8 to pick again, in every look and tile;
+  right-click one to forget it.
+- **Colours:** hue, saturation and brightness bars, or type one like `#ff8800`. **+ Add**
+  puts it in the palette, saved with the look or tileset; right-click a colour to take it
+  out.
+- **Frames:** **New**, **Copy** (the same frame again, to change a little) and **Delete**;
+  **Left** and **Right** arrows move between them. **Ctrl+C**, **Ctrl+X** and **Ctrl+V**
+  copy, cut and paste a selection (or the whole frame), also onto another frame. The
+  preview plays the animation (for tiles: the tile repeated, to check its edges).
+- **Undo** (**Ctrl+Z**) and **Redo** (**Ctrl+Y**); the wheel zooms, the middle button or
+  **Space**+drag moves the picture. **Done** (**Ctrl+S** or **Enter**) keeps the drawing,
+  **Cancel** (**Escape**) asks first. Closing the window while drawing keeps a draft, and
+  the game offers it the next time you press **Edit** or **Draw**.
+
 **Sharing looks (17c):** **Export** in the gallery makes a `.zip` (in `UserData/exports`)
 to send; anyone can drop it on the window, or press **Import**, to add it to their looks
 (a `.zip` or folder with a look's `.json` and `.png` works too). **Edit** opens one of
@@ -349,7 +387,8 @@ look is over 1 MB.
 - [x] Looks: big picture sets, DELTARUNE's picture names, ready pictures and 1 MB looks online (17c fix 1)
 - [x] A map maker: new rooms, painting tiles, layers, invisible walls, tilesets and stamps (Create > Maps, 18a)
 - [x] Your data in one place for every version, Mac versions built by GitHub, and Cmd as Ctrl (18a fix 1)
-- [ ] A sprite maker (18b) and sharing what you make (18c)
+- [x] A sprite maker: looks and tiles drawn pixel by pixel (Draw, 18b)
+- [ ] Sharing what you make (18c)
 - [ ] Vessels and magic
 
 ## ✦ Credits
