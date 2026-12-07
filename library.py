@@ -66,6 +66,7 @@ EXTENSIONS = {"look": {".json", ".png"}, "tileset": {".tsj", ".json", ".png"},
               "voice": {".wav", ".ogg", ".json"}, "portraits": {".png", ".json"}, "pattern": {".json", ".png"}}
 SORTS = ("newest", "downloads")
 _HEX64 = re.compile(r"[0-9a-f]{64}")
+_HEX24 = re.compile(r"[0-9a-f]{24}")   # a player ID, as Settings > Copy my player ID gives it
 _ID = re.compile(r"[0-9a-f]{12}")
 _SPACE = re.compile(r"\s+")
 
@@ -187,6 +188,14 @@ def _noun(kind):
             "voice": "a voice", "portraits": "a portrait set", "pattern": "a bullet pattern"}[kind]
 
 
+def player_id_of(key):
+    """The player ID the game shows for a key (identity.player_id: the first 24 of its sha256)."""
+    try:
+        return hashlib.sha256(bytes.fromhex(key)).hexdigest()[:24]
+    except (TypeError, ValueError):
+        return ""
+
+
 def code_of(key):
     """The short code shown after a name, so two people never look the same."""
     return key[:4]
@@ -211,7 +220,8 @@ class Library:
     def __init__(self, settings, base_folder=".", log=print):
         self.settings = dict(DEFAULTS, **(settings or {}))
         self.enabled = bool(settings) and self.settings.get("enabled") is True
-        self.owners = {k for k in self.settings.get("owners") or [] if isinstance(k, str) and _HEX64.fullmatch(k)}
+        self.owners = {k.strip().lower() for k in self.settings.get("owners") or [] if isinstance(k, str)
+                       and (_HEX64.fullmatch(k.strip().lower()) or _HEX24.fullmatch(k.strip().lower()))}
         folder = Path(self.settings.get("folder") or "library")
         self.folder = folder if folder.is_absolute() else Path(base_folder) / folder
         self.log = log
@@ -237,11 +247,16 @@ class Library:
         version = self.settings.get("rules_version")
         return version if type(version) is int else 1
 
+    def is_owner(self, key):
+        """Listed in "owners", by player ID (what the game's Settings > Copy my player ID gives)
+        or by the whole key."""
+        return key in self.owners or player_id_of(key) in self.owners
+
     def welcome(self, key):
         """What the game is told when it says hello."""
         player = self.players.get(key, {})
         return {"rules": self.rules, "rules_version": self.rules_version, "contact": clean_text(self.settings.get("contact"), 120),
-                "agreed": player.get("agreed") == self.rules_version, "owner": key in self.owners,
+                "agreed": player.get("agreed") == self.rules_version, "owner": self.is_owner(key),
                 "stopped": bool(player.get("stopped")), "you": {"name": player.get("name", ""), "code": code_of(key)},
                 "limits": {"item_kb": self._max_item() // 1024, "items": self._max_items(), "per_day": self._per_day()},
                 "kinds": list(KINDS)}
@@ -275,7 +290,7 @@ class Library:
                                         "created", "updated", "version", "based_on")}
         author = item["author"]
         out["author"] = {"name": self.players.get(author, {}).get("name") or item.get("author_name") or "someone",
-                         "code": code_of(author), "owner": author in self.owners}
+                         "code": code_of(author), "owner": self.is_owner(author)}
         out["mine"] = author == key
         out["hash"] = item.get("hash")
         preview = self.folder / "previews" / f"{item['id']}.png"
@@ -311,7 +326,7 @@ class Library:
     def get(self, item_id, key=None):
         """(the item, its .zip bytes); counts a download (not your own)."""
         item = self.find(item_id)
-        if item.get("hidden") and key not in self.owners and key != item["author"]:
+        if item.get("hidden") and not self.is_owner(key) and key != item["author"]:
             raise LibraryError("That's being checked after reports, so it can't be got right now.")
         try:
             blob = (self.folder / "items" / f"{item['id']}.zip").read_bytes()
@@ -495,7 +510,7 @@ class Library:
         self._save_items()
 
     def _owner(self, key):
-        if key not in self.owners:
+        if not self.is_owner(key):
             raise LibraryError("Only this server's owner can do that.")
 
     def reports(self, key):
