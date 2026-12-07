@@ -40,6 +40,7 @@ from other people are safe to play.
 | 🧍 **Characters** | Your own characters with looks, voices, portraits and a bio; progress is saved per character and per world; export a character as a `.zip` to share it. Your looks, voices and portrait sets have a place of their own in **Create** too (18c) |
 | 📚 **Library** | Share looks, tilesets, stamps, room templates, voices and portrait sets with everyone on your master server, and get what others shared (**Create > Library**, or **Library** in the Look gallery, the voice list and a room's Tiles tab): search, newest or most downloaded, previews, Update when there's a newer version, credit to whoever made it, reports, and tools for the server's owner (18c) |
 | ⚔️ **Battles** | FIGHT, ACT, MAGIC, ITEM, SPARE and DEFEND with a timing bar, TP, spells and mercy; bullet patterns as files, including blue and orange bullets |
+| ❤️ **The SOUL** | Your SOUL in one of seven colours or your own (**SOUL** in the character editor). Attacks can put it in a state: blue (gravity and jumping), green (a shield), yellow (shooting), magenta (lines), orange (can't stop) or cyan (hops), shown by its outline, with platforms and switches in the box (19a) |
 | 🤝 **Together** | Co-op battles (others nearby can ask to join yours) and friendly one-on-one battles between players |
 | 🎨 **Pattern editor** | Make bullet patterns in the game: a timeline, a live preview, test them with your own heart, fairness warnings; use them as your own attacks |
 | 👾 **Enemy and battle editors** | Make a world's enemies (**Create > Enemies**): stats, looks (import a sprite sheet), attacks, words, ACTs with effects, item drops, sounds and music, balance warnings. Put them in battles (**Create > Battles**) with allies, a background, music and their own rules. Fight either straight away |
@@ -255,6 +256,7 @@ Every format is explained at the top of the file that reads it:
 | Making a release, and crash reports | [`release/build_release.py`](release/build_release.py), [`crashlog.py`](crashlog.py) |
 | Enemies and battles | [`battle.py`](battle.py) |
 | Bullet patterns | [`patterns.py`](patterns.py) |
+| The SOUL's colours and states, platforms and switches | [`soulstates.py`](soulstates.py), [`bullets.py`](bullets.py) |
 | Sprites and animations | [`sprites.py`](sprites.py) |
 | Character looks from pictures (the look importer) | [`lookimport.py`](lookimport.py) |
 | Sharing finished looks (Import, Export) | [`lookshare.py`](lookshare.py) |
@@ -412,11 +414,55 @@ you get straight into that map). It uses the master server set in **Settings**.
 - **Mine:** what you shared, how often it was got, **Update** and **Delete**. Something an
   owner removed shows why for a while.
 - **Report** asks why. Something three players report is hidden until an owner looks.
+- **Patterns (19a):** bullet patterns can be shared too (the **Patterns** tab, or **Library** in
+  Create > Patterns). Get asks whether it goes into your patterns or one of your worlds.
 - **Owners** (player IDs listed in the server's `services.json`) get a **Reports** tab:
   **Remove** (with a reason), **Put back**, and stopping or letting someone upload.
 
 The server keeps only your player ID, the name you give and when you shared. Deleting
 something takes it out of the library; people who already got it keep their copy.
+
+### The SOUL (19a)
+
+**SOUL** in the character editor picks your SOUL's colour: red, orange, yellow, green, cyan,
+blue or magenta, or **Custom** (hue, colour and light bars; its code, like `#3fc8e0`, can be
+typed in by others). A small box lets you try it. The colour is yours: it changes nothing in
+a battle (abilities by colour come in 19b). Others see it in co-op and friendly battles.
+
+An attack can put the SOUL in a **state** for the whole attack. The outline shows which (red
+while it's free), and a line above the box says what it does (**Settings > SOUL hints** turns
+that off):
+
+| State | What it does | Keys |
+|---|---|---|
+| Red | Free | The arrows |
+| Blue | Gravity pulls you (down, up, left or right) | Jump away from it; hold for higher |
+| Green | You can't move; a shield blocks bullets | The arrows turn the shield |
+| Yellow | You shoot; some bullets break | Z shoots |
+| Magenta | You move only along lines that fill the box | Along them, and across to the next |
+| Orange | You never stop (you bounce off walls) | The arrows change direction |
+| Cyan | One short hop per key press | Each press |
+
+In the **pattern editor**, with no spawner picked, the panel sets the pattern's **SOUL**
+state and which way it **Pulls**. Drag the heart to where the SOUL starts: Test and battles
+start it there (**Reset** puts it back in the middle). A spawner's **Makes** can be
+**Platforms** or **Switches** instead of bullets:
+
+- **Platforms** count only in the blue state. You land on them from above and jump up
+  through them. Green carries you, red slides out from under you, blue is a jump pad,
+  orange falls once you land, cyan holds you still a moment, magenta is sticky (no jumping),
+  and yellow only holds you while it's on (a time in the timeline, or a switch).
+- **Switches** turn the yellow platforms on and off: touch one, or shoot it while yellow.
+- Bullets can be **arrows** (for green's shield) and can **break after** a number of yellow's
+  shots.
+
+When enemies attacking together would set different states, the SOUL is just red that turn,
+and the battle editor warns about it. A pattern that uses states or platforms is saved as
+format 2, so older games say it needs a newer version instead of playing it wrong.
+
+**Servers:** the Rules screen's battles tab has **SOUL states between players** (off: friendly
+battles stay red) and **Keep SOUL colours** (each player keeps the colour they first joined
+with).
 
 ## ✦ Roadmap
 
@@ -443,7 +489,8 @@ something takes it out of the library; people who already got it keep their copy
 - [x] Your data in one place for every version, Mac versions built by GitHub, and Cmd as Ctrl (18a fix 1)
 - [x] A sprite maker: looks and tiles drawn pixel by pixel (Draw, 18b)
 - [x] Sharing what you make: a library on the master server, and looks, voices and portrait sets in Create (18c)
-- [ ] Vessels and magic
+- [x] The SOUL: your colour, seven states, platforms and switches, and patterns in the library (19a)
+- [ ] Abilities and magic by race (19b), and the vessel maker (19c)
 
 ## ✦ Credits
 

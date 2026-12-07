@@ -35,9 +35,9 @@ import zipfile
 import zlib
 from pathlib import Path, PurePosixPath
 
-KINDS = ("look", "tileset", "stamp", "room", "voice", "portraits")
+KINDS = ("look", "tileset", "stamp", "room", "voice", "portraits", "pattern")   # (19a: patterns)
 NAMES = {"look": "Looks", "tileset": "Tilesets", "stamp": "Stamps", "room": "Rooms", "voice": "Voices",
-         "portraits": "Portraits"}
+         "portraits": "Portraits", "pattern": "Patterns"}
 LABEL = ".linked-reality.json"
 DEFAULT_RULES = [
     "Only share art you made yourself, or have permission to share.",
@@ -63,7 +63,7 @@ MAX_SIDE = 4096
 UPLOAD_LIFE = 120.0            # seconds to send an upload's pieces
 EXTENSIONS = {"look": {".json", ".png"}, "tileset": {".tsj", ".json", ".png"},
               "stamp": {".json", ".tsj", ".png"}, "room": {".tmj", ".tsj", ".png", ".json"},
-              "voice": {".wav", ".ogg", ".json"}, "portraits": {".png", ".json"}}
+              "voice": {".wav", ".ogg", ".json"}, "portraits": {".png", ".json"}, "pattern": {".json", ".png"}}
 SORTS = ("newest", "downloads")
 _HEX64 = re.compile(r"[0-9a-f]{64}")
 _ID = re.compile(r"[0-9a-f]{12}")
@@ -147,6 +147,8 @@ def check_item(kind, blob, max_bytes=1024 * 1024):
         raise LibraryError("A portrait set is 1 to 32 faces (.png).")
     if kind == "tileset" and not counts.get(".png"):
         raise LibraryError("A tileset needs its picture.")
+    if kind == "pattern" and (counts.get(".json") != 1 or counts.get(".png", 0) > 32):
+        raise LibraryError("A pattern is one .json (and the bullet pictures it uses).")
     return content_hash(blob)
 
 
@@ -182,7 +184,7 @@ def check_preview(data):
 
 def _noun(kind):
     return {"look": "a look", "tileset": "a tileset", "stamp": "a stamp", "room": "a room template",
-            "voice": "a voice", "portraits": "a portrait set"}[kind]
+            "voice": "a voice", "portraits": "a portrait set", "pattern": "a bullet pattern"}[kind]
 
 
 def code_of(key):

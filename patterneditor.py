@@ -12,7 +12,10 @@ The screen: a top bar (name, length, box size, who a hit hurts; Undo, Redo, Test
 Back), the bullet box at its real size (top left), the selected spawner's settings
 (right), and a timeline along the bottom with a row per spawner. The box shows the attack
 at the timeline's marker, played at strength 1 with the heart standing still (drag it to
-see how aimed bullets react). Space tests it for real, with your heart.
+see how aimed bullets react; 19a: where it's left is where the SOUL starts, in tests and
+battles). Space tests it for real, with your heart. (19a) With no spawner picked, the panel
+sets the SOUL's state, which way it pulls, and Reset puts the start back in the middle; a
+spawner can make platforms and switches instead of bullets.
 
 Everything you change is kept in `model`, the pattern's JSON as patterns.py reads it;
 patternlib.py saves it (leaving out what's the default).
@@ -24,13 +27,15 @@ import time
 
 import pygame
 
-from battlescreen import _heart, _move
-from bullets import EDGE_OUT, HIT_SCALE, SOUL_RADIUS, STEP, Wave
+from battlescreen import _fire, _heart, _move
+import souldraw   # (19a)
+from bullets import EDGE_OUT, HIT_SCALE, SOUL_RADIUS, STEP, WALL, Wave
+from soulstates import DIRECTIONS, STATES, TRAITS
 from editorkit import EditorParts, Hot, clamp, held_shift, num, show, snap, tail
 from patternlib import (DEFAULTS, LATE, analyse, check_name, clean, color_value, drop_draft, save_draft,
                         save_pattern)
-from patterns import (BOX_MAX, BOX_MIN, COLORS, KINDS, MAX_NAME, MAX_SPAWNER_NAME, MAX_SPAWNERS, ORIGINS,
-                      parse_pattern)
+from patterns import (BOX_MAX, BOX_MIN, COLORS, KINDS, MAKES, MAX_HP, MAX_NAME, MAX_SPAWNER_NAME, MAX_SPAWNERS,
+                      ORIGINS, PLATFORMS, SHAPES, parse_pattern)
 from paths import FONTS_DIR
 from ui import GREY, HOVER_BG, WHITE, YELLOW, fit_text, play_sound, wrap_text
 
@@ -68,6 +73,14 @@ ORIGIN_NAMES = {"top": "Top", "bottom": "Bottom", "left": "Left", "right": "Righ
 AIM_NAMES = {None: "Default", "soul": "The heart", "center": "The middle", "random": "Random", "angle": "An angle"}
 KIND_NAMES = {"normal": "Normal", "blue": "Blue", "orange": "Orange"}
 TARGET_NAMES = {"one": "one", "all": "everyone"}
+STATE_NAMES = {"red": "Red (free)", "blue": "Blue (gravity)", "green": "Green (shield)", "yellow": "Yellow (shoots)",
+               "magenta": "Magenta (lines)", "orange": "Orange (can't stop)", "cyan": "Cyan (hops)"}   # (19a)
+DIRECTION_NAMES = {"down": "Down", "up": "Up", "left": "Left", "right": "Right"}
+MAKES_NAMES = {"bullet": "Bullets", "platform": "Platforms", "switch": "Switches"}
+PLATFORM_NAMES = {"green": "Green (carries you)", "red": "Red (slides away)", "blue": "Blue (jump pad)",
+                  "orange": "Orange (falls)", "cyan": "Cyan (holds you)", "magenta": "Magenta (sticky)",
+                  "yellow": "Yellow (switched)"}
+SHAPE_NAMES = {"ball": "Ball", "arrow": "Arrow"}
 EDGES = ("top", "bottom", "left", "right")
 
 # Numbers: label, lowest, highest, step, can be "random between", word for "not set", whole numbers, help
@@ -112,6 +125,12 @@ NUMBERS = {
              "A bullet's radius in pixels. Bullets hit a little inside what's drawn, so near misses feel fair."),
     "strength": ("Strength", 0.3, 4, 0.1, False, None, False,
                  "How strong the enemy is: faster bullets, more often. 1 is normal; changing it starts again."),
+    "width": ("Length", 20, 300, 5, False, None, False, "How long the platform is, in pixels (19a)."),
+    "on_from": ("On from", 0, 20, SNAP_TIME, False, "never", False,
+                "When the yellow platform comes on (switches turn it on and off too). 'never': only switches do."),
+    "on_until": ("On until", 0, 20, SNAP_TIME, False, "the end", False, "When the yellow platform goes off again."),
+    "hp": ("Breaks after", 0, MAX_HP, 1, False, None, True,
+           "Shots a yellow SOUL needs to break this bullet (0: it can't be shot)."),
 }
 CHOICES = {
     "from": ("From", "Where bullets appear: just outside an edge, at a point in the box, in a ring round the "
@@ -124,6 +143,15 @@ CHOICES = {
     "image": ("Image", "A picture from the world's bullets/ folder, drawn twice its size. It still hits as a "
                        "circle of its size."),
     "target": ("Hits", "Who a hit hurts: one member of the party at random, or everyone standing."),
+    "state": ("SOUL", "The SOUL's state for the whole attack (19a). Red is free; blue falls and jumps; green turns a "
+                      "shield; yellow shoots (Z); magenta moves along lines; orange can't stop; cyan hops. The "
+                      "outline shows it."),
+    "direction": ("Pulls", "Which way: blue's gravity pulls, magenta's lines run (across for down and up), and "
+                           "yellow shoots (away from it)."),
+    "makes": ("Makes", "What this spawner makes: bullets, platforms (to stand on in the blue state) or switches "
+                       "(touch or shoot them to turn the yellow platforms on and off)."),
+    "platform": ("Platform", "What the platform does when you stand on it."),
+    "shape": ("Shape", "A ball, or an arrow pointing the way it goes (for green's shield)."),
 }
 TOGGLES = {
     "line": ("In a line", "Spread the bullets evenly along the edge, instead of at random spots."),
@@ -164,7 +192,6 @@ class PatternEditor(EditorParts):
         self.panel_scroll = 0
         self.row_top = 0
         self.seed = 1
-        self.heart = (0.0, 0.0)          # where the heart stands, from the box's middle
         self.scrub = 0.0
         self.fitted = True
         self.pps, self.t0 = 1.0, 0.0     # pixels a second, the time at the timeline's left
@@ -386,7 +413,7 @@ class PatternEditor(EditorParts):
                 return self.model.get("box", [280, 200])[0]
             if key == "box_h":
                 return self.model.get("box", [280, 200])[1]
-            return self.model.get(key, {"duration": 6, "target": "one"}.get(key))
+            return self.model.get(key, {"duration": 6, "target": "one", "state": "red", "direction": "down"}.get(key))
         if where == "t":
             return getattr(self, key)
         spawner = self.spawner
@@ -407,10 +434,16 @@ class PatternEditor(EditorParts):
                 box = list(self.model.get("box", [280, 200]))
                 box[0 if key == "box_w" else 1] = int(value)
                 self.model["box"] = box
+            elif key in ("state", "direction") and value == {"state": "red", "direction": "down"}[key]:
+                self.model.pop(key, None)   # (19a: the usual, left out)
             else:
                 self.model[key] = value
         else:
             spawner = self.spawner
+            if key == "makes":   # (19a) start a platform or switch from sensible settings
+                self._make(spawner, value)
+                self._changed(commit)
+                return
             if key == "aim_mode":
                 if value == "angle":
                     if not isinstance(spawner.get("aim"), (int, float, list)):
@@ -441,7 +474,8 @@ class PatternEditor(EditorParts):
         value = self._get(address)
         none_word, whole = spec[5], spec[6]
         if value is None:   # "once", "no limit", "auto": start from a sensible number
-            start = {"every": 0.5, "times": 1, "until": max(0.0, self._get(("p", "duration")) - LATE)}.get(address[1], 0.5)
+            start = {"every": 0.5, "times": 1, "until": max(0.0, self._get(("p", "duration")) - LATE), "on_from": 1.0,
+                     "on_until": max(0.0, self._get(("p", "duration")) - 1)}.get(address[1], 0.5)
             self._set(address, _num(start, whole))
             return
         if isinstance(value, list):
@@ -456,6 +490,28 @@ class PatternEditor(EditorParts):
             self._set(address, None)
             return
         self._set(address, _num(_clamp(new, low, high), whole))
+
+    def _make(self, spawner, makes):
+        """(19a) A spawner becomes a bullet, platform or switch maker, with settings that suit it."""
+        for key in ("size", "kind", "color", "image", "shape", "hp", "platform", "width", "on_from", "on_until",
+                    "count", "line", "gap", "spread", "jitter"):
+            spawner.pop(key, None)
+        if makes == "bullet":
+            spawner.pop("makes", None)
+            spawner.update(speed=150, size=6, every=spawner.get("every") or 0.5)
+            spawner.pop("life", None)
+            return
+        spawner["makes"] = makes
+        spawner.update({"speed": 0, "life": 20})
+        spawner.pop("every", None)
+        spawner.pop("times", None)
+        spawner.pop("until", None)
+        spawner.pop("aim", None)
+        spawner["from"] = "point"   # (in the box, where you can stand on it or touch it)
+        spawner["x"] = spawner.get("x") if isinstance(spawner.get("x"), (int, float)) else 0.5
+        spawner["y"] = spawner.get("y") if isinstance(spawner.get("y"), (int, float)) else 0.7
+        if makes == "platform":
+            spawner.update(platform="green", width=60)
 
     def _cycle_mode(self, address):
         """The ~ switch: one value, random between two, or (where there is one) its 'not set' word."""
@@ -576,7 +632,7 @@ class PatternEditor(EditorParts):
         now = time.time()
         if self.testing and self.test and not self.test["done"]:
             wave = self.test["wave"]
-            hits, grazes = wave.update(dt, _move(keys))
+            hits, grazes = wave.update(dt, _move(keys), _fire(keys))
             self.test["hits"] += len(hits)
             self.test["grazes"] += grazes
             if self.invincible:
@@ -627,11 +683,7 @@ class PatternEditor(EditorParts):
         if self.pattern is None:
             return None
         wave = Wave([(self.pattern, 1.0, None)], seed=self.seed, center=BOX_CENTER)
-        wave.ghost = True
-        left, top, width, height = wave.box
-        hx, hy = self.heart
-        wave.soul.x = min(max(BOX_CENTER[0] + hx, left + 8), left + width - 8)
-        wave.soul.y = min(max(BOX_CENTER[1] + hy, top + 8), top + height - 8)
+        wave.ghost = True   # (19a: the SOUL starts where the pattern says, and stays there)
         self.snaps = {0: (0.0, wave.snapshot())}
         return wave
 
@@ -812,11 +864,24 @@ class PatternEditor(EditorParts):
         width, height = self._get(("p", "box_w")), self._get(("p", "box_h"))
         return pygame.Rect(round(BOX_CENTER[0] - width / 2), round(BOX_CENTER[1] - height / 2), width, height)
 
+    @property
+    def heart(self):
+        """Where the heart stands, from the box's middle (19a: the pattern's "start")."""
+        box = self._box()
+        sx, sy = self.model.get("start") or (0.5, 0.5)
+        return ((sx - 0.5) * box.width, (sy - 0.5) * box.height)
+
     def _heart_pos(self):
         box = self._box()
         hx, hy = self.heart
-        return (min(max(BOX_CENTER[0] + hx, box.left + 8), box.right - 8),
-                min(max(BOX_CENTER[1] + hy, box.top + 8), box.bottom - 8))
+        return (min(max(BOX_CENTER[0] + hx, box.left + WALL), box.right - WALL),
+                min(max(BOX_CENTER[1] + hy, box.top + WALL), box.bottom - WALL))
+
+    def reset_start(self):
+        """(19a) The SOUL starts in the middle again."""
+        if "start" in self.model:
+            del self.model["start"]
+            self._changed()
 
     def _handles(self):
         box = self._box()
@@ -975,9 +1040,12 @@ class PatternEditor(EditorParts):
             sx, sy = drag["start"]
             fx, fy = drag["from"]
             box = self._box()
-            self.heart = (_clamp(fx + mx - sx, -box.width / 2 + 8, box.width / 2 - 8),
-                          _clamp(fy + my - sy, -box.height / 2 + 8, box.height / 2 - 8))
-            self.sim = None
+            hx = _clamp(fx + mx - sx, -box.width / 2 + WALL, box.width / 2 - WALL)
+            hy = _clamp(fy + my - sy, -box.height / 2 + WALL, box.height / 2 - WALL)
+            self.model["start"] = [round(0.5 + hx / box.width, 3), round(0.5 + hy / box.height, 3)]   # (19a: saved)
+            if self.model["start"] == [0.5, 0.5]:
+                del self.model["start"]
+            self._changed(commit=False)
             return
         if what == "resize":
             box = list(self.model.get("box", [280, 200]))
@@ -1030,7 +1098,7 @@ class PatternEditor(EditorParts):
 
     def _drop(self):
         drag, self.drag = self.drag, None
-        if drag["what"] in ("scrub", "heart"):
+        if drag["what"] == "scrub":
             return
         if drag["what"] == "strength":
             if self.testing:
@@ -1217,6 +1285,7 @@ class PatternEditor(EditorParts):
         wave = self.test["wave"] if self.testing and self.test else self.sim
         pygame.draw.rect(surface, WHITE, box.inflate(8, 8), width=4)
         if wave is not None:
+            souldraw.draw_under(surface, wave)   # (19a)
             for b in wave.bullets:
                 x, y = round(b.x), round(b.y)
                 inside = box.left - b.r <= b.x <= box.right + b.r and box.top - b.r <= b.y <= box.bottom + b.r
@@ -1225,27 +1294,26 @@ class PatternEditor(EditorParts):
                         continue
                     pygame.draw.circle(surface, OUTSIDE, (x, y), max(2, round(b.r)), width=1)
                     continue
-                image = self._image(b.image) if b.image else None
-                if image is not None:
-                    surface.blit(image, image.get_rect(center=(x, y)))
-                else:
-                    pygame.draw.circle(surface, b.color, (x, y), round(b.r))
+                souldraw.draw_bullet(surface, b, self._image(b.image) if b.image else None)
                 if self.show_hits:
                     pygame.draw.circle(surface, YELLOW, (x, y), max(1, round(b.r * HIT_SCALE)), width=1)
         if self.testing and self.test:
             soul = self.test["wave"].soul
-            if soul.invincible <= 0 or int(soul.invincible * 12) % 2 == 0:
-                _heart(surface, round(soul.x) - 7, round(soul.y) - 7)
+            souldraw.draw_over(surface, self.test["wave"])   # (19a)
+            souldraw.draw_hint(surface, self.tiny, self.test["wave"], self.test["wave"].time)
             if self.show_hits:
                 pygame.draw.circle(surface, YELLOW, (round(soul.x), round(soul.y)), SOUL_RADIUS, width=1)
             return
         self._draw_markers(surface, box)
-        hx, hy = self._heart_pos()
-        _heart(surface, round(hx) - 7, round(hy) - 7)
+        hx, hy = (self.sim.soul.x, self.sim.soul.y) if self.sim is not None else self._heart_pos()
+        state = self._get(("p", "state"))
+        souldraw.draw_soul(surface, hx, hy, "red", outline=state, flip=state == "yellow"
+                           and self._get(("p", "direction")) == "down")
         if self.show_hits:
             pygame.draw.circle(surface, YELLOW, (round(hx), round(hy)), SOUL_RADIUS, width=1)
         self.hot.append(Hot((hx - 11, hy - 11, 22, 22), None,
-                            "Your heart. Drag it to see how bullets aimed at it react (it stands still here)."))
+                            "Your heart. Drag it to where the SOUL starts (in tests and battles too), and to see how "
+                            "bullets aimed at it react (it stands still here)."))
         mouse = pygame.mouse.get_pos()
         for kind, rect in self._handles().items():
             surface.fill(YELLOW if rect.collidepoint(mouse) or (self.drag or {}).get("axis") == kind
@@ -1400,7 +1468,11 @@ class PatternEditor(EditorParts):
         origin = spawner.get("from", "top")
         count = spawner.get("count", 1)
         line = bool(spawner.get("line"))
-        rows = [("choice", "from", list(ORIGINS), ORIGIN_NAMES)]
+        makes = spawner.get("makes", "bullet")
+        rows = [("choice", "makes", list(MAKES), MAKES_NAMES)]   # (19a)
+        if makes != "bullet":
+            return rows + self._thing_rows(spawner, makes)
+        rows.append(("choice", "from", list(ORIGINS), ORIGIN_NAMES))
         if origin in ("top", "bottom", "point") and not line:
             rows.append(("number", "x"))
         if origin in ("left", "right", "point") and not line:
@@ -1435,6 +1507,9 @@ class PatternEditor(EditorParts):
                 colors.append(current)
             rows.append(("choice", "color", colors, {c: c.title() if not c.startswith("#") else c for c in colors}))
         rows.append(("number", "size"))
+        rows.append(("choice", "shape", list(SHAPES), SHAPE_NAMES))   # (19a)
+        if self._get(("p", "state")) == "yellow" or spawner.get("hp"):
+            rows.append(("number", "hp"))
         rows.append(("more",))
         if self.more:
             rows += [("number", "accel"), ("number", "jitter"), ("toggle", "bounce"), ("number", "life")]
@@ -1449,6 +1524,36 @@ class PatternEditor(EditorParts):
         for text in warnings:
             lines = wrap_text(self.tiny, "! " + text, PANEL.width - 24)
             rows.append(("text", "\n".join(lines), WARN, 6 + 18 * len(lines)))
+        return rows
+
+    def _thing_rows(self, spawner, makes):
+        """(19a) A platform's or switch's settings: where, which way and how fast it moves, when."""
+        origin = spawner.get("from", "point")
+        rows = [("choice", "from", ["point"] + list(EDGES), ORIGIN_NAMES)]
+        if origin in ("top", "bottom", "point"):
+            rows.append(("number", "x"))
+        if origin in ("left", "right", "point"):
+            rows.append(("number", "y"))
+        if makes == "platform":
+            rows.append(("choice", "platform", list(PLATFORMS), PLATFORM_NAMES))
+            rows.append(("number", "width"))
+            if spawner.get("platform", "green") == "yellow":
+                rows += [("number", "on_from"), ("number", "on_until")]
+        rows.append(("choice", "aim_mode", [None, "center", "angle"], AIM_NAMES))
+        aim = spawner.get("aim")
+        if aim is not None and not isinstance(aim, str):
+            rows.append(("number", "aim"))
+        rows += [("number", "speed"), ("number", "start"), ("number", "every")]
+        if spawner.get("every"):
+            rows += [("number", "times"), ("number", "until")]
+        rows.append(("more",))
+        if self.more:
+            rows += [("number", "accel"), ("toggle", "bounce"), ("number", "life")]
+        if self.report is not None:
+            for index, text in self.report.warnings:
+                if index == self.selected:
+                    lines = wrap_text(self.tiny, "! " + text, PANEL.width - 24)
+                    rows.append(("text", "\n".join(lines), WARN, 6 + 18 * len(lines)))
         return rows
 
     def _draw_row(self, surface, x, y, row, label_w):
@@ -1481,13 +1586,14 @@ class PatternEditor(EditorParts):
         self._text(surface, "The pattern", (x, y))
         where = "Yours" if not self.place.is_world else f"In {self.place.name}"
         self._text(surface, where, (PANEL.right - 10, y + 4), GREY, font=self.tiny, right=True)
+        y = self._draw_soul_settings(surface, x, y + 32) - 34   # (19a)
         lines = [("Click in the box (or just outside an edge) to add a spawner, or pick one on the timeline.", GREY)]
         count = len(self.model["spawners"])
         lines.append((f"Spawners: {count} (up to {MAX_SPAWNERS})", WHITE))
         if self.report is not None and not self.analysis_due and self.analysis is None:
             lines.append((f"Most bullets at once: {self.report.peak} (strength 1)", WHITE))
             hits = self.report.still_hits
-            lines.append((f"Standing still in the middle: hit {hits} time{'s' if hits != 1 else ''}"
+            lines.append((f"Standing still where it starts: hit {hits} time{'s' if hits != 1 else ''}"
                           + (" (too easy?)" if hits == 0 and count else ""), WHITE))
         else:
             lines.append(("Checking...", GREY))
@@ -1510,6 +1616,28 @@ class PatternEditor(EditorParts):
                     self._text(surface, line, (x, row_y), color, font=self.tiny)
                 row_y += 19
             row_y += 5
+
+    def _draw_soul_settings(self, surface, x, y):
+        """(19a) The SOUL's state, which way it pulls, and where it starts. Returns where it ends."""
+        label_w = self._label_w()
+        width = PANEL.right - 12 - x - label_w
+        self._text(surface, CHOICES["state"][0], (x, y + 2), GREY)
+        self.hot.append(Hot((x, y, label_w, 30), None, CHOICES["state"][1]))
+        self._choice(surface, x + label_w, y, width, ("p", "state"), list(STATES), STATE_NAMES)
+        y += 34
+        if self._get(("p", "state")) in ("blue", "magenta", "yellow"):
+            self._text(surface, CHOICES["direction"][0], (x, y + 2), GREY)
+            self.hot.append(Hot((x, y, label_w, 30), None, CHOICES["direction"][1]))
+            self._choice(surface, x + label_w, y, width, ("p", "direction"), list(DIRECTIONS), DIRECTION_NAMES)
+            y += 34
+        start = self.model.get("start")
+        words = "Starts in the middle" if not start else f"Starts at {start[0]:g}, {start[1]:g}"
+        self._text(surface, words, (x, y + 4), GREY, font=self.tiny)
+        self.hot.append(Hot((x, y, 220, 30), None, "Where the SOUL starts, in tests and battles: drag the heart in "
+                                                   "the box. Reset puts it back in the middle."))
+        self._button(surface, (PANEL.right - 92, y, 80, 30), "Reset", self.reset_start,
+                     "The SOUL starts in the middle again.", enabled=start is not None)
+        return y + 40
 
     def _draw_test_panel(self, surface, x, y):
         self._text(surface, "Testing", (x, y))

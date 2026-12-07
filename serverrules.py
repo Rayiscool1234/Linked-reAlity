@@ -29,6 +29,8 @@ the file can also be written by hand:
         "pvp": true,                 false: players can't challenge each other
         "attacks": null,             null: any of the game's and world's attacks (patterns) in
                                      battles between players; a list: only those
+        "pvp_states": true,          (19a) false: in battles between players, attacks can't
+                                     put the other player's SOUL in a state (it stays red)
         "own_attacks": {             (15b) players' own patterns as attacks: "on" (true), and
             "on": true,              limits, at the strongest a timing bar makes an attack:
             "bullets": 200,          most bullets on screen at once (10 to 400), top bullet
@@ -53,6 +55,8 @@ the file can also be written by hand:
     "trades": "everyone",            (16e) who may ask for a trade: "off", "staff" (anyone
                                      may accept a staff member's) or "everyone"; left out:
                                      "everyone"
+    "soul_lock": false,              (19a) true: each player's SOUL colour is the one they first
+                                     joined with (the server keeps it in souls.json)
     "editing": true                  false: the Rules screen can't change them, only this file
 }
 
@@ -129,6 +133,7 @@ class ServerRules:
     coop: bool = True                               # others can join your battle
     choose_time: int = 30                           # co-op: seconds to pick an action
     pvp: bool = True                                # players can challenge each other
+    pvp_states: bool = True                         # (19a) attacks may set a SOUL's state between players
     attacks: list = None                            # None: any attack in battles between players
     own_attacks: bool = True                        # players' own patterns as attacks (15b)
     own_bullets: int = OWN_LIMITS["bullets"][0]     # ...their limits (ownattacks.py)
@@ -141,6 +146,7 @@ class ServerRules:
     live_rooms: list = None                         # ...rooms players may place in (None: all)
     player_shops: str = "everyone"                  # (16d) "off", "staff" or "everyone"
     trades: str = "everyone"                        # (16e) "off", "staff" or "everyone"
+    soul_lock: bool = False                         # (19a) players keep the SOUL colour they joined with
     editing: bool = True
 
     def to_dict(self):
@@ -154,6 +160,7 @@ class ServerRules:
                 **({"live": self.live_dict()} if not self.live_default else {}),
                 **({"shops": {"players": self.player_shops}} if self.player_shops != "everyone" else {}),
                 **({"trades": self.trades} if self.trades != "everyone" else {}),
+                **({"soul_lock": True} if self.soul_lock else {}),
                 "editing": self.editing}
 
     @property
@@ -168,7 +175,7 @@ class ServerRules:
     def battles_default(self):
         return (self.battles == "all" and self.game_over is None and self.rewards and self.spells is None
                 and self.coop and self.choose_time == CHOOSE_TIME and self.pvp and self.attacks is None
-                and self.own_default)
+                and self.own_default and self.pvp_states)
 
     @property
     def own_default(self):
@@ -186,6 +193,8 @@ class ServerRules:
             out["pvp"] = False
         if self.attacks is not None:
             out["attacks"] = list(self.attacks)
+        if not self.pvp_states:
+            out["pvp_states"] = False
         if not self.own_default:
             out["own_attacks"] = {"on": self.own_attacks, "bullets": self.own_bullets, "speed": self.own_speed,
                                   "length": self.own_length}
@@ -393,6 +402,7 @@ def parse_rules(raw, world=None):
     else:
         problems.append('"battles": "choose_time" must be a whole number of seconds from 10 to 300')
     result.pvp = battles.get("pvp", True) is not False
+    result.pvp_states = battles.get("pvp_states", True) is not False   # (19a)
     attacks = battles.get("attacks")
     if attacks is not None:
         if isinstance(attacks, list) and all(isinstance(a, str) and _ID.fullmatch(a) for a in attacks):
@@ -415,6 +425,11 @@ def parse_rules(raw, world=None):
         result.other_versions = other
     else:
         problems.append('"other_versions" must be "let_in" or "turn_away"')
+    lock = raw.get("soul_lock", False)   # (19a)
+    if isinstance(lock, bool):
+        result.soul_lock = lock
+    else:
+        problems.append('"soul_lock" must be true or false')
     share = raw.get("share_world", True)   # (17a)
     if isinstance(share, bool):
         result.share_world = share

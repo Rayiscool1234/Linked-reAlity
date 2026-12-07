@@ -182,6 +182,12 @@ unzip it into `/opt/linked-reality/library`, and start the master again.
 5. `journalctl -u linked-reality-master -n 20` should show `Library: on, 0 item(s) ...,
    1 owner(s)`.
 
+### Updating to 19a
+
+Copy the new `library.py` over the old one (the library takes bullet patterns now), then
+`sudo systemctl restart linked-reality-master`. Nothing else changes on the VM. If you're
+coming straight from 18b, do the 18c steps above with 19a's files instead.
+
 ## Optional: a world that's always online
 
 A world server can run on the VM too, with no window. It needs the whole game folder and

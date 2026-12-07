@@ -374,6 +374,8 @@ class RulesScreen:
         self.spell_list = ListBox(s, s, BODY[0], rows=2, on_select=self._toggle_spell)
         self.coop_toggle = Toggle("Co-op (others can join)", s, True, self._set_battles, padding=4)
         self.pvp_toggle = Toggle("Battles between players", s, True, self._set_battles, padding=4)
+        self.pvp_states_toggle = Toggle("SOUL states between players", s, True, self._set_battles, padding=4)   # (19a)
+        self.soul_lock_toggle = Toggle("Keep SOUL colours", s, False, self._set_battles, padding=4)
         self.attack_mode = Cycle("Attacks", s, list(ATTACK_MODES), "any", self._set_battles, ATTACK_MODES, padding=4)
         self.choose_time = Cycle("Time to choose", s, list(CHOOSE_TIMES), 30, self._set_battles,
                                  {t: f"{t} s" for t in CHOOSE_TIMES}, padding=4)
@@ -802,6 +804,8 @@ class RulesScreen:
                  f"{rules.choose_time} seconds to choose.", WHITE),
                 (f"Battles between players: {'on (they always need Accept)' if rules.pvp else 'off'}; the game's "
                  f"and world's attacks: {'any' if rules.attacks is None else ', '.join(rules.attacks) or 'none'}.", WHITE),
+                (f"SOUL states in battles between players: {'on' if rules.pvp_states else 'off (always red)'}; "
+                 f"SOUL colours: {'kept as players first joined' if rules.soul_lock else 'players choose'}.", WHITE),
                 (f"Players' own attacks: off." if not rules.own_attacks else
                  f"Players' own attacks: on, at full strength at most {rules.own_bullets} bullets at once, "
                  f"{rules.own_speed} pixels a second, {rules.own_length} seconds long (bigger ones are scaled down).",
@@ -814,6 +818,8 @@ class RulesScreen:
         self.spell_mode.set_value("any" if rules.spells is None else "only")
         self.coop_toggle.set_value(rules.coop)
         self.pvp_toggle.set_value(rules.pvp)
+        self.pvp_states_toggle.set_value(rules.pvp_states)   # (19a)
+        self.soul_lock_toggle.set_value(rules.soul_lock)
         self.attack_mode.set_value("any" if rules.attacks is None else "only")
         times = sorted(set(CHOOSE_TIMES) | {rules.choose_time})
         self.choose_time.set_options(times, rules.choose_time, {t: f"{t} s" for t in times})
@@ -830,6 +836,7 @@ class RulesScreen:
                 Row([self.coop_toggle, self.choose_time], spacing=40),
                 Row([self.spell_mode, self.attack_mode], spacing=40),
                 Row([self.own_toggle, self.own_bullets, self.own_speed, self.own_length], spacing=26),
+                Row([self.pvp_states_toggle, self.soul_lock_toggle], spacing=40),   # (19a)
                 self.spell_list]
 
     def _set_battles(self, _value=None):
@@ -840,6 +847,8 @@ class RulesScreen:
         rules.coop = self.coop_toggle.value
         rules.choose_time = self.choose_time.value
         rules.pvp = self.pvp_toggle.value
+        rules.pvp_states = self.pvp_states_toggle.value   # (19a)
+        rules.soul_lock = self.soul_lock_toggle.value
         rules.own_attacks = self.own_toggle.value
         rules.own_bullets, rules.own_speed = self.own_bullets.value, self.own_speed.value
         rules.own_length = self.own_length.value

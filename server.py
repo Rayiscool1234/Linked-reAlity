@@ -76,6 +76,7 @@ from pathlib import Path
 os.environ.setdefault("PYGAME_HIDE_SUPPORT_PROMPT", "1")   # no pygame greeting in a server log
 
 import identity
+import soulstates   # (19a)
 from battlerelay import BattleRelay
 from chat import ChatService
 from moderation import Moderation
@@ -177,6 +178,7 @@ class Player:
         self.purpose = "join"      # (17a) or "download": a connection only fetching the world
         self.download = None       # (17a) worldshare.Download
         self.version = None        # their game's version, as their hello said (16b.5)
+        self.soul = "red"          # (19a) their SOUL colour (kept by the server when its rules lock it)
 
     def snapshot(self):
         return {"id": self.id, "name": self.name, "look": self.look, "voice": self.voice,
@@ -241,6 +243,11 @@ class Server:
         except (OSError, ValueError):
             agreed = {}
         self.agreed = agreed if isinstance(agreed, dict) else {}   # player id -> rules version
+        try:   # (19a) the SOUL colours kept for players, when the rules lock them
+            souls = read_json(self.data_dir / "souls.json", 4 * 1024 * 1024)
+        except (OSError, ValueError):
+            souls = None
+        self.souls = {k: soulstates.clean(v) for k, v in souls.items()} if isinstance(souls, dict) else {}
         self.content = ContentStore(self.data_dir / "content", 100 * 1024 * 1024)
         self.waiting = {}          # (kind, fp) -> players waiting for that content
         self.common = {a.fingerprint for a in list_looks() + list_voices() if a.source == "builtin"}
@@ -838,6 +845,7 @@ class Server:
             portraits = None
         player.own = {"look_fp": fp, "voice_fp": voice_fp, "look": look_name, "voice": player.voice,
                       "portraits": portraits}
+        player.soul = soulstates.clean(character.get("soul"))   # (19a)
         status, reasons, wear = self._judge(player.own)
         if status == "blocked":
             return self._refuse(player, " ".join(reasons))
@@ -849,6 +857,20 @@ class Server:
         player.nonce = secrets.token_bytes(32)
         player.status = "challenged"
         player.conn.send({"t": "challenge", "nonce": player.nonce.hex()})
+
+    def _kept_soul(self, player):
+        """(19a) With "soul_lock" on: the SOUL colour the player first joined with (kept in
+        souls.json), else None."""
+        if not self.rules.soul_lock:
+            return None
+        if player.player_id not in self.souls:
+            self.souls[player.player_id] = getattr(player, "soul", "red")
+            try:
+                write_json_atomic(self.data_dir / "souls.json", self.souls)
+            except OSError as err:
+                self.log(f"[server] couldn't keep {player.name}'s SOUL colour: {err}")
+        player.soul = self.souls[player.player_id]
+        return player.soul
 
     def _check_hello(self, message):
         if message.get("protocol") != PROTOCOL:
@@ -932,7 +954,9 @@ class Server:
         player.seen = time.monotonic()
         player.agreed = self.rules.empty or self.agreed.get(player.player_id) == self.rules_version
         progress = self._load_progress(player)
+        kept = self._kept_soul(player)   # (19a)
         player.conn.send({"t": "welcome", "you": player.id, "server": self.info(),
+                          **({"soul": kept} if kept else {}),
                           "player_id": player.player_id, "progress": progress,
                           "players": self._roster(), "rules": self.rules.to_dict(),
                           "version": self.rules_version, "agreed": player.agreed,

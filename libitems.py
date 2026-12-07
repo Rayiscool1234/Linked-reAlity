@@ -93,6 +93,15 @@ def things(kind):
             folder = place.world_root / "rooms"
             for path in sorted(folder.glob("*.tmj")) if folder.is_dir() else []:
                 out.append(Thing("room", (place.key, path.stem), path.stem, place.name))
+    elif kind == "pattern":   # (19a) yours, and your worlds'
+        import patternlib
+        for place in patternlib.places():
+            if place.read_only:
+                continue
+            for entry in patternlib.list_patterns(place):
+                if entry.usable:
+                    out.append(Thing("pattern", (place.key, entry.id), entry.name or entry.id,
+                                     place.name if place.is_world else None))
     return sorted(out, key=lambda t: t.label.lower())
 
 
@@ -102,6 +111,16 @@ def _place(key):
     if place is None:
         raise library.LibraryError("That world isn't there any more.")
     return place
+
+
+def _pattern(ref):
+    """(place, entry) of one of your patterns."""
+    import patternlib
+    place = patternlib.find_place(ref[0])
+    entry = next((e for e in patternlib.list_patterns(place) if e.id == ref[1]), None) if place else None
+    if entry is None:
+        raise library.LibraryError("That pattern isn't there any more.")
+    return place, entry
 
 
 def export_bytes(thing):
@@ -133,6 +152,16 @@ def export_bytes(thing):
         elif kind == "portraits":
             import portraitsets
             return portraitsets.export_bytes(portraitsets.load_set(Path(ref)))
+        elif kind == "pattern":   # (19a) its .json, and in a world the bullet pictures it uses
+            import patternlib
+            place, entry = _pattern(ref)
+            made = patternlib.export_pattern(place, entry, folder=temp)
+            if made.suffix.lower() == ".zip":
+                return made.read_bytes()
+            path = temp / "pattern.zip"
+            with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as archive:
+                archive.writestr(LABEL, label("pattern"))
+                archive.writestr(made.name, made.read_bytes())
         else:
             raise library.LibraryError("The library doesn't take that kind of thing.")
         return Path(path).read_bytes()
@@ -177,8 +206,33 @@ def preview(thing):
     return data if len(data) <= library.MAX_PREVIEW else None
 
 
+def _pattern_picture(place, entry):
+    """(19a) A pattern halfway through, at strength 1: its box, bullets, platforms, the SOUL."""
+    import souldraw
+    from bullets import Wave
+    from patterns import parse_pattern
+    pattern = parse_pattern(entry.id, entry.data, [], "pattern", place.images if place.is_world else None)
+    if pattern is None:
+        return None
+    width, height = pattern.box
+    wave = Wave([(pattern, 1.0, None)], seed=1, center=(width // 2 + 4, height // 2 + 4))
+    wave.ghost = True
+    wave.run_to(pattern.duration / 2)
+    surface = pygame.Surface((width + 8, height + 8))
+    surface.fill((255, 255, 255))
+    surface.fill((0, 0, 0), (4, 4, width, height))
+    souldraw.draw_under(surface, wave)
+    for b in wave.bullets:
+        if 4 - b.r <= b.x <= width + 4 + b.r and 4 - b.r <= b.y <= height + 4 + b.r:
+            souldraw.draw_bullet(surface, b)
+    souldraw.draw_over(surface, wave)
+    return surface
+
+
 def _preview_surface(thing):
     kind, ref = thing.kind, thing.ref
+    if kind == "pattern":   # (19a)
+        return _pattern_picture(*_pattern(ref))
     if kind == "look":
         import sprites
         sheet, _problems = sprites.load_sheet(Path(ref))

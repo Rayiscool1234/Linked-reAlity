@@ -14,6 +14,13 @@ with the same name as one of the game's replaces it in that world.
         "box": [280, 200],          the bullet box's width and height (80-600 by 80-260)
         "target": "one",            who a hit hurts: "one" (a random member of the party) or
                                     "all" (everyone standing)
+        "state": "red",             (19a, format 2) the SOUL's state for the whole attack: "red"
+                                    (free), "blue", "green", "yellow", "magenta", "orange" or
+                                    "cyan" (soulstates.py says what each does)
+        "direction": "down",        (19a, format 2) which way blue's gravity pulls ("down", "up",
+                                    "left", "right"); it also turns magenta's lines (across for
+                                    down and up) and the way yellow shoots (away from it)
+        "start": [0.5, 0.5],        (19a) where the SOUL starts, across and down the box
         "spawners": [ ... ]         what makes bullets (1 to 32), each one:
         {
             "name": "Drops",        what the pattern editor calls it (optional)
@@ -53,10 +60,30 @@ with the same name as one of the game's replaces it in that world.
                                     only hurts while you stand still
             "color": "white",       a name (white, red, yellow, green, cyan, purple, pink) or
                                     "#rrggbb"; blue and orange bullets keep their colours
-            "image": "bone"         a world's bullets/<name>.png, drawn twice its size and
+            "image": "bone",        a world's bullets/<name>.png, drawn twice its size and
                                     centred (it still hits as a circle of "size")
+            "shape": "ball",        (19a) "ball", or "arrow": drawn as an arrow pointing the way
+                                    it goes (for green's shield)
+            "hp": 0,                (19a, format 2) a yellow SOUL's shots it takes to break (0:
+                                    it can't be shot)
+            "makes": "bullet",      (19a, format 2) "bullet", "platform" (for the blue state) or
+                                    "switch" (touch it, or shoot it while yellow, to turn the
+                                    yellow platforms on or off). Platforms and switches move
+                                    like bullets (from, aim, speed...) but never hurt
+            "platform": "green",    a platform's colour, which says what it does to you: green
+                                    carries you, red slides out from under you, blue is a jump
+                                    pad, orange falls once you land, cyan holds you still a
+                                    moment, magenta is sticky (no jumping), yellow only holds
+                                    you while it's on
+            "width": 60,            a platform's length in pixels (20 to 300)
+            "on_from": 2, "on_until": 4    a yellow platform is on between these seconds (and
+                                    switches turn it on and off too)
         }
     }
+
+Platforms count only in the blue state: you land on them from above and jump up through
+them. A pattern that uses format 2's settings says "version": 2, so an older game says it
+needs a newer version instead of playing it wrong.
 
 "x", "y", "aim", "speed", "size" and "jitter" can also be [low, high]: a random value in
 that range, the same on every computer (the attack's seed). An enemy's strength (from its
@@ -69,9 +96,10 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from paths import ASSETS_DIR
+from soulstates import DIRECTIONS, STATES
 
 GAME_PATTERNS_DIR = ASSETS_DIR / "Patterns"
-FORMAT_VERSION = 1        # pattern files this game can read (newer ones are refused)
+FORMAT_VERSION = 2        # pattern files this game can read (newer ones are refused); 19a: 2
 NEWER_VERSION = "This attack needs a newer version of the game"
 MAX_NAME = 40             # a pattern's name
 MAX_SPAWNER_NAME = 24
@@ -83,6 +111,10 @@ DEFAULT_BOX = (280, 200)
 BOX_MIN, BOX_MAX = (80, 80), (600, 260)
 ORIGINS = ("top", "bottom", "left", "right", "edges", "point", "soul", "random")
 KINDS = ("normal", "blue", "orange")
+MAKES = ("bullet", "platform", "switch")          # (19a)
+PLATFORMS = ("green", "red", "blue", "orange", "cyan", "magenta", "yellow")
+SHAPES = ("ball", "arrow")
+MAX_HP = 20
 WHITE = (255, 255, 255)
 BLUE = (40, 170, 255)
 ORANGE = (255, 160, 40)
@@ -118,6 +150,13 @@ class Spawner:
     kind: str = "normal"
     color: tuple = WHITE
     image: str = None
+    shape: str = "ball"       # (19a)
+    hp: int = 0
+    makes: str = "bullet"
+    platform: str = "green"
+    width: float = 60.0
+    on_from: float = None
+    on_until: float = None
 
 
 @dataclass
@@ -129,6 +168,9 @@ class Pattern:
     target: str = "one"
     spawners: list = field(default_factory=list)
     world: bool = False       # from the world (not the game's own)
+    state: str = "red"        # (19a) the SOUL's state
+    direction: str = "down"
+    start: tuple = (0.5, 0.5)
 
 
 class PatternBook:
@@ -209,6 +251,22 @@ def parse_pattern(pattern_id, data, problems, where="pattern", images=None):
             pattern.target = data["target"]
         else:
             problems.append(f"{where}: \"target\" must be \"one\" or \"all\"")
+    if "state" in data:   # (19a)
+        if data["state"] in STATES:
+            pattern.state = data["state"]
+        else:
+            problems.append(f"{where}: \"state\" must be one of {', '.join(STATES)}")
+    if "direction" in data:
+        if data["direction"] in DIRECTIONS:
+            pattern.direction = data["direction"]
+        else:
+            problems.append(f"{where}: \"direction\" must be one of {', '.join(DIRECTIONS)}")
+    if "start" in data:
+        start = data["start"]
+        if isinstance(start, list) and len(start) == 2 and all(_is_number(v) and 0 <= v <= 1 for v in start):
+            pattern.start = (float(start[0]), float(start[1]))
+        else:
+            problems.append(f"{where}: \"start\" must be [across, down], each from 0 to 1")
     spawners = data.get("spawners")
     if not isinstance(spawners, list) or not spawners:
         problems.append(f"{where}: \"spawners\" must list 1 to {MAX_SPAWNERS} spawners")
@@ -303,9 +361,45 @@ def _spawner(raw, problems, where, images):
             problems.append(f"{where}: image '{image}' not found (bullets/{image}.png)")
         else:
             s.image = image
+    if "shape" in raw:   # (19a)
+        if raw["shape"] in SHAPES:
+            s.shape = raw["shape"]
+        else:
+            problems.append(f"{where}: \"shape\" must be \"ball\" or \"arrow\"")
+    if "hp" in raw:
+        if type(raw["hp"]) is int and 0 <= raw["hp"] <= MAX_HP:
+            s.hp = raw["hp"]
+        else:
+            problems.append(f"{where}: \"hp\" must be a whole number from 0 to {MAX_HP}")
+    if "makes" in raw:
+        if raw["makes"] in MAKES:
+            s.makes = raw["makes"]
+        else:
+            problems.append(f"{where}: \"makes\" must be \"bullet\", \"platform\" or \"switch\"")
+    if "platform" in raw:
+        if raw["platform"] in PLATFORMS:
+            s.platform = raw["platform"]
+        else:
+            problems.append(f"{where}: \"platform\" must be one of {', '.join(PLATFORMS)}")
+    s.width = _number(raw, "width", 20, 300, s.width, problems, where)
+    if "on_from" in raw:
+        s.on_from = _number(raw, "on_from", 0, 20, None, problems, where)
+    if "on_until" in raw:
+        s.on_until = _number(raw, "on_until", 0, 20, None, problems, where)
     if s.until is not None and s.until < s.start:
         problems.append(f"{where}: \"until\" comes before \"start\", so it never shoots")
     return s
+
+
+def needs_format_2(data):
+    """(19a) Does this pattern's JSON use what an older game can't play (a state, a direction,
+    platforms, switches, bullets that can be shot)? Then it's saved as "version": 2."""
+    if not isinstance(data, dict):
+        return False
+    if data.get("state", "red") != "red" or data.get("direction", "down") != "down":
+        return True
+    return any(isinstance(s, dict) and (s.get("makes", "bullet") != "bullet" or s.get("hp", 0))
+               for s in data.get("spawners") or [])
 
 
 # --- Reading values ---

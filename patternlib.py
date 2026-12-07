@@ -35,7 +35,7 @@ from characters import EXPORTS_DIR, list_characters, save_character
 from paths import USER_DIR
 OWN = "@"   # a character's own attacks are "@<pattern id>" (ownattacks.py)
 from patterns import (BLUE, COLORS, FORMAT_VERSION, GAME_PATTERNS_DIR, MAX_FILE_BYTES, MAX_NAME, MAX_PATTERNS,
-                      MAX_SPAWNER_NAME, NEWER_VERSION, ORANGE, PatternBook, parse_pattern)
+                      MAX_SPAWNER_NAME, NEWER_VERSION, ORANGE, PatternBook, needs_format_2, parse_pattern)
 
 USER_PATTERNS_DIR = USER_DIR / "patterns"
 DRAFTS_DIR = USER_PATTERNS_DIR / ".drafts"
@@ -52,12 +52,15 @@ _ID = re.compile(r"[A-Za-z0-9_-]{1,64}")
 # Each spawner setting, written in this order, left out when it's the default
 SPAWNER_KEYS = ("name", "start", "every", "times", "until", "from", "x", "y", "radius", "away", "count",
                 "line", "gap", "aim", "spread", "jitter", "speed", "accel", "bounce", "life", "size", "kind",
-                "color", "image")
+                "color", "image", "shape", "hp", "makes", "platform", "width", "on_from", "on_until")   # (19a: the last 7)
 DEFAULTS = {"start": 0.3, "every": None, "times": None, "until": None, "from": "top", "x": None, "y": None,
             "radius": 150, "away": 0, "count": 1, "line": False, "gap": 0, "aim": None, "spread": 0,
             "jitter": 0, "speed": 150, "accel": 0, "bounce": False, "life": 6, "size": 6, "kind": "normal",
-            "color": "white", "image": None}
+            "color": "white", "image": None, "shape": "ball", "hp": 0, "makes": "bullet", "platform": "green",
+            "width": 60, "on_from": None, "on_until": None}
 ALWAYS = {"name", "start", "from", "speed", "size"}   # written even when they're the default
+BULLET_ONLY = {"size", "kind", "color", "image", "shape", "hp"}           # (19a)
+PLATFORM_ONLY = {"platform", "width", "on_from", "on_until"}
 
 
 class PatternImportError(Exception):
@@ -209,19 +212,28 @@ def free_name(name, place):
 
 def clean(data, images=True):
     """The JSON to save: the format version first, settings in order, defaults left out."""
-    out = {"version": FORMAT_VERSION, "name": str(data.get("name", "")).strip()[:MAX_NAME] or "Pattern"}
+    out = {"version": 2 if needs_format_2(data) else 1,   # (19a: an older game can still play the rest)
+           "name": str(data.get("name", "")).strip()[:MAX_NAME] or "Pattern"}
     for key in ("duration", "box"):
         if key in data:
             out[key] = _tidy(data[key])
     if data.get("target", "one") != "one":
         out["target"] = data["target"]
+    for key, default in (("state", "red"), ("direction", "down"), ("start", [0.5, 0.5])):   # (19a)
+        if key in data and _tidy(data[key]) != default:
+            out[key] = _tidy(data[key])
     spawners = []
     for raw in data.get("spawners") or []:
         if not isinstance(raw, dict):
             continue
         spawner = {}
+        makes = raw.get("makes", "bullet")
         for key in SPAWNER_KEYS:
             if key not in raw:
+                continue
+            if makes != "bullet" and key in BULLET_ONLY or makes != "platform" and key in PLATFORM_ONLY:
+                continue   # (19a: what that kind doesn't use)
+            if key in ("on_from", "on_until") and raw.get("platform", "green") != "yellow":
                 continue
             value = _tidy(raw[key])
             if key == "image" and (not images or not value):
@@ -683,6 +695,18 @@ def spawner_warnings(s, pattern):
         out.append("It stops before it starts, so it never shoots.")
     if s.start >= pattern.duration:
         out.append("It starts after the attack has ended, so it never shoots.")
+    state = getattr(pattern, "state", "red")   # (19a)
+    makes = getattr(s, "makes", "bullet")
+    if makes == "platform" and state != "blue":
+        out.append("Platforms only count when the SOUL is blue (the pattern's SOUL setting).")
+    if makes == "platform" and s.platform == "yellow" and s.on_from is None \
+            and not any(getattr(o, "makes", "bullet") == "switch" for o in pattern.spawners):
+        out.append("This yellow platform is never on: give it a time to be on, or add a switch.")
+    if makes == "switch" and not any(getattr(o, "makes", "bullet") == "platform" and o.platform == "yellow"
+                                     for o in pattern.spawners):
+        out.append("A switch turns yellow platforms on and off, and this pattern has none.")
+    if makes == "bullet" and getattr(s, "hp", 0) and state != "yellow":
+        out.append("Bullets that break only matter when the SOUL is yellow (it shoots).")
     return out
 
 

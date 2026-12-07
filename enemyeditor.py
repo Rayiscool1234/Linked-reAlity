@@ -30,7 +30,8 @@ import time
 import pygame
 
 from battle import MAX_ACTS, MAX_DROPS, MAX_EFFECTS, MAX_LINES, MAX_TEXT, BattleBook
-from battlescreen import _heart, _move
+from battlescreen import _fire, _heart, _move
+import souldraw   # (19a)
 from bullets import Wave
 from editorkit import DARK, OK, RED, WARN, History, Hot, held_ctrl, held_shift
 from enemybalance import balance, bullet_peak, limit_warning, strength_of
@@ -292,7 +293,7 @@ class EnemyEditor(FormEditor):
         self.anim_time += dt
         if self.preview is not None:
             wave = self.preview["wave"]
-            hits, _grazes = wave.update(dt, _move(keys))
+            hits, _grazes = wave.update(dt, _move(keys), _fire(keys))
             self.preview["hits"] += len(hits)
             if wave.done:
                 hits = self.preview["hits"]
@@ -527,12 +528,11 @@ class EnemyEditor(FormEditor):
         left, top, width, height = wave.box
         pygame.draw.rect(surface, (0, 0, 0), (left, top, width, height))
         pygame.draw.rect(surface, WHITE, (left - 4, top - 4, width + 8, height + 8), width=4)
+        souldraw.draw_under(surface, wave)   # (19a)
         for b in wave.bullets:
             if left - b.r <= b.x <= left + width + b.r and top - b.r <= b.y <= top + height + b.r:
-                pygame.draw.circle(surface, b.color, (round(b.x), round(b.y)), max(1, round(b.r)))
-        soul = wave.soul
-        if soul.invincible <= 0 or int(soul.invincible * 12) % 2 == 0:
-            _heart(surface, round(soul.x) - 7, round(soul.y) - 7)
+                souldraw.draw_bullet(surface, b)
+        souldraw.draw_over(surface, wave)
         self._text(surface, f"{self.preview['name']} at strength {self.preview['strength']:.1f}: arrow keys move, "
                             f"Space or Escape stops. Hits: {self.preview['hits']}",
                    (STAGE.x + 10, STAGE.y + 8), GREY, font=self.tiny)

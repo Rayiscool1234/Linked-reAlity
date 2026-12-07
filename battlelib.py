@@ -332,6 +332,12 @@ def balance(battle, enemies, party):
     hit = max(1, max(e.attack for e in enemies) - you["df"] // 5)
     notes.append((hit * 3 >= you["hp"], f"The hardest hit takes {hit} of your {you['hp']} HP."
                   + (" Three hits and you're down." if hit * 3 >= you["hp"] else "")))
+    if len(enemies) > 1:   # (19a) attacks that set different SOUL states can't play together
+        kinds = {(getattr(a.pattern, "state", "red"), getattr(a.pattern, "direction", "down"))
+                 for e in enemies for a in e.attacks if a.pattern is not None}
+        if len(kinds) > 1 and any(state != "red" for state, _d in kinds):
+            notes.append((True, "Their attacks put the SOUL in different states: when they attack together, "
+                                "the SOUL is just red (free) for that turn."))
     if not any(e.spareable for e in enemies) and not battle.flee:
         notes.append((True, "None of them can be spared and you can't run: the only way out is to win."))
     elif all(e.spareable and not any(a.mercy > 0 or any(k == "mercy" for k, _v in a.effects) for a in e.acts)

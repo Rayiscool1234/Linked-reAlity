@@ -33,6 +33,7 @@ from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 
 import importer
+import soulstates
 from paths import CHARACTERS_DIR, SAVES_DIR, USER_VOICES_DIR, VOICES_DIR
 from saves import read_json, write_json_atomic
 
@@ -75,11 +76,13 @@ class Character:
     attacks: list = field(default_factory=list)  # patterns they attack with in battles between players, up to 4
                                                  # ("rain": the game's or the world's; "@spiral": your own)
     folder: Path = None         # where it lives (None until saved)
+    soul: str = "red"           # (19a) the SOUL's colour: one of soulstates.NAMES, or "#rrggbb"
 
     def to_dict(self):
         return {"format": FORMAT, "id": self.id, "name": self.name, "bio": self.bio,
                 "sprite": self.sprite, "voice": self.voice, "portrait": self.portrait,
-                "spells": list(self.spells), "attacks": list(self.attacks), "created": self.created, "last_played": self.last_played}
+                "spells": list(self.spells), "attacks": list(self.attacks), "created": self.created, "last_played": self.last_played,
+                "soul": self.soul}
 
     @property
     def portraits_dir(self):
@@ -251,6 +254,7 @@ def _from_dict(data, file_id=None):
             setattr(character, key, value)
     if isinstance(data.get("portrait"), str) and _ASSET.fullmatch(data["portrait"]):
         character.portrait = data["portrait"]
+    character.soul = soulstates.clean(data.get("soul"))   # (19a; older characters: red)
     if isinstance(data.get("spells"), list):
         character.spells = [s for s in data["spells"] if isinstance(s, str) and _ASSET.fullmatch(s)][:4]
     if isinstance(data.get("attacks"), list):

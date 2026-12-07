@@ -21,6 +21,8 @@ import random
 import pygame
 
 from battle import SPELLS, TP_MAX, give_drops, lose, win
+import souldraw   # (19a)
+import soulstates
 from bullets import Wave
 from sprites import READY, READY_POSES, placeholder_sheet
 from textbox import HEART, HEART_RED, TextBox
@@ -64,11 +66,14 @@ class BattleScreen:
 
     # --- Starting ---
 
+    soul_fill = "red"   # (19a) your SOUL's colour (main.py sets it from your character)
+
     def start(self, fight, world=None, on_end=None, game_over=False, rewards=True, spells=None,
               alert=None, lock=None, background=None):
         """spells: the spell ids a server allows (None: any). alert(on) / lock(on): tell chat
         an attack is coming / has started. background: a Surface, or None for the grid."""
         self.fight = fight
+        self.wave_began = 0.0
         self.world = world
         self.on_end = on_end
         self.game_over = game_over
@@ -280,6 +285,7 @@ class BattleScreen:
         self.phase = "bullets"
         self.bubbles = []
         self.wave = Wave(self.next_attacks, seed=self.next_seed)
+        self.wave_began = self.time
 
     def _end_bullets(self):
         self.lock(False)
@@ -557,7 +563,7 @@ class BattleScreen:
 
     def _update_bullets(self, dt, keys):
         move = _move(keys)
-        hits, grazes = self.wave.update(dt, move)
+        hits, grazes = self.wave.update(dt, move, _fire(keys))
         if grazes:
             self.fight.graze(grazes)
         for hit in hits:
@@ -879,20 +885,16 @@ class BattleScreen:
                                                  (rect.right + 16, rect.centery)])
             surface.blit(label, label.get_rect(center=rect.center))
 
-    def _draw_bullets(self, surface):
+    def _draw_bullets(self, surface, soul=True):
         left, top, width, height = self.wave.box
         pygame.draw.rect(surface, (0, 0, 0), (left, top, width, height))
         pygame.draw.rect(surface, WHITE, (left - 4, top - 4, width + 8, height + 8), width=4)
+        souldraw.draw_under(surface, self.wave)   # (19a)
         for b in self.wave.bullets:
             if left - b.r <= b.x <= left + width + b.r and top - b.r <= b.y <= top + height + b.r:
-                image = self._bullet_image(b.image) if b.image else None
-                if image is not None:
-                    surface.blit(image, image.get_rect(center=(round(b.x), round(b.y))))
-                else:
-                    pygame.draw.circle(surface, b.color, (round(b.x), round(b.y)), round(b.r))
-        soul = self.wave.soul
-        if soul.invincible <= 0 or int(soul.invincible * 12) % 2 == 0:
-            _heart(surface, round(soul.x) - 7, round(soul.y) - 7)
+                souldraw.draw_bullet(surface, b, self._bullet_image(b.image) if b.image else None)
+        souldraw.draw_over(surface, self.wave, self.soul_fill, soul=soul)
+        souldraw.draw_hint(surface, self.small, self.wave, self.time - getattr(self, "wave_began", 0.0))
 
     def _bullet_image(self, name):
         """A world's bullets/<name>.png, twice its size (None if it can't be loaded)."""
@@ -912,14 +914,15 @@ class BattleScreen:
         x, y = self.heart_at
         t = self.shatter_time
         if self.phase == "shatter":
+            colour = soulstates.rgb(self.soul_fill)   # (19a: your SOUL's colour)
             if t < 0.6:
-                _heart(surface, round(x) - 7, round(y) - 7)
+                _heart(surface, round(x) - 7, round(y) - 7, color=colour)
             else:
                 for shard in self.shards:
-                    surface.fill(HEART_RED, (round(shard[0]), round(shard[1]), 5, 5))
+                    surface.fill(colour, (round(shard[0]), round(shard[1]), 5, 5))
                 if t < 0.9:   # the broken heart, a moment before it falls apart
-                    _heart(surface, round(x) - 11, round(y) - 7, left_only=True)
-                    _heart(surface, round(x) - 3, round(y) - 7, right_only=True)
+                    _heart(surface, round(x) - 11, round(y) - 7, left_only=True, color=colour)
+                    _heart(surface, round(x) - 3, round(y) - 7, right_only=True, color=colour)
             return
         if self.big is None:
             self.big = pygame.transform.scale(self.font.render("GAME OVER", True, WHITE),
@@ -945,6 +948,11 @@ def _held(keys, group):
 def _move(keys):
     """(dx, dy) for the soul from the arrow keys (or WASD)."""
     return (_held(keys, RIGHT) - _held(keys, LEFT), _held(keys, DOWN) - _held(keys, UP))
+
+
+def _fire(keys):
+    """(19a) Z (or Enter) held: a yellow SOUL shoots."""
+    return bool(_held(keys, CONFIRM))
 
 
 def _heart(surface, x, y, size=3, left_only=False, right_only=False, color=HEART_RED):

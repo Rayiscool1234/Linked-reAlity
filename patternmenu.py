@@ -53,13 +53,15 @@ class PatternScreen:
         self.export_button = Button("Export", font, (0, 0), self.export)
         self.import_button = Button("Import", font, (0, 0), self.import_with_dialog)
         self.folder_button = Button("Folder", font, (0, 0), self.open_folder)
+        self.on_library = None   # (19a) main.py: the library's Patterns tab
+        self.library_button = Button("Library", font, (0, 0), lambda: self.on_library and self.on_library())
         self.menu.add(Label("Patterns", font))
         self.menu.add(self.show)
         self.menu.add(self.note)
         self.menu.add(self.list)
         self.menu.add(Row([self.new_button, self.edit_button, self.duplicate_button, self.rename_button,
                            self.delete_button], spacing=34), space_before=4)
-        self.menu.add(Row([self.export_button, self.import_button, self.folder_button,
+        self.menu.add(Row([self.export_button, self.import_button, self.folder_button, self.library_button,
                            Button("Back", font, (0, 0), self.back)], spacing=34))
 
         # New: what to start from

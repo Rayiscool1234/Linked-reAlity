@@ -40,6 +40,7 @@ DEFAULTS = {
     "last_import_world": "",       # (17b) the world the one Import put something into last ("world:<id>")
     "pens": [],                    # (18b) the sprite maker's saved pens: [[size, "square" or "round"], ...]
     "library_name": "",            # (18c) the name you share things in the library under
+    "soul_hints": True,            # (19a) a line above the bullet box saying what a SOUL state does
 }
 
 VOLUME_KEYS = ("master", "music", "sfx")

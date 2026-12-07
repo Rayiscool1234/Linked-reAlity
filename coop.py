@@ -42,7 +42,9 @@ import pygame
 
 from battle import SPELLS, BattleDef, BattleError, Fight, Member, apply_effect
 from battlerelay import LEFT_REASON, MAX_PLAYERS
-from battlescreen import BACK, RESOLVED_POSES, TALK_TIME, BattleScreen, _heart, _move
+from battlescreen import BACK, RESOLVED_POSES, TALK_TIME, BattleScreen, _fire, _heart, _move
+import souldraw   # (19a)
+import soulstates
 from bullets import Wave
 from ui import DISABLED, GREY, WHITE, YELLOW, fit_text, wrap_text
 from versions import note as version_note
@@ -189,7 +191,7 @@ class CoopBattleScreen(BattleScreen):
 
     def _ghost(self, pid, data):
         if data.get("k") == "soul" and _number(data.get("x")) is not None and _number(data.get("y")) is not None:
-            self.ghosts[pid] = (data["x"], data["y"], self.time)
+            self.ghosts[pid] = (data["x"], data["y"], self.time, soulstates.clean(data.get("c")))   # (19a: their colour)
         else:
             self.ghosts.pop(pid, None)
 
@@ -446,6 +448,7 @@ class CoopBattleScreen(BattleScreen):
         self.phase = "bullets"
         self.bubbles = []
         wave = Wave(self.next_attacks, seed=self.next_seed)
+        self.wave_began = self.time
         self.box_rect = wave.box
         you = self._you()
         dodging = (any(not m.remote and not m.down for m in self.fight.party) if self.role == "leader"
@@ -464,7 +467,7 @@ class CoopBattleScreen(BattleScreen):
             return super()._update_bullets(dt, keys)
         wave = self.wave
         if wave is not None and not wave.done:
-            hits, grazes = wave.update(dt, _move(keys))
+            hits, grazes = wave.update(dt, _move(keys), _fire(keys))
             self._share_soul(dt)
             if self.role == "leader":
                 if grazes:
@@ -507,7 +510,8 @@ class CoopBattleScreen(BattleScreen):
         elif self.soul_timer >= SOUL_EVERY and self.wave is not None:
             self.soul_timer = 0.0
             soul = self.wave.soul
-            self.coop.net("share", data={"k": "soul", "x": round(soul.x, 1), "y": round(soul.y, 1)})
+            self.coop.net("share", data={"k": "soul", "x": round(soul.x, 1), "y": round(soul.y, 1),
+                                         "c": soulstates.clean(self.soul_fill)})   # (19a: older games ignore "c")
 
     def _hurt(self, hurt):
         """Leader: show who got hurt, and tell the others."""
@@ -912,19 +916,22 @@ class CoopBattleScreen(BattleScreen):
 
     def _draw_bullets(self, surface):
         if self.wave is not None:
-            super()._draw_bullets(surface)
+            super()._draw_bullets(surface, soul=False)
         elif self.box_rect is not None:
             left, top, width, height = self.box_rect
             pygame.draw.rect(surface, (0, 0, 0), (left, top, width, height))
             pygame.draw.rect(surface, DISABLED, (left - 4, top - 4, width + 8, height + 8), width=4)
             label = self.small.render("You're knocked down. The others are dodging.", True, GREY)
             surface.blit(label, label.get_rect(midtop=(left + width // 2, top + height + 14)))
-        for x, y, when in self.ghosts.values():
-            if self.time - when < 0.6:
-                _heart(surface, round(x) - 7, round(y) - 7, color=GHOST)
+        state = self.wave.state if self.wave is not None else None
+        for x, y, when, *colour in self.ghosts.values():
+            if self.time - when < 0.6:   # (19a: in their colour, dimmed; the outline is the state)
+                fill = tuple(round(c * 0.6) for c in soulstates.rgb(colour[0] if colour else "red"))
+                souldraw.draw_soul(surface, x, y, fill, outline=state)
         soul = self.wave.soul if self.wave is not None else None
         if soul is not None and (soul.invincible <= 0 or int(soul.invincible * 12) % 2 == 0):
-            _heart(surface, round(soul.x) - 7, round(soul.y) - 7)   # (yours on top of theirs)
+            souldraw.draw_soul(surface, soul.x, soul.y, self.soul_fill, outline=self.wave.state,
+                               flip=self.wave.state == "yellow" and self.wave.direction == "down")   # (yours on top)
 
     def _draw_clock(self, surface):
         """The time left to pick, once only one player still hasn't."""

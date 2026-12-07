@@ -1,0 +1,163 @@
+"""(19a) The SOUL picker in the character editor: the seven colours or a custom one (hue,
+saturation and brightness bars), and a small box to try the SOUL in (the arrow keys move it).
+
+    picker = SoulPicker(font, small, on_change=lambda value: ...)
+    picker.set_value("cyan")        # or "#3fc8e0"
+    picker.value                    # what's picked, as characters keep it (soulstates.clean)
+
+A Menu widget (ui.Widget): it has a rect and draws and handles its own events.
+"""
+import colorsys
+import time
+
+import pygame
+
+import souldraw
+import soulstates
+from textbox import HEART
+from ui import GREY, WHITE, YELLOW, Widget
+
+WIDTH, HEIGHT = 820, 270
+SWATCH = 98
+BIG = 6              # the swatches' hearts: 5 x 5 cells of this many pixels
+BAR_W = 300
+TRY = pygame.Rect(0, 0, 250, 150)   # the box to try it in (placed on the right)
+TRY_SPEED = 160
+
+
+def _big_heart(surface, cx, cy, colour):
+    left, top = cx - 15, cy - 15
+    for row, pattern in enumerate(HEART):
+        for col, cell in enumerate(pattern):
+            if cell == "X":
+                surface.fill(colour, (left + col * BIG, top + row * BIG, BIG, BIG))
+
+
+class SoulPicker(Widget):
+    def __init__(self, font, small, on_change=None):
+        super().__init__()
+        self.font, self.small = font, small
+        self.on_change = on_change or (lambda value: None)
+        self.rect = pygame.Rect(0, 0, WIDTH, HEIGHT)
+        self.value = "red"
+        self.custom = (0.55, 0.7, 0.9)   # hue, saturation, brightness of the custom colour
+        self.mouse = (-1, -1)
+        self.drag = None
+        self.soul = [TRY.width / 2, TRY.height / 2]
+        self.last = time.time()
+
+    # --- The value ---
+
+    def set_value(self, value):
+        self.value = soulstates.clean(value)
+        if soulstates.is_custom(self.value):
+            r, g, b = soulstates.rgb(self.value)
+            self.custom = colorsys.rgb_to_hsv(r / 255, g / 255, b / 255)
+        self.soul = [TRY.width / 2, TRY.height / 2]
+
+    def _pick(self, value):
+        self.value = soulstates.clean(value)
+        self.on_change(self.value)
+
+    def _custom_hex(self):
+        r, g, b = colorsys.hsv_to_rgb(*self.custom)
+        return f"#{round(r * 255):02x}{round(g * 255):02x}{round(b * 255):02x}"
+
+    # --- Where things are ---
+
+    def _swatch(self, i):
+        return pygame.Rect(self.rect.x + 4 + i * (SWATCH + 4), self.rect.y, SWATCH, 92)
+
+    def _bar(self, i):
+        return pygame.Rect(self.rect.x + 120, self.rect.y + 124 + i * 40, BAR_W, 14)
+
+    def _try_box(self):
+        box = TRY.copy()
+        box.topright = (self.rect.right - 10, self.rect.y + 110)
+        return box
+
+    # --- Events ---
+
+    def update(self, pos):
+        self.mouse = pos
+        now = time.time()
+        dt, self.last = min(0.05, now - self.last), now
+        try:
+            keys = pygame.key.get_pressed()
+        except pygame.error:
+            return
+        dx = (keys[pygame.K_RIGHT] or keys[pygame.K_d]) - (keys[pygame.K_LEFT] or keys[pygame.K_a])
+        dy = (keys[pygame.K_DOWN] or keys[pygame.K_s]) - (keys[pygame.K_UP] or keys[pygame.K_w])
+        box = self._try_box()
+        self.soul[0] = min(max(self.soul[0] + dx * TRY_SPEED * dt, 9), box.width - 9)
+        self.soul[1] = min(max(self.soul[1] + dy * TRY_SPEED * dt, 9), box.height - 9)
+
+    def handle_event(self, evt):
+        if evt.type == pygame.MOUSEBUTTONDOWN and getattr(evt, "button", 1) == 1:
+            for i, name in enumerate(soulstates.NAMES + ("custom",)):
+                if self._swatch(i).collidepoint(evt.pos):
+                    self._pick(self._custom_hex() if name == "custom" else name)
+                    return
+            if soulstates.is_custom(self.value):
+                for i in range(3):
+                    if self._bar(i).inflate(0, 16).collidepoint(evt.pos):
+                        self.drag = i
+                        self._drag_to(evt.pos)
+                        return
+        elif evt.type == pygame.MOUSEMOTION and self.drag is not None:
+            self._drag_to(evt.pos)
+        elif evt.type == pygame.MOUSEBUTTONUP and self.drag is not None:
+            self._drag_to(evt.pos)
+            self.drag = None
+
+    def _drag_to(self, pos):
+        bar = self._bar(self.drag)
+        amount = min(1.0, max(0.0, (pos[0] - bar.x) / bar.width))
+        values = list(self.custom)
+        values[self.drag] = amount
+        self.custom = tuple(values)
+        self._pick(self._custom_hex())
+
+    def reset(self):
+        self.drag = None
+
+    # --- Drawing ---
+
+    def draw(self, surface):
+        custom = soulstates.is_custom(self.value)
+        for i, name in enumerate(soulstates.NAMES + ("custom",)):
+            rect = self._swatch(i)
+            chosen = (name == "custom" and custom) or name == self.value
+            hovered = rect.collidepoint(self.mouse)
+            if chosen or hovered:
+                pygame.draw.rect(surface, YELLOW if chosen else GREY, rect, width=2)
+            colour = soulstates.rgb(self._custom_hex() if name == "custom" else name)
+            _big_heart(surface, rect.centerx, rect.y + 34, colour)
+            label = self.small.render("Custom" if name == "custom" else name.title(), True, YELLOW if chosen else WHITE)
+            surface.blit(label, label.get_rect(midtop=(rect.centerx, rect.y + 62)))
+        x, y = self.rect.x + 10, self.rect.y + 104
+        if custom:
+            for i, (word, colours) in enumerate((("Hue", None), ("Colour", None), ("Light", None))):
+                bar = self._bar(i)
+                surface.blit(self.small.render(word, True, GREY), (x, bar.y - 6))
+                for px in range(0, bar.width, 4):   # the bar: what each spot would give
+                    values = list(self.custom)
+                    values[i] = px / bar.width
+                    r, g, b = colorsys.hsv_to_rgb(*values)
+                    surface.fill((round(r * 255), round(g * 255), round(b * 255)), (bar.x + px, bar.y, 4, bar.height))
+                at = bar.x + round(self.custom[i] * bar.width)
+                surface.fill(WHITE, (at - 2, bar.y - 4, 4, bar.height + 8))
+            words = f"{self.value}  (others can type it into Custom)"
+            surface.blit(self.small.render(words, True, WHITE), (x, self.rect.y + 236))
+        else:
+            trait = soulstates.TRAITS[self.value]
+            lines = [f"{self.value.title()}: {trait}.", "The colour is yours: it changes", "nothing in a battle. Attacks can",
+                     "put any SOUL in a state; the", "outline shows which."]
+            for i, line in enumerate(lines):
+                surface.blit(self.small.render(line, True, WHITE if i == 0 else GREY), (x, y + 8 + i * 28))
+        box = self._try_box()
+        surface.fill((0, 0, 0), box)
+        pygame.draw.rect(surface, WHITE, box.inflate(6, 6), width=3)
+        souldraw.draw_soul(surface, box.x + self.soul[0], box.y + self.soul[1], self.value, outline="red")
+        hint = self.small.render("Try it: arrow keys", True, GREY)
+        surface.blit(hint, hint.get_rect(midtop=(box.centerx, box.bottom + 6)))

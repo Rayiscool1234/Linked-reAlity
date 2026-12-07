@@ -84,6 +84,8 @@ import library as shared_library   # (18c) the library on the master server
 import libitems
 import portraitsets
 from libraryscreen import LibraryScreen
+import soulstates   # (19a)
+from soulpicker import SoulPicker
 from pixeleditor import PixelEditor
 from lookshare import LookShareError, export_look, install as install_look, prepare_look_import   # (17c)
 from importmenu import ImportWhere
@@ -182,6 +184,8 @@ class Game:
     characters = []             # what the character picker lists, in order
     editing = None              # the character being edited (None = making a new one)
     character = None            # who's playing right now
+    soul_here = None            # (19a) the SOUL colour a server keeps for you (its rules lock it), or None
+    edit_soul = "red"           # (19a) the SOUL colour, while editing a character
     play_time = 0.0             # seconds this character has spent in this world
     look_problems = set()       # look and voice problems already printed to the console
     pick_checker = None         # the rules of the world the picker is for (assets.Checker)
@@ -315,6 +319,7 @@ emote_menu = EmoteMenu(panel, screen_center, font, small_font, on_pick=lambda na
                        on_form=lambda form: pick_form(form))  # E (17c: and forms)
 chat_settings_menu = Menu(panel, screen_center, min_size=(560, 0))   # Settings > Chat
 data_menu = Menu(panel, screen_center, min_size=(820, 0), spacing=10)   # (18a fix 1) Settings > Your data
+soul_menu = Menu(panel, screen_center, size=(900, None), spacing=10)   # (19a) the character's SOUL
 rename_menu = Menu(panel, screen_center, min_size=(760, 0), spacing=12)   # (18c) renaming a look, voice, set or face
 portrait_sets_menu = Menu(panel, screen_center, size=(1120, None), spacing=10)   # (18c) Create > Portraits
 set_pick_menu = Menu(panel, screen_center, size=(900, None), spacing=10)   # (18c) a character picks a set
@@ -329,6 +334,7 @@ create_hub = CreateHub(panel, screen_center, font, small_font,   # * Create (16a
                        on_library=lambda: open_library("look", back=open_create))
 pattern_screen = PatternScreen(panel, screen_center, font, small_font,   # Create > Patterns; patternmenu.py
                                on_edit=lambda *args: open_pattern_editor(*args), on_close=lambda: open_create())
+pattern_screen.on_library = lambda: open_library("pattern", back=lambda: pattern_screen.open())   # (19a)
 pattern_editor = PatternEditor(font, small_font)   # the pattern editor; patterneditor.py
 enemy_screen = EnemyScreen(panel, screen_center, font, small_font,   # Create > Enemies; enemymenu.py
                            on_edit=lambda *args: open_enemy_editor(*args), on_close=lambda: open_create())
@@ -363,7 +369,8 @@ world_name_menu = Menu(panel, screen_center, size=(860, None), spacing=12)   # (
 submenus = [join_menu, download_menu, host_menu, settings_menu, pause_menu, worlds_menu, confirm_menu,
             pick_menu, edit_menu, gallery_menu, voice_menu, char_menu, rules_screen.menu,
             portrait_menu, clash_menu, players_screen.menu, emote_menu.menu, chat_settings_menu,
-            spell_menu, attack_menu, data_menu, rename_menu, portrait_sets_menu, set_pick_menu] + pattern_screen.menus + [create_hub.menu] + enemy_screen.menus \
+            spell_menu, attack_menu, data_menu, rename_menu, portrait_sets_menu, set_pick_menu,
+            soul_menu] + pattern_screen.menus + [create_hub.menu] + enemy_screen.menus \
     + battle_list.menus + map_list.menus + room_list.menus + [live_menu] + item_list.menus + shop_list.menus \
     + [import_where.menu, world_name_menu]
 
@@ -455,7 +462,7 @@ def go_back():
     elif portrait_sets_menu.visible:
         open_create()
     elif (gallery_menu.visible or voice_menu.visible or portrait_menu.visible or spell_menu.visible
-          or attack_menu.visible):
+          or attack_menu.visible or soul_menu.visible):
         return_to_editor()
     elif clash_menu.visible:
         cancel_character_import()
@@ -520,6 +527,7 @@ def begin_world(world_id, character, online=None):
         world = open_world(world_id)
         problems = world.check()
         if online is None:
+            game.soul_here = None   # (19a) playing alone: your own SOUL colour
             verdict = world.checker().check(character)   # the world's rules for looks and voices
             if verdict.status == "blocked":
                 toast.show(f"{character.name} can't play in {world.info.name}. {verdict.message}",
@@ -530,6 +538,11 @@ def begin_world(world_id, character, online=None):
             stand_in_note = verdict.message if verdict.status == "stand_in" else None
         else:   # on a server, its rules decide (it says what to wear)
             wear = online.welcome.get("wear") if isinstance(online.welcome.get("wear"), dict) else {}
+            kept = online.welcome.get("soul")   # (19a) a server whose rules lock SOUL colours keeps yours
+            game.soul_here = soulstates.clean(kept) if isinstance(kept, str) else None
+            if game.soul_here and game.soul_here != character.soul:
+                toast.show(f"This server keeps your SOUL {soulstates.name_of(game.soul_here)}: its rules lock SOUL "
+                           "colours.")
             stand_in_note = " ".join(str(r) for r in (wear.get("reasons") or [])[:4])[:300] or None
             if isinstance(wear.get("look"), dict):
                 asset = find_look(wear["look"], world)
@@ -612,6 +625,7 @@ def leave_online(reason="The host left the game."):
     if game.session is not None:
         game.session.leave()
         game.session = None
+    game.soul_here = None   # (19a)
     char_menu.session = None
     chat.stop()
     for client in (game.joining, game.asking, game.pending_join, game.rules_query):
@@ -678,6 +692,7 @@ def start_battle(args, done):
     game.state = "battle"
     game.invite, game.invite_shown = None, False
     game.view = battle_screen
+    battle_screen.soul_fill = soul_now()   # (19a) your SOUL's colour
     battle_screen.start(fight, world, on_end=finish_battle, game_over=game_over,
                         rewards=rules is None or rules.rewards,
                         spells=None if rules is None else rules.spells,
@@ -829,6 +844,7 @@ def join_battle(data):
     else:
         game_over = book.settings.game_over
     try:
+        battle_screen.soul_fill = soul_now()   # (19a) your SOUL's colour
         battle_screen.start_follower(state, world, book, overworld.state, on_end=finish_battle, game_over=game_over,
                                      rewards=rules.rewards, spells=rules.spells, alert=chat.alert, lock=chat.lock,
                                      background=None, coop=coop_setup())
@@ -1038,6 +1054,8 @@ def show_duel(opponent_id, state, lead, duel=None):
     game.view = duel_screen
     game.state = "battle"
     game.invite, game.invite_shown = None, False
+    duel_screen.soul_fill = soul_now()   # (19a) your SOUL's colour
+    duel_screen.states = session.rules.pvp_states   # (19a) attacks may set the SOUL's state
     duel_screen.start_duel(session.you, opponent_id, state, world, on_end=finish_battle, net=session.send_coop,
                            lead=lead, duel=duel, choose_time=session.rules.choose_time,
                            patterns=world.battles().patterns, sheet_for=sheet_for, alert=chat.alert,
@@ -1815,7 +1833,8 @@ def start_joining(character):
                            "look": {"name": character.sprite,
                                     "fp": own_look.fingerprint if own_look and own_look.usable else None},
                            "voice": character.voice,
-                           "voice_fp": own_voice.fingerprint if own_voice and own_voice.usable else None}}
+                           "voice_fp": own_voice.fingerprint if own_voice and own_voice.usable else None,
+                           "soul": character.soul}}   # (19a; older servers ignore it)
     if online.get("code"):   # across the internet, through the master server
         master = master_address(settings["master_server"])
         game.joining = NetClient(master[0], master[1], "join", hello, game.identity,
@@ -1917,6 +1936,7 @@ def open_editor(character=None):
     game.edit_portrait = character.portrait if character else ""
     game.edit_spells = list(character.spells) if character else []
     game.edit_attacks = list(character.attacks) if character else []
+    game.edit_soul = character.soul if character else "red"   # (19a)
     edit_error.set_text("")
     show_edit_choices()
     open_menu(edit_menu)
@@ -1952,6 +1972,7 @@ def show_edit_choices():
     count = len(faces.names) if faces else 0
     portraits_button.set_text(f"Portraits: {count} face{'s' if count != 1 else ''}" if count
                               else "Portraits: none")
+    soul_button.set_text(f"SOUL: {'Custom' if soulstates.is_custom(game.edit_soul) else game.edit_soul.title()}")   # (19a)
     look_preview.set_sheet(load_look_file(look.path)[0] if look is not None and look.usable
                            else load_look("player")[0])
 
@@ -2095,6 +2116,7 @@ def finish_edit():
         character.portrait = game.edit_portrait
     else:
         character = new_character(name, bio, game.edit_look, game.edit_voice)
+    character.soul = soulstates.clean(game.edit_soul)   # (19a)
     character.spells = list(game.edit_spells)
     character.attacks = list(game.edit_attacks)
     try:
@@ -2440,14 +2462,16 @@ bio_field = TextField(small_font, 600, MAX_BIO, lines=3,
 look_button = Button("Look: Default", font, (0, 0), lambda: open_look_gallery(), padding=5)
 voice_button = Button("Voice: Default", font, (0, 0), lambda: open_voice_list(), padding=5)
 portraits_button = Button("Portraits: none", font, (0, 0), lambda: open_portraits(), padding=5)
+soul_button = Button("SOUL: Red", font, (0, 0), lambda: open_soul(), padding=5)   # (19a)
 look_preview = SpritePreview()
 edit_error = TextBlock(small_font, 600, lines=2, align="center")
 edit_menu.add(edit_title)
-edit_menu.add(Label("Name", small_font, color=GREY), space_before=2)
+edit_menu.add(Label("Name", small_font, color=GREY, padding=4), space_before=2)
 edit_menu.add(name_field)
-edit_menu.add(Label("Bio", small_font, color=GREY))
+edit_menu.add(Label("Bio", small_font, color=GREY, padding=4))
 edit_menu.add(bio_field)
-edit_menu.add(Row([look_preview, Column([look_button, voice_button, portraits_button], spacing=2)],
+edit_menu.add(Row([look_preview, Column([Row([look_button, voice_button], spacing=12),   # (19a: two by two, with SOUL)
+                                         Row([portraits_button, soul_button], spacing=12)], spacing=4)],
                   spacing=30))
 edit_menu.add(edit_error)
 spells_button = Button("Spells: none", small_font, (0, 0), lambda: open_spells())
@@ -2531,6 +2555,31 @@ portrait_menu.add(portrait_for)
 portrait_menu.add(portrait_big, space_before=4)
 portrait_menu.add(portrait_strip)
 portrait_menu.add(portrait_details)
+soul_picker = SoulPicker(font, small_font)   # (19a) the character's SOUL
+soul_menu.add(Label("SOUL", font))
+soul_menu.add(Label("Your SOUL's colour: one of the seven, or your own", small_font, color=GREY))
+soul_menu.add(soul_picker, space_before=6)
+soul_menu.add(Row([Button("Done", font, (0, 0), lambda: keep_soul()), Button("Cancel", font, (0, 0), go_back)],
+                  spacing=40))
+
+
+def open_soul():
+    soul_picker.set_value(game.edit_soul)
+    open_menu(soul_menu)
+
+
+def keep_soul():
+    game.edit_soul = soul_picker.value
+    return_to_editor()
+
+
+def soul_now():
+    """(19a) Your SOUL's colour right now: what a server keeps for you, else your character's."""
+    if game.soul_here:
+        return game.soul_here
+    return getattr(game.character, "soul", "red") or "red"   # (a room editor's walk-around stand-in has none)
+
+
 use_set_button = Button("Use a set", font, (0, 0), lambda: open_set_pick())   # (18c)
 save_set_button = Button("Save as a set", font, (0, 0), lambda: save_faces_as_set())
 portrait_menu.add(Row([use_set_button, save_set_button, portraits_folder_button,
@@ -2988,6 +3037,15 @@ def keep_master_setting():
 
 
 fullscreen_toggle = watch(Toggle("Fullscreen", font, settings["fullscreen"], on_fullscreen_toggled), "fullscreen")
+
+
+def on_soul_hints_toggled(on):
+    """(19a) The line above the bullet box saying what a SOUL state does."""
+    soulstates.SHOW_HINTS = on
+    set_setting(settings, "soul_hints", on)
+
+
+soulstates.SHOW_HINTS = settings["soul_hints"]
 master_field = TextField(font, 440, 120, placeholder="none (e.g. master.example.com)",
                          on_enter=keep_master_setting)
 master_field.set_text(settings["master_server"])
@@ -2995,7 +3053,8 @@ settings_menu.add(Label("Settings", font))
 settings_menu.add(volume_slider("Master", "master", release_sound="click"), space_before=8)
 settings_menu.add(volume_slider("Music", "music"))
 settings_menu.add(volume_slider("Sound FX", "sfx", release_sound="click"))
-settings_menu.add(Row([watch(Toggle("Mute", font, settings["muted"], on_mute_toggled), "muted"), fullscreen_toggle],
+settings_menu.add(Row([watch(Toggle("Mute", font, settings["muted"], on_mute_toggled), "muted"), fullscreen_toggle,
+                       watch(Toggle("SOUL hints", font, settings["soul_hints"], on_soul_hints_toggled), "soul_hints")],
                       spacing=40), space_before=8)
 settings_menu.add(Row([Button("Chat", font, (0, 0), lambda: open_menu(chat_settings_menu)),
                        Button("Your data", font, (0, 0), lambda: open_data_menu()),   # (18a fix 1)
@@ -3265,12 +3324,12 @@ def library_got(path, item, server):
             got_done("stamp", stamp.folder, item, server, f"the stamp {name}: it's on the Stamps tab of any room's Tiles.")
             if game.library_from and game.library_from[0] == "rooms":
                 room_editor._load_stamps()
-        elif kind in ("tileset", "room"):
+        elif kind in ("tileset", "room", "pattern"):
             place = game.library_from[2] if game.library_from else None
-            if place is not None:
+            if place is not None and kind != "pattern":
                 library_into(kind, path, item, server, place)
                 return
-            places = [p for p in patternlib.places() if p.is_world and not p.read_only]
+            places = [p for p in patternlib.places() if not p.read_only and (p.is_world or kind == "pattern")]
             if not places:
                 library_screen._flash("Make a world of your own first (Worlds > Duplicate makes one).", ERROR_COLOR)
                 return
@@ -3290,6 +3349,12 @@ def importer_found(kind, name):
 def library_into(kind, path, item, server, place):
     set_setting(settings, "last_import_world", place.key)
     try:
+        if kind == "pattern":   # (19a) a pattern: yours, or one of your worlds'
+            pattern_id = patternlib.prepare_pattern_import(path, place).commit(keep_both=True)
+            got_done("pattern", (place.key, pattern_id), item, server,
+                     f"the pattern {item['name']} into {place.name if place.is_world else 'your patterns'}"
+                     f" ({pattern_id}): Create > Patterns has it.")
+            return
         if kind == "tileset":
             key = maplib.import_tileset(place.world_root, path)
             got_done("tileset", (place.key, key), item, server, f"the tileset {item['name']} into {place.name}.")
@@ -3299,7 +3364,7 @@ def library_into(kind, path, item, server, place):
             room_id, note = maplib.import_room(place, path)
             got_done("room", (place.key, room_id), item, server,
                      f"the room {item['name']} into {place.name} as {room_id}." + (f" {note}" if note else ""))
-    except (maplib.MapError, OSError) as err:
+    except (maplib.MapError, patternlib.PatternImportError, OSError) as err:
         library_screen._flash(f"Couldn't bring it in: {err}", ERROR_COLOR)
 
 
@@ -4212,6 +4277,7 @@ def start_test_fight(world, fight, back, ask, invincible, game_over=False, backg
     game.state = "testfight"
     game.view = battle_screen
     game.test_back, game.test_ask = back, ask
+    battle_screen.soul_fill = soul_now()   # (19a) your SOUL's colour
     battle_screen.start(fight, world, on_end=end_test_fight, game_over=game_over, rewards=True, background=background)
     toast.show("Test battle: nothing is kept" + (", and you're invincible" if invincible else "") + ". Escape stops it.")
 

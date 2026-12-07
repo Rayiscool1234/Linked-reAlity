@@ -29,7 +29,9 @@ import random
 import pygame
 
 from battle import DEFEND_TP, GRAZE_TP, SPELLS, TP_MAX, BattleDef, EnemyDef, Fight, Member
-from battlescreen import BACK, BattleScreen, _heart, _move
+from battlescreen import BACK, BattleScreen, _fire, _heart, _move
+import souldraw   # (19a)
+import soulstates
 from sprites import placeholder_sheet
 from bullets import Wave
 from coop import WAIT_LIMIT, draw_clock
@@ -211,6 +213,7 @@ class Duel:
 
 class DuelScreen(BattleScreen):
     """A battle between players, on your screen: you on the left, them on the right."""
+    states = True   # (19a) attacks may set the SOUL's state (a server's rule can turn it off)
 
     def start_duel(self, you, opponent, state, world=None, on_end=None, net=None, lead=False, duel=None,
                    choose_time=30, patterns=None, sheet_for=None, alert=None, lock=None, spells=None,
@@ -510,8 +513,11 @@ class DuelScreen(BattleScreen):
         pattern = self._pattern(attacker, pattern_id)
         if pattern is None:
             pattern = self.patterns.get("rain") if self.patterns is not None else None
-        self.wave = Wave([(pattern, strength, None)], seed=seed) if pattern is not None else None
+        self.wave = Wave([(pattern, strength, None)], seed=seed, states=self.states) if pattern is not None else None
+        self.wave_began = self.time
         self.watching = attacker == self.you
+        if self.wave is not None and self.watching:
+            self.wave.ghost = True   # (19a) their SOUL moves on their screen: it's only shown here
         self.defender_done = False
         self.ghost = None
         self.phase = "bullets"
@@ -535,11 +541,12 @@ class DuelScreen(BattleScreen):
             return
         if wave.done:
             return
-        hits, grazes = wave.update(dt, _move(keys))
+        hits, grazes = wave.update(dt, _move(keys), _fire(keys))
         self.soul_timer += dt
         if self.soul_timer >= SOUL_EVERY:
             self.soul_timer = 0.0
-            self.net("share", data={"k": "soul", "x": round(wave.soul.x, 1), "y": round(wave.soul.y, 1)})
+            self.net("share", data={"k": "soul", "x": round(wave.soul.x, 1), "y": round(wave.soul.y, 1),
+                                    "c": soulstates.clean(self.soul_fill)})   # (19a: older games ignore "c")
         if self.lead:
             if grazes:
                 self.duel.graze(self.you, grazes)
@@ -638,7 +645,7 @@ class DuelScreen(BattleScreen):
         data = message.get("data") if isinstance(message.get("data"), dict) else {}
         if action == "data" and message.get("shared"):
             if data.get("k") == "soul" and _number(data.get("x")) is not None and _number(data.get("y")) is not None:
-                self.ghost = (data["x"], data["y"], self.time)
+                self.ghost = (data["x"], data["y"], self.time, soulstates.clean(data.get("c")))
             return
         if action in ("cancel", "left") and not self.ended:
             name = self.fight.foes[0].name
@@ -779,11 +786,13 @@ class DuelScreen(BattleScreen):
         left, top, width, height = self.wave.box
         pygame.draw.rect(surface, (0, 0, 0), (left, top, width, height))
         pygame.draw.rect(surface, WHITE, (left - 4, top - 4, width + 8, height + 8), width=4)
+        souldraw.draw_under(surface, self.wave)   # (19a)
         for b in self.wave.bullets:
             if left - b.r <= b.x <= left + width + b.r and top - b.r <= b.y <= top + height + b.r:
-                pygame.draw.circle(surface, b.color, (round(b.x), round(b.y)), round(b.r))
-        if self.ghost is not None:
-            _heart(surface, round(self.ghost[0]) - 7, round(self.ghost[1]) - 7)
+                souldraw.draw_bullet(surface, b)
+        if self.ghost is not None:   # (19a: their SOUL, in their colour, with the state's outline)
+            souldraw.draw_soul(surface, self.ghost[0], self.ghost[1], self.ghost[3] if len(self.ghost) > 3 else "red",
+                               outline=self.wave.state)
         label = self.small.render(f"{self.fight.foes[0].name} is dodging your attack!", True, GREY)
         surface.blit(label, label.get_rect(midtop=(left + width // 2, top + height + 14)))
 
