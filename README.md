@@ -37,7 +37,8 @@ from other people are safe to play.
 | 🗺️ **Worlds** | Rooms made in the game or in [Tiled](https://www.mapeditor.org/), warps, NPCs, triggers, music, and scripts with dialogue, choices, flags, items and stats |
 | 🖌️ **Map maker** | Make rooms without Tiled (**Create > Maps**): open a map (one of your worlds), **New room** with a name and a size (empty, or a copy of any room), then paint it on the room editor's **Tiles** tab: layers (one can block the way or be drawn over the player), a tileset palette, Pencil, Rectangle, Fill, Eraser and Pick up (right-click), **Solid** for invisible walls (shown in red), always-solid tiles like water, and dragging an edge to change the room's size. Add tilesets from a picture or another map, keep areas of tiles as **stamps** for any map, and share stamps, tilesets and rooms as `.zip` files. Rooms stay Tiled files, so they open in both |
 | ✏️ **Sprite maker** | Draw looks and tiles pixel by pixel in the game: **Draw** in the Look gallery (a look from nothing) or in the look importer (every facing of what's picked, battle poses too), and **Draw** by a tile in the map maker (or **Add tileset > Draw one**). Pencil, eraser, fill, line, rectangle, colour picker, select and move, mirror drawing, the last frame shown faintly, a picture to trace, frames to copy, zoom, undo, and the animation playing as you draw; pens of any size, square or round, with up to 8 saved; a palette saved with each look or tileset |
-| 🧍 **Characters** | Your own characters with looks, voices, portraits and a bio; progress is saved per character and per world; export a character as a `.zip` to share it |
+| 🧍 **Characters** | Your own characters with looks, voices, portraits and a bio; progress is saved per character and per world; export a character as a `.zip` to share it. Your looks, voices and portrait sets have a place of their own in **Create** too (18c) |
+| 📚 **Library** | Share looks, tilesets, stamps, room templates, voices and portrait sets with everyone on your master server, and get what others shared (**Create > Library**, or **Library** in the Look gallery, the voice list and a room's Tiles tab): search, newest or most downloaded, previews, Update when there's a newer version, credit to whoever made it, reports, and tools for the server's owner (18c) |
 | ⚔️ **Battles** | FIGHT, ACT, MAGIC, ITEM, SPARE and DEFEND with a timing bar, TP, spells and mercy; bullet patterns as files, including blue and orange bullets |
 | 🤝 **Together** | Co-op battles (others nearby can ask to join yours) and friendly one-on-one battles between players |
 | 🎨 **Pattern editor** | Make bullet patterns in the game: a timeline, a live preview, test them with your own heart, fairness warnings; use them as your own attacks |
@@ -208,8 +209,8 @@ A server keeps what was placed on it live in `live/` in its data folder, in the 
 format as a world's `placed/` folder, so it can be copied into the world by hand. When you
 host from the game, **Create > Maps > (your world) > From your server** copies it into your world.
 
-The master server and relay (join codes, the public list, and connections through
-strict routers) are set up as described in [`Deploy/SETUP.md`](Deploy/SETUP.md).
+The master server and relay (join codes, the public list, connections through strict
+routers, and the library) are set up as described in [`Deploy/SETUP.md`](Deploy/SETUP.md).
 
 </details>
 
@@ -257,6 +258,8 @@ Every format is explained at the top of the file that reads it:
 | Sprites and animations | [`sprites.py`](sprites.py) |
 | Character looks from pictures (the look importer) | [`lookimport.py`](lookimport.py) |
 | Sharing finished looks (Import, Export) | [`lookshare.py`](lookshare.py) |
+| Portrait sets | [`portraitsets.py`](portraitsets.py) |
+| The library on the master server | [`library.py`](library.py), [`libraryscreen.py`](libraryscreen.py) |
 | Server rules | [`serverrules.py`](serverrules.py) |
 
 The `sandbox` world in `Worlds/` is a small working example of all of it.
@@ -364,6 +367,57 @@ version see a look over 256 KB as the Default look (and are told it needs 17c fi
 so does everyone on a server older than 17c fix 1 (you're told). The gallery says when a
 look is over 1 MB.
 
+### Looks, voices and portraits in Create (18c)
+
+**Create** is in two groups now: *For your worlds* (Maps, Enemies, Battles, Patterns,
+Items, Shops) and *For your characters* (Looks, Voices, Portraits), then **Library** and
+**Import**. It scrolls with the mouse wheel or the arrow keys.
+
+- **Looks:** the Look gallery, without a character to dress: **Import**, **Draw**,
+  **Edit**, **Export**, **Rename**, **Delete**, **Folder** and **Library**.
+- **Voices:** **Play**, **Import** (a `.wav` or `.ogg`, or drop one on the window),
+  **Rename**, **Delete**, **Export** and **Library**. Characters using a voice follow it
+  when it's renamed.
+- **Portraits:** sets of faces, one picture per expression, for any character. **New**
+  makes one from a folder of `.png` faces (or a `.zip`, or one picture; dropping them on
+  the window works too), with `neutral` first. **Draw a face** opens the sprite maker on
+  the picked face (up to 128 x 128). Faces can be renamed, moved earlier or later, and
+  removed. In the character editor, **Portraits > Use a set** copies a set's faces into the
+  character, and **Save as a set** keeps a character's faces as a set.
+- **Deleting** a look or voice that characters use asks first, and those characters go
+  back to the Default one. Characters that made it their own (**Make Own**) keep their copy.
+
+### The library (18c)
+
+A master server can keep a library of what players share: looks, tilesets, stamps, room
+templates, voices and portrait sets (not whole worlds or characters). Open it from
+**Create > Library**, or **Library** in the Look gallery, the voice list, Create >
+Portraits and a room's **Tiles** tab (which shows only tilesets and stamps, and puts what
+you get straight into that map). It uses the master server set in **Settings**.
+
+- **Finding things:** a tab for each kind, a search over names, tags and who made it, and
+  **Newest** or **Most downloaded**. Previews are made by the uploader's game; voices play
+  a sample.
+- **Get** brings it in the way **Import** does, and keeps who made it ("by Sam #1a2b").
+  When a newer version is shared, the button says **Update**. Something made with a newer
+  version of the game asks first.
+- **Share something** picks one of your own things, with a name, up to 5 tags and an
+  optional description (up to 200 letters). Your name is shown with a code from your
+  player ID, so two Sams can't be mixed up. The rules are shown before your first share,
+  and again when they change. Sharing again with the same name puts up a new version.
+  Built-in things can't be shared, nor someone else's thing unchanged; a changed copy says
+  whose it was based on.
+- **Limits:** 1 MB each, 50 things each, 10 shares a day (the server's owner can change
+  these).
+- **Mine:** what you shared, how often it was got, **Update** and **Delete**. Something an
+  owner removed shows why for a while.
+- **Report** asks why. Something three players report is hidden until an owner looks.
+- **Owners** (player IDs listed in the server's `services.json`) get a **Reports** tab:
+  **Remove** (with a reason), **Put back**, and stopping or letting someone upload.
+
+The server keeps only your player ID, the name you give and when you shared. Deleting
+something takes it out of the library; people who already got it keep their copy.
+
 ## ✦ Roadmap
 
 - [x] Worlds, rooms and scripting
@@ -388,7 +442,7 @@ look is over 1 MB.
 - [x] A map maker: new rooms, painting tiles, layers, invisible walls, tilesets and stamps (Create > Maps, 18a)
 - [x] Your data in one place for every version, Mac versions built by GitHub, and Cmd as Ctrl (18a fix 1)
 - [x] A sprite maker: looks and tiles drawn pixel by pixel (Draw, 18b)
-- [ ] Sharing what you make (18c)
+- [x] Sharing what you make: a library on the master server, and looks, voices and portrait sets in Create (18c)
 - [ ] Vessels and magic
 
 ## ✦ Credits

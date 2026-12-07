@@ -13,6 +13,7 @@ import math
 import os
 
 from paths import SETTINGS_FILE, ensure_user_dirs
+from versions import MASTER_SERVER
 
 SETTINGS_VERSION = 1
 
@@ -29,7 +30,7 @@ DEFAULTS = {
     "host_port": 7777,
     "show_on_lan": True,
     "join_address": "",    # the Join screen's last typed address
-    "master_server": "",   # a master server's address (join codes, the online list)
+    "master_server": MASTER_SERVER,   # a master server's address (join codes, the online list, the library)
     "list_publicly": False,
     "open_router_port": False,   # UPnP while hosting (turned on after a warning)
     "chat_boxes": False,   # show every IC chat line as a Deltarune-style box, not a bubble
@@ -38,6 +39,7 @@ DEFAULTS = {
     "trade_requests": "everyone",   # (16e) who may ask you to trade: "everyone" or "nobody"
     "last_import_world": "",       # (17b) the world the one Import put something into last ("world:<id>")
     "pens": [],                    # (18b) the sprite maker's saved pens: [[size, "square" or "round"], ...]
+    "library_name": "",            # (18c) the name you share things in the library under
 }
 
 VOLUME_KEYS = ("master", "music", "sfx")

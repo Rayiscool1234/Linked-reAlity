@@ -33,6 +33,7 @@ Copy these files from the game folder into `/opt/linked-reality`, for example wi
 - `relay.py`
 - `netproto.py`
 - `ed25519.py`
+- `library.py` (the shared library, from 18c)
 - `Deploy/services.json`
 
 Then make the user their owner:
@@ -113,11 +114,73 @@ In the game, open **Settings → Master server** and type the VM's address, such
 `203.0.113.7` or `master.example.com`. Add `:port` only if you changed it from 7780.
 Everyone who wants to use join codes needs the same setting.
 
+## 7. The shared library (18c)
+
+The master server can also keep a library: looks, tilesets, stamps, room templates,
+voices and portrait sets that players share with each other (**Create > Library** in the
+game). It's on when `services.json` has a `library` section with `"enabled": true`, as the
+one in `Deploy` does. Everything it keeps is in `/opt/linked-reality/library`.
+
+To be its owner (you can remove things, put them back, and stop someone from uploading,
+from the **Reports** tab), copy your player ID in the game (**Settings > Copy my player
+ID**) and put it in `owners`. Helpers go in the same list:
+
+```
+"library": {
+  "enabled": true,
+  "owners": ["your player id", "a helper's player id"],
+  "contact": "where to ask for something to be taken down, such as ray on Discord",
+  ...
+}
+```
+
+Then `sudo systemctl restart linked-reality-master`. The log says how many owners it has
+(`journalctl -u linked-reality-master`).
+
+| Setting | Default | What it does |
+| --- | --- | --- |
+| `library.enabled` | true | `false` switches the library off (what's in it is kept). |
+| `library.owners` | (empty) | Player IDs of the owner and helpers. |
+| `library.contact` | (empty) | Shown with the rules: where to ask for something to be taken down. |
+| `library.max_total_mb` | 2048 | The most the whole library may take on the VM's disk. |
+| `library.max_item_kb` | 1024 | The biggest one thing may be. |
+| `library.max_items_per_player` | 50 | Things one player may have in the library. |
+| `library.uploads_per_day` | 10 | Uploads one player may make in any 24 hours. |
+| `library.hide_after_reports` | 3 | Something is hidden after this many different players report it, until an owner looks. |
+| `library.blocked_words` | (empty) | Extra words names, tags and descriptions may not have. |
+| `library.rules_version` | 1 | Change the rules (a `rules` list of sentences) and raise this, and everyone is asked to agree again. |
+
+The server keeps each uploader's player ID, the name they gave and when they uploaded. It
+doesn't keep IP addresses. Every removal is written to `library/log.txt`.
+
+**Backups.** One command copies the whole library into a single file:
+
+```
+cd /opt/linked-reality
+sudo -u linkedreality python3 library.py --backup library-backup.zip --config services.json
+```
+
+Copy `library-backup.zip` somewhere safe (WinSCP works). To restore it, stop the master,
+unzip it into `/opt/linked-reality/library`, and start the master again.
+
 ## Changing settings, updating, stopping
 
 - After editing `services.json`: `sudo systemctl restart linked-reality-master linked-reality-relay`
 - To update, copy the new `.py` files over and restart the same way.
 - To stop for good: `sudo systemctl disable --now linked-reality-master linked-reality-relay`
+
+### Updating to 18c (the library)
+
+1. Copy `master.py`, `relay.py`, `netproto.py`, `ed25519.py` and the new `library.py`
+   into `/opt/linked-reality`, over the old ones.
+2. Don't copy `Deploy/services.json` over yours (it has your settings). Instead, open
+   yours (`sudo nano /opt/linked-reality/services.json`) and add the `library` section
+   from the new one, with your player ID in `owners`. Mind the comma after the `relay`
+   section's closing `}`.
+3. `sudo chown -R linkedreality: /opt/linked-reality`
+4. `sudo systemctl restart linked-reality-master linked-reality-relay`
+5. `journalctl -u linked-reality-master -n 20` should show `Library: on, 0 item(s) ...,
+   1 owner(s)`.
 
 ## Optional: a world that's always online
 

@@ -1173,16 +1173,26 @@ class TilesTab:
                                     stamp is not None)
             bx = self._small_button(surface, bx, y + 4, "Export", self._export_stamp,
                                     "Make a .zip of this stamp (in UserData/exports) to share.", stamp is not None)
-            self._small_button(surface, bx, y + 4, "Import", lambda: self._import_zip("stamp"),
-                               "A stamp's .zip (made with Export). You can drop one on the window too.")
+            bx = self._small_button(surface, bx, y + 4, "Import", lambda: self._import_zip("stamp"),
+                                    "A stamp's .zip (made with Export). You can drop one on the window too.")
+            self._small_button(surface, bx, y + 4, "Library", self._open_library,
+                               "Stamps and tilesets other players shared (18c: through your master server).")
             return
         bx = self._small_button(surface, x, y + 4, "Add tileset", self._add_tileset,
                                 "Add a tileset to the map: a picture cut into tiles, or a copy of another map's.", can)
         bx = self._small_button(surface, bx, y + 4, "Import", lambda: self._import_zip("tileset"),
                                 "A tileset's .zip (made with Export). You can drop one on the window too.", can)
-        self._small_button(surface, bx, y + 4, "Export", self._export_tileset,
-                           "Make a .zip of this tileset and its picture (in UserData/exports) to share.",
-                           self.doc.tileset(self.palette_key) is not None)
+        bx = self._small_button(surface, bx, y + 4, "Export", self._export_tileset,
+                                "Make a .zip of this tileset and its picture (in UserData/exports) to share.",
+                                self.doc.tileset(self.palette_key) is not None)
+        self._small_button(surface, bx, y + 4, "Library", self._open_library,
+                           "Tilesets and stamps other players shared (through your master server); Get puts them "
+                           "in this map.", can)
+
+    def _open_library(self):
+        """(18c) The library, for tilesets and stamps (main.py sets on_library)."""
+        if getattr(self, "on_library", None) is not None:
+            self.on_library()
 
     # --- (18b) Drawing tiles: the sprite maker ---
 

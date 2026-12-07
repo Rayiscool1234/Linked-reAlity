@@ -22,6 +22,17 @@ Messages (netproto framing):
             then punch -> punching, and relay -> relay {relay}
 A game that stops checking in is dropped from the list after EXPIRE seconds. The master
 never sees the game itself, only these introductions.
+
+(18c) The library (library.py), when services.json switches it on:
+    library {protocol, game, player, name} -> challenge {nonce} -> prove {signature}
+            -> library_welcome {rules, rules_version, contact, agreed, owner, stopped, you, limits}
+    then: lib_list {kind, search, sort, page, ask} -> lib_items {items, total, page, pages, ask}
+          lib_get {id} -> lib_item {item, pieces} and lib_piece {id, i, data} for each piece
+          lib_upload {offer} -> lib_send {upload, piece}; lib_piece {upload, i, data}... -> lib_done {item}
+          lib_mine -> lib_mine {items};  lib_delete {id} -> lib_deleted;  lib_report {id, reason} -> lib_reported
+          lib_agree {version} -> lib_agreed;  owners: lib_reports -> lib_reports {items},
+          lib_remove {id, reason}, lib_putback {id}, lib_stop {player, stopped} -> lib_owner_done {what}
+    Anything refused: lib_error {what, reason} (the connection stays open).
 """
 import argparse
 import ipaddress
@@ -33,8 +44,11 @@ import socket
 import threading
 import time
 
+import base64
+
 import ed25519
-from netproto import (MASTER_PREFIX, Connection, ProtocolError, decode, encode, join_code)
+from library import KINDS as LIBRARY_KINDS, PIECE, Library, LibraryError
+from netproto import (JOIN_PREFIX, MASTER_PREFIX, Connection, ProtocolError, decode, encode, join_code)
 from relay import load_config, make_token, stop_on_signals
 
 EXPIRE = 95.0             # seconds without news before a game is dropped
@@ -96,6 +110,7 @@ class Master:
         self.listener = None
         self.stopping = False
         self.summary_at = time.monotonic()
+        self.library = Library(config.get("library"), config.get("folder", "."), log)   # (18c)
 
     def start(self, host="0.0.0.0"):
         self.selector = selectors.DefaultSelector()
@@ -166,7 +181,7 @@ class Master:
                     self._watch(peer)
             elif peer.kind == "server" and now - peer.seen > EXPIRE:
                 self._close(peer, "Gone quiet.")
-            elif peer.kind != "server" and now - peer.seen > (JOIN_TIMEOUT if peer.kind != "player"
+            elif peer.kind != "server" and now - peer.seen > (JOIN_TIMEOUT if peer.kind not in ("player", "library")
                                                               else CLIENT_TIMEOUT):
                 self._close(peer)
             else:
@@ -329,6 +344,8 @@ class Master:
         peer.conn.send({"t": "challenge", "nonce": peer.nonce.hex()})
 
     def _on_prove(self, peer, message):
+        if peer.kind == "library-proving":   # (18c)
+            return self._library_proved(peer, message)
         if peer.kind != "registering":
             return self._close(peer, "Sent an unexpected message.")
         key, info, listed, port, rules = peer.offer
@@ -377,6 +394,119 @@ class Master:
 
     def _on_bye(self, peer, _message):
         self._close(peer)
+
+    # --- (18c) The library ---
+
+    def _on_library(self, peer, message):
+        if peer.kind != "new":
+            return self._close(peer, "Sent an unexpected message.")
+        if not self.library.enabled:
+            return self._refuse(peer, "This master server doesn't have a library.")
+        key = message.get("player")
+        if not (isinstance(key, str) and len(key) == 64 and set(key) <= _HEX64):
+            return self._refuse(peer, "Your player ID isn't valid.")
+        peer.kind = "library-proving"
+        peer.nonce = secrets.token_bytes(32)
+        peer.offer = (key, str(message.get("name", ""))[:30])
+        peer.conn.send({"t": "challenge", "nonce": peer.nonce.hex()})
+
+    def _library_proved(self, peer, message):
+        key, name = peer.offer
+        try:
+            proved = ed25519.verify(bytes.fromhex(key), JOIN_PREFIX + peer.nonce,
+                                    bytes.fromhex(str(message.get("signature"))))
+        except ValueError:
+            proved = False
+        if not proved:
+            return self._refuse(peer, "Your game couldn't prove your player ID.")
+        peer.kind, peer.library_key = "library", key
+        self.library.seen(key, name)
+        peer.conn.send(dict(self.library.welcome(key), t="library_welcome"))
+
+    def _library_do(self, peer, message, action):
+        if peer.kind != "library":
+            return self._close(peer, "Sent an unexpected message.")
+        try:
+            action(peer.library_key)
+        except LibraryError as err:
+            peer.conn.send({"t": "lib_error", "what": message["t"], "reason": str(err)})
+
+    def _on_lib_list(self, peer, message):
+        def go(key):
+            kind = message.get("kind") if message.get("kind") in LIBRARY_KINDS else None
+            out = self.library.listing(kind, str(message.get("search", ""))[:60],
+                                       "downloads" if message.get("sort") == "downloads" else "newest",
+                                       message.get("page") if type(message.get("page")) is int else 0, key)
+            peer.conn.send(dict(out, t="lib_items", ask=str(message.get("ask", ""))[:20]))
+        self._library_do(peer, message, go)
+
+    def _on_lib_get(self, peer, message):
+        def go(key):
+            item, blob = self.library.get(str(message.get("id", ""))[:12], key)
+            count = max(1, -(-len(blob) // PIECE))
+            peer.conn.send({"t": "lib_item", "item": self.library.public(item, key), "pieces": count, "size": len(blob)})
+            for i in range(count):
+                peer.conn.send({"t": "lib_piece", "id": item["id"], "i": i,
+                                "data": base64.b64encode(blob[i * PIECE:(i + 1) * PIECE]).decode("ascii")})
+        self._library_do(peer, message, go)
+
+    def _on_lib_upload(self, peer, message):
+        def go(key):
+            offer = message.get("offer") if isinstance(message.get("offer"), dict) else {}
+            token = self.library.start_upload(key, offer)
+            peer.conn.send({"t": "lib_send", "upload": token, "piece": PIECE})
+        self._library_do(peer, message, go)
+
+    def _on_lib_piece(self, peer, message):
+        def go(key):
+            token = str(message.get("upload", ""))[:16]
+            if self.library.add_piece(token, message.get("i"), message.get("data")):
+                item = self.library.finish(token)
+                peer.conn.send({"t": "lib_done", "item": self.library.public(item, key)})
+        self._library_do(peer, message, go)
+
+    def _on_lib_mine(self, peer, message):
+        self._library_do(peer, message, lambda key: peer.conn.send({"t": "lib_mine", "items": self.library.mine(key)}))
+
+    def _on_lib_delete(self, peer, message):
+        def go(key):
+            self.library.delete(key, str(message.get("id", ""))[:12])
+            peer.conn.send({"t": "lib_deleted", "id": message.get("id")})
+        self._library_do(peer, message, go)
+
+    def _on_lib_report(self, peer, message):
+        def go(key):
+            self.library.report(key, str(message.get("id", ""))[:12], message.get("reason"))
+            peer.conn.send({"t": "lib_reported", "id": message.get("id")})
+        self._library_do(peer, message, go)
+
+    def _on_lib_agree(self, peer, message):
+        def go(key):
+            self.library.agree(key, message.get("version"))
+            peer.conn.send({"t": "lib_agreed"})
+        self._library_do(peer, message, go)
+
+    def _on_lib_reports(self, peer, message):
+        self._library_do(peer, message,
+                         lambda key: peer.conn.send({"t": "lib_reports", "items": self.library.reports(key)}))
+
+    def _on_lib_remove(self, peer, message):
+        def go(key):
+            self.library.remove(key, str(message.get("id", ""))[:12], message.get("reason"))
+            peer.conn.send({"t": "lib_owner_done", "what": "remove", "id": message.get("id")})
+        self._library_do(peer, message, go)
+
+    def _on_lib_putback(self, peer, message):
+        def go(key):
+            self.library.put_back(key, str(message.get("id", ""))[:12])
+            peer.conn.send({"t": "lib_owner_done", "what": "putback", "id": message.get("id")})
+        self._library_do(peer, message, go)
+
+    def _on_lib_stop(self, peer, message):
+        def go(key):
+            self.library.stop(key, message.get("player"), message.get("stopped") is not False)
+            peer.conn.send({"t": "lib_owner_done", "what": "stop", "player": message.get("player")})
+        self._library_do(peer, message, go)
 
     # --- Can the host be reached directly? ---
 

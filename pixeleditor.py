@@ -114,8 +114,9 @@ class PixelEditor(EditorParts):
     def open(self, title, tracks, on_done, ask, current=None, index=0, fps=6, palette=None, kind="look",
              can_add=True, can_delete=True, max_frames=64, note=None, pick_png=None, on_cancel=None,
              size=None):
-        """tracks: [Track] (every frame the same size). kind: "look" or "tile" (the preview
-        repeats the tile; no previous frame). Returns None, or why it can't open."""
+        """tracks: [Track] (every frame the same size). kind: "look", "tile" (the preview
+        repeats the tile; no previous frame) or "face" (18c: one picture, no frames strip).
+        Returns None, or why it can't open."""
         tracks = [t for t in tracks if isinstance(t, Track)]
         if not tracks:
             return "Nothing to draw."
@@ -988,9 +989,9 @@ class PixelEditor(EditorParts):
         self._text(surface, fit_text(self.font, self.title, 600), (12, 10), YELLOW, font=self.font)
         x = 1272
         for label, action, help, enabled in (
-                ("Done", self.done, "Keep the drawing (Ctrl+S or Enter). " + ("It's saved when you save the look."
-                                                                         if self.kind == "look" else
-                                                                         "The tileset's picture is saved now."),
+                ("Done", self.done, "Keep the drawing (Ctrl+S or Enter). " + {
+                    "look": "It's saved when you save the look.", "face": "The face is saved now."}.get(
+                    self.kind, "The tileset's picture is saved now."),
                  True),
                 ("Cancel", self.cancel, "Leave without keeping the drawing (Escape).", True),
                 ("Redo", self.redo, "Redo (Ctrl+Y).", bool(self.redo_steps)),
@@ -1164,6 +1165,8 @@ class PixelEditor(EditorParts):
         self._pen_bar_set(pygame.mouse.get_pos())
 
     def _draw_frames(self, surface):
+        if self.kind == "face":   # (18c: one picture)
+            return
         x, y = PANEL.x + 8, PANEL.y + 330
         frames = self.track.frames
         label = "Tiles" if self.kind == "tile" else "Frames"
@@ -1230,6 +1233,14 @@ class PixelEditor(EditorParts):
                     for i in range(3):
                         surface.blit(tile, (left + i * canvas.w * scale, top + j * canvas.h * scale))
                 words = "The tile repeated, to see its edges."
+            elif self.kind == "face":
+                canvas = self._shown_canvas()
+                scale = min(PREVIEW / canvas.w, PREVIEW / canvas.h)
+                scale = int(scale) if scale >= 1 else scale
+                size = (max(1, int(canvas.w * scale)), max(1, int(canvas.h * scale)))
+                image = pygame.transform.scale(self._surface_of(canvas), size)
+                surface.blit(image, (rect.centerx - size[0] // 2, rect.centery - size[1] // 2))
+                words = f"The face, {canvas.w} x {canvas.h}."
             else:
                 i = int(self.time * self.fps) % len(frames)
                 canvas = self._shown_canvas() if i == self.index else frames[i].canvas

@@ -25,10 +25,10 @@ other versions away, serverrules.py).
 """
 import re
 
-VERSION = "18b"
+VERSION = "18c"
 OLD = "0.10"            # what every copy up to 16b called itself
 HISTORY = (OLD, "16b.5", "16c", "16c.5", "16d", "16e", "17a", "17b", "17b fix 1", "17c",
-           "17c fix 1", "18a", "18a fix 1", "18b")   # every version so far, oldest first (each delivery adds its own)
+           "17c fix 1", "18a", "18a fix 1", "18b", "18c")   # every version so far, oldest first (each delivery adds its own)
 
 # Things a server (or another player's game) needs for a feature, with the first version
 # that has it. Screens grey out what the other side's version doesn't have, saying why.
@@ -117,3 +117,9 @@ def has(label, feature):
         return True
     order = compare(label, first)
     return order is not None and order >= 0
+
+
+# (18c) The master server a new copy of the game starts with (Settings > Master server), so
+# players find join codes, the game list and the library without typing it. They can change
+# it or clear it; copies that have settings already keep theirs.
+MASTER_SERVER = ""

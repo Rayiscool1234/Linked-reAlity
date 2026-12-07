@@ -5,6 +5,8 @@ servers on the local network.
     client = NetClient(host, port, "join", hello=..., identity=me)
     fetch = NetClient(host, port, "download", hello={"world", "game", "player"}, identity=me)
         # (17a) the world's files: .welcome is the server's file list (worldshare.py)
+    lib = NetClient(master_host, master_port, "library", hello={"game", "player", "name"}, identity=me)
+        # (18c) the master server's library: .welcome is its library_welcome (libraryclient.py)
     while not (client.welcome or client.error):
         client.poll()
     ... every frame: for message in client.poll(): ...;  client.send({...})
@@ -121,6 +123,8 @@ class NetClient:
                     self.conn.send({"t": self.purpose})
                 elif self.purpose == "download":   # (17a)
                     self.conn.send(dict(self.hello, t="getworld", protocol=PROTOCOL))
+                elif self.purpose == "library":   # (18c)
+                    self.conn.send(dict(self.hello, t="library", protocol=PROTOCOL))
                 else:
                     self.conn.send(dict(self.hello, t="hello", protocol=PROTOCOL))
             return []
@@ -160,13 +164,14 @@ class NetClient:
             self.info = message
             self.status = "done"
             self.conn.close()
-        elif self.purpose in ("join", "download") and kind == "challenge":
+        elif self.purpose in ("join", "download", "library") and kind == "challenge":
             try:
                 nonce = bytes.fromhex(str(message.get("nonce")))
             except ValueError:
                 return self._fail("The server sent a broken challenge.")
             self.conn.send({"t": "prove", "signature": self.identity.sign(JOIN_PREFIX + nonce)})
-        elif (self.purpose == "join" and kind == "welcome") or (self.purpose == "download" and kind == "worldfiles"):
+        elif (self.purpose == "join" and kind == "welcome") or (self.purpose == "download" and kind == "worldfiles") \
+                or (self.purpose == "library" and kind == "library_welcome"):
             self.welcome = message
             self.status = "joined"
             self._just_joined = True

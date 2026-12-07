@@ -885,6 +885,99 @@ class Menu:
             widget.handle_event(evt)
 
 
+class ScrollMenu(Menu):
+    """(18c) A Menu of a fixed height whose widgets scroll when they don't all fit: the
+    mouse wheel over it, or Up and Down (when nothing is being typed). Widgets out of
+    view aren't drawn and don't take clicks; "more" shows there's more above or below."""
+
+    STEP = 48
+
+    def __init__(self, panel, center, size, small, padding=(40, 46), spacing=12):
+        self.scroll = 0
+        self.small = small
+        super().__init__(panel, center, size=size, padding=padding, spacing=spacing)
+
+    def _inner(self):
+        """Where widgets show: inside the padding, which keeps room for "more above/below"."""
+        pad_x, pad_y = self.padding
+        return self.rect.inflate(-2 * pad_x + 20, -2 * pad_y + 8)
+
+    def layout(self):
+        pad_x, pad_y = self.padding
+        widgets = [widget for widget, _ in self.items]
+        content_h = (sum(w.rect.height for w in widgets) + sum(extra for _, extra in self.items)
+                     + self.spacing * max(len(widgets) - 1, 0))
+        width = self.size[0] or max(max((w.rect.width for w in widgets), default=0) + 2 * pad_x, self.min_size[0])
+        self.rect = pygame.Rect(0, 0, max(width, self.panel.min_size[0]), max(self.size[1], self.panel.min_size[1]))
+        self.rect.center = self.center
+        if self.bg_surface is None or self.bg_surface.get_size() != self.rect.size:
+            self.bg_surface = self.panel.build(self.rect.size)
+        self.most = max(0, content_h - (self.rect.height - 2 * pad_y))
+        self.scroll = max(0, min(self.scroll, self.most))
+        y = self.rect.top + pad_y - self.scroll
+        for widget, extra in self.items:
+            y += extra
+            widget.set_center((self.rect.centerx, y + widget.rect.height // 2))
+            y += widget.rect.height + self.spacing
+
+    def shown(self, widget):
+        inner = self._inner()
+        return widget.rect.top >= inner.top - 4 and widget.rect.bottom <= inner.bottom + 4
+
+    def scroll_by(self, amount):
+        self.scroll = max(0, min(self.most, self.scroll + amount))
+        self.layout()
+
+    def scroll_to(self, widget):
+        """Scroll so a widget is in view."""
+        inner = self._inner()
+        if widget.rect.top < inner.top:
+            self.scroll_by(widget.rect.top - inner.top)
+        elif widget.rect.bottom > inner.bottom:
+            self.scroll_by(widget.rect.bottom - inner.bottom)
+
+    def open(self):
+        self.scroll = 0
+        super().open()
+
+    def update(self, pos):
+        if not self.visible:
+            return
+        for widget, _ in self.items:
+            widget.update(pos if self.shown(widget) else (-1, -1))
+
+    def draw(self, surface):
+        if not self.visible:
+            return
+        surface.blit(self.bg_surface, self.rect)
+        for widget, _ in self.items:
+            if self.shown(widget):
+                widget.draw(surface)
+        inner = self._inner()
+        if self.scroll > 0:
+            image = self.small.render("more above (scroll)", True, GREY)
+            surface.blit(image, (self.rect.centerx - image.get_width() // 2, self.rect.top + 16))
+        if self.scroll < self.most:
+            image = self.small.render("more below (scroll)", True, GREY)
+            surface.blit(image, (self.rect.centerx - image.get_width() // 2, self.rect.bottom - 16 - image.get_height()))
+
+    def handle_event(self, evt):
+        if not self.visible:
+            return
+        if evt.type == getattr(pygame, "MOUSEWHEEL", -1):
+            if self.rect.collidepoint(pygame.mouse.get_pos()):
+                self.scroll_by(-int(round(getattr(evt, "precise_y", evt.y) or evt.y)) * self.STEP)
+            return
+        if evt.type == pygame.KEYDOWN and TextField.focused is None and evt.key in (pygame.K_UP, pygame.K_DOWN):
+            self.scroll_by(self.STEP if evt.key == pygame.K_DOWN else -self.STEP)
+            return
+        pos = getattr(evt, "pos", None)
+        for widget, _ in self.items:
+            if pos is not None and not self.shown(widget):
+                continue
+            widget.handle_event(evt)
+
+
 class Toast:
     """A message at the bottom of the screen that fades out after a few seconds.
 

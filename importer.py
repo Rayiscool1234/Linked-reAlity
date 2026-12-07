@@ -33,10 +33,12 @@ from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
 LABEL = ".linked-reality.json"
-KINDS = ("world", "character", "pattern", "enemy", "battle", "shop", "look", "room", "tileset", "stamp")
+KINDS = ("world", "character", "pattern", "enemy", "battle", "shop", "look", "room", "tileset", "stamp",
+         "voice", "portraits")   # (18c: a voice and a portrait set, shared from Create or the library)
 NOUNS = {"world": "a world", "character": "a character", "pattern": "a bullet pattern", "enemy": "an enemy",
          "battle": "a battle", "shop": "a shop", "look": "a look", "pictures": "pictures for a look",
-         "room": "a room template", "tileset": "a tileset", "stamp": "a stamp"}
+         "room": "a room template", "tileset": "a tileset", "stamp": "a stamp", "voice": "a voice",
+         "portraits": "a portrait set"}
 MAX_JSON = 2 * 1024 * 1024   # bytes of a main .json read to tell what it is
 NOT_KNOWN = "This isn't something Linked Reality can import."
 GIF = ("That's a GIF: the game can only read its first frame. Save each frame as a PNG, "

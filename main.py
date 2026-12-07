@@ -1,6 +1,7 @@
 import json
 import shutil
 import threading
+import zipfile
 from types import SimpleNamespace
 import copy
 import time
@@ -24,7 +25,7 @@ import userdata   # (18a fix 1: your data in one place for every version)
 from characters import (MAX_BIO, MAX_CHARACTERS, MAX_NAME, OWN, CharacterImportError,
                         check_name, clean_text, export_character, prepare_character_import,
                         delete_character, list_characters, mark_played, new_character,
-                        save_character)
+                        save_character, DEFAULT_SPRITE, DEFAULT_VOICE)
 from battle import SPELLS, BattleDef, BattleError, Fight, Member
 from coop import ASK_TIME as JOIN_ASK_TIME, Coop, CoopBattleScreen, joiner_stats
 from duel import Duel, DuelScreen, side_from
@@ -79,6 +80,11 @@ from importer import ImportKindError, recognise   # (17b: one Import for everyth
 from lookimport import LookImporter, LookImportError, compose, preset_from_names, read_pictures   # (17b fix 1)
 from lookimport import drop_look_draft, find_look_draft   # (18b)
 import pixeleditor   # (18b) the sprite maker
+import library as shared_library   # (18c) the library on the master server
+import libitems
+import portraitsets
+from libraryscreen import LibraryScreen
+from pixeleditor import PixelEditor
 from lookshare import LookShareError, export_look, install as install_look, prepare_look_import   # (17c)
 from importmenu import ImportWhere
 import patternlib
@@ -210,6 +216,10 @@ class Game:
     pending_join = None         # joined, waiting for "I agree"
     pick_note = None
     edit_portrait = ""          # the usual expression, while editing
+    manage = None               # (18c) "looks" or "voices": the gallery or voice list opened from Create
+    library_from = None         # (18c) (state, back, world place) to go back to from the library
+    renaming = None             # (18c) what the rename box is renaming: (kind, thing)
+    face_set = None             # (18c) the portrait set a face is being drawn for
     exchange = None             # sharing.Exchange for the server being joined
     importing = None            # a characters.PendingCharacter waiting for Replace / Keep both
     store = None                # what other players shared with us (sharing.ContentStore)
@@ -294,9 +304,9 @@ worlds_menu = Menu(panel, screen_center, size=(900, None), spacing=10)
 confirm_menu = Menu(panel, screen_center, min_size=(640, 0))
 pick_menu = Menu(panel, screen_center, size=(900, None), spacing=10)  # who plays
 edit_menu = Menu(panel, screen_center, size=(760, None), spacing=8)  # new / edit character
-gallery_menu = Menu(panel, screen_center, size=(1060, None), spacing=10)  # pick a look
-voice_menu = Menu(panel, screen_center, size=(900, None), spacing=10)  # pick a voice
-portrait_menu = Menu(panel, screen_center, size=(1000, None), spacing=10)  # a character's faces
+gallery_menu = Menu(panel, screen_center, size=(1200, None), spacing=8)  # pick a look (18c: wider, for its buttons)
+voice_menu = Menu(panel, screen_center, size=(1120, None), spacing=10)  # pick a voice (18c: wider, for its buttons)
+portrait_menu = Menu(panel, screen_center, size=(1200, None), spacing=10)  # a character's faces (18c: wider)
 clash_menu = Menu(panel, screen_center, size=(860, None), spacing=12)  # importing one you have
 char_menu = CharacterMenu(font, small_font, panel)  # C in a world; see charmenu.py
 rules_screen = RulesScreen(panel, screen_center, font, small_font)   # a server's rules; rulesmenu.py
@@ -305,13 +315,18 @@ emote_menu = EmoteMenu(panel, screen_center, font, small_font, on_pick=lambda na
                        on_form=lambda form: pick_form(form))  # E (17c: and forms)
 chat_settings_menu = Menu(panel, screen_center, min_size=(560, 0))   # Settings > Chat
 data_menu = Menu(panel, screen_center, min_size=(820, 0), spacing=10)   # (18a fix 1) Settings > Your data
+rename_menu = Menu(panel, screen_center, min_size=(760, 0), spacing=12)   # (18c) renaming a look, voice, set or face
+portrait_sets_menu = Menu(panel, screen_center, size=(1120, None), spacing=10)   # (18c) Create > Portraits
+set_pick_menu = Menu(panel, screen_center, size=(900, None), spacing=10)   # (18c) a character picks a set
 spell_menu = Menu(panel, screen_center, size=(900, None), spacing=10)   # the editor's Spells
 attack_menu = Menu(panel, screen_center, size=(900, None), spacing=10)  # the editor's Attacks
 create_hub = CreateHub(panel, screen_center, font, small_font,   # * Create (16a); enemymenu.py
                        on_patterns=lambda: open_patterns(), on_enemies=lambda: open_enemies(),
                        on_battles=lambda: open_battles(), on_close=lambda: close_menu(),
                        on_rooms=lambda: open_maps(), on_items=lambda: open_items(), on_shops=lambda: open_shops(),
-                       on_import=lambda: import_with_picker())
+                       on_import=lambda: import_with_picker(), on_looks=lambda: open_create_looks(),   # (18c)
+                       on_voices=lambda: open_create_voices(), on_portraits=lambda: open_portrait_sets(),
+                       on_library=lambda: open_library("look", back=open_create))
 pattern_screen = PatternScreen(panel, screen_center, font, small_font,   # Create > Patterns; patternmenu.py
                                on_edit=lambda *args: open_pattern_editor(*args), on_close=lambda: open_create())
 pattern_editor = PatternEditor(font, small_font)   # the pattern editor; patterneditor.py
@@ -330,6 +345,9 @@ room_list = RoomList(panel, screen_center, font, small_font,   # Create > Maps >
                      on_close=lambda: open_maps(select=room_list.place.key if room_list.place else None))
 room_list.hosting = lambda: game.server is not None   # (16c.5: "From your server" waits until you stop)
 room_editor = RoomEditor(font, small_font)   # the room editor; roomeditor.py
+room_editor.on_library = lambda: open_library("tileset", only=("tileset", "stamp"), place=room_editor.place)   # (18c)
+library_screen = LibraryScreen(font, small_font)   # (18c) Create > Library; libraryscreen.py
+face_editor = PixelEditor(font, small_font)   # (18c) drawing a face for a portrait set
 item_list = ItemList(panel, screen_center, font, small_font,   # Create > Items (16d); enemymenu.py
                      on_edit=lambda *args: open_item_editor(*args), on_close=lambda: open_create())
 item_editor = ItemEditor(font, small_font)   # the item editor; itemeditor.py
@@ -345,7 +363,7 @@ world_name_menu = Menu(panel, screen_center, size=(860, None), spacing=12)   # (
 submenus = [join_menu, download_menu, host_menu, settings_menu, pause_menu, worlds_menu, confirm_menu,
             pick_menu, edit_menu, gallery_menu, voice_menu, char_menu, rules_screen.menu,
             portrait_menu, clash_menu, players_screen.menu, emote_menu.menu, chat_settings_menu,
-            spell_menu, attack_menu, data_menu] + pattern_screen.menus + [create_hub.menu] + enemy_screen.menus \
+            spell_menu, attack_menu, data_menu, rename_menu, portrait_sets_menu, set_pick_menu] + pattern_screen.menus + [create_hub.menu] + enemy_screen.menus \
     + battle_list.menus + map_list.menus + room_list.menus + [live_menu] + item_list.menus + shop_list.menus \
     + [import_where.menu, world_name_menu]
 
@@ -430,6 +448,12 @@ def go_back():
             open_menu(pause_menu)
     elif char_menu.visible:
         char_menu.back()  # one step back inside it, or out of it
+    elif rename_menu.visible:   # (18c)
+        leave_rename()
+    elif set_pick_menu.visible:
+        open_portraits()
+    elif portrait_sets_menu.visible:
+        open_create()
     elif (gallery_menu.visible or voice_menu.visible or portrait_menu.visible or spell_menu.visible
           or attack_menu.visible):
         return_to_editor()
@@ -1953,6 +1977,8 @@ def open_portraits(note=None):
     portrait_for.set_text(f"for {game.editing.name}" if game.editing else "")
     show_portrait()
     portraits_folder_button.enabled = game.editing is not None
+    use_set_button.enabled = game.editing is not None and bool(portraitsets.list_sets())   # (18c)
+    save_set_button.enabled = faces is not None
     open_menu(portrait_menu)
 
 
@@ -2047,6 +2073,10 @@ def toggle_attack(index):
 
 
 def return_to_editor():
+    if game.manage is not None:   # (18c: opened from Create)
+        game.manage = None
+        open_create()
+        return
     show_edit_choices()
     open_menu(edit_menu)
 
@@ -2102,7 +2132,9 @@ def open_look_gallery(note=None, select=None):
     looks = ([look_asset(own, "character", OWN)] if own is not None else []) + list_looks()
     report_problems(looks)
     badge = rule_badge(LOOK)
-    gallery_for.set_text(f"Badges show what {game.pending_world_name} allows" if badge else
+    gallery_title.set_text("Looks" if game.manage else "Choose a look")
+    gallery_for.set_text("Your looks and the game's. Characters pick theirs in the character editor."
+                         if game.manage else f"Badges show what {game.pending_world_name} allows" if badge else
                          "Double-click a look to wear it")
     look_grid.set_looks(looks, select or game.edit_look, badge)
     show_gallery_look(note)
@@ -2112,8 +2144,9 @@ def open_look_gallery(note=None, select=None):
 def show_gallery_look(note=None):
     asset = look_grid.selected_asset
     big_preview.set_sheet(look_grid.sheet(asset))
-    choose_look_button.enabled = asset is not None and asset.usable
+    choose_look_button.enabled = asset is not None and asset.usable and game.manage is None
     copy_look_button.enabled = asset is not None and asset.fingerprint is not None
+    rename_look_button.enabled = delete_look_button.enabled = asset is not None and asset.source == "yours"   # (18c)
     own_look_button.enabled = (asset is not None and asset.usable and asset.source != "character"
                                and game.editing is not None)
     edit_look_button.enabled = export_look_button.enabled = asset is not None and asset.source == "yours"   # (17c)
@@ -2207,8 +2240,9 @@ def open_voice_list(note=None, select=None):
     report_problems(voices)
     game.voices = voices
     badge = rule_badge(VOICE)
-    voice_for.set_text(f"Badges show what {game.pending_world_name} allows" if badge else
-                       "Click a voice to hear it")
+    voice_title.set_text("Voices" if game.manage else "Choose a voice")
+    voice_for.set_text("Your voices and the game's (drop a .wav or .ogg here to add one)" if game.manage else
+                       f"Badges show what {game.pending_world_name} allows" if badge else "Click a voice to hear it")
     rows = []
     for voice in voices:
         if not voice.usable:
@@ -2232,7 +2266,10 @@ def show_voice(index=None, note=None):
     voice = selected_voice()
     usable = voice is not None and voice.usable
     choose_voice_button.enabled = play_voice_button.enabled = usable
+    choose_voice_button.enabled = usable and game.manage is None   # (18c: from Create, nobody to choose for)
     copy_voice_button.enabled = voice is not None and voice.fingerprint is not None
+    rename_voice_button.enabled = delete_voice_button.enabled = export_voice_button.enabled = \
+        voice is not None and voice.source == "yours"
     own_voice_button.enabled = usable and voice.source != "character" and game.editing is not None
     lines = [note] if note else []
     if voice is None:
@@ -2436,44 +2473,53 @@ attack_menu.add(Row([Button("New attack", font, (0, 0), new_attack),
 gallery_for = Label("", small_font, color=GREY)
 big_preview = SpritePreview(size=(180, 310), zoom=6)
 look_grid = LookGrid(font, small_font, on_select=show_gallery_look, on_choose=choose_look)
-gallery_details = TextBlock(small_font, 980, lines=3)
+gallery_details = TextBlock(small_font, 980, lines=2)
 choose_look_button = Button("Choose", font, (0, 0), choose_look)
 copy_look_button = Button("Copy Fingerprint", font, (0, 0),
                           lambda: copy_fingerprint(look_grid.selected_asset, show_gallery_look))
-gallery_menu.add(Label("Choose a look", font))
+gallery_title = Label("Choose a look", font)   # (18c: "Looks" from Create)
+gallery_menu.add(gallery_title)
 gallery_menu.add(gallery_for)
 gallery_menu.add(Row([big_preview, look_grid], spacing=30), space_before=4)
 gallery_menu.add(gallery_details)
 own_look_button = Button("Make Own", font, (0, 0), lambda: make_own(LOOK))
 edit_look_button = Button("Edit", font, (0, 0), lambda: edit_selected_look())          # (17c)
 export_look_button = Button("Export", font, (0, 0), lambda: export_selected_look())
-gallery_menu.add(Row([choose_look_button, own_look_button, copy_look_button,
+rename_look_button = Button("Rename", font, (0, 0), lambda: rename_selected("look"))   # (18c)
+delete_look_button = Button("Delete", font, (0, 0), lambda: delete_selected("look"))
+gallery_menu.add(Row([choose_look_button, own_look_button, copy_look_button, rename_look_button, delete_look_button,
                       Button("Back", font, (0, 0), go_back)], spacing=24))
 gallery_menu.add(Row([Button("Import", font, (0, 0), lambda: import_look_with_dialog()),
                       Button("Draw", font, (0, 0), lambda: draw_new_look()), edit_look_button,   # (18b)
-                      export_look_button,
+                      export_look_button, Button("Library", font, (0, 0),   # (18c)
+                                                 lambda: open_library("look", back=lambda: open_look_gallery())),
                       Button("Folder", font, (0, 0), lambda: open_asset_folder(
                           USER_SPRITES_DIR, "a look's .png and .json", show_gallery_look)),
                       Button("Refresh", font, (0, 0), refresh_looks)], spacing=24), space_before=-4)
 
 voice_for = Label("", small_font, color=GREY)
-voice_list = ListBox(font, small_font, 820, rows=4, on_select=show_voice, empty_text="No voices")
-voice_details = TextBlock(small_font, 820, lines=2)
+voice_list = ListBox(font, small_font, 900, rows=3, on_select=show_voice, empty_text="No voices")
+voice_details = TextBlock(small_font, 900, lines=2)
 choose_voice_button = Button("Choose", font, (0, 0), choose_voice)
 play_voice_button = Button("Play", font, (0, 0), play_sample)
 copy_voice_button = Button("Copy Fingerprint", font, (0, 0),
                            lambda: copy_fingerprint(selected_voice(), show_voice))
-voice_menu.add(Label("Choose a voice", font))
+voice_title = Label("Choose a voice", font)   # (18c: "Voices" from Create)
+voice_menu.add(voice_title)
 voice_menu.add(voice_for)
 voice_menu.add(voice_list, space_before=4)
 voice_menu.add(voice_details)
 own_voice_button = Button("Make Own", font, (0, 0), lambda: make_own(VOICE))
-voice_menu.add(Row([choose_voice_button, play_voice_button, own_voice_button, copy_voice_button],
-                   spacing=24))
-voice_menu.add(Row([Button("Refresh", font, (0, 0), refresh_voices),
+voice_menu.add(Row([choose_voice_button, play_voice_button, own_voice_button, copy_voice_button,
                     Button("Voices Folder", font, (0, 0), lambda: open_asset_folder(
-                        USER_VOICES_DIR, "a .wav or .ogg", show_voice)),
-                    Button("Back", font, (0, 0), go_back)], spacing=40))
+                        USER_VOICES_DIR, "a .wav or .ogg", show_voice))], spacing=20))
+rename_voice_button = Button("Rename", font, (0, 0), lambda: rename_selected("voice"))   # (18c)
+delete_voice_button = Button("Delete", font, (0, 0), lambda: delete_selected("voice"))
+export_voice_button = Button("Export", font, (0, 0), lambda: export_selected_voice())
+voice_menu.add(Row([Button("Import", font, (0, 0), lambda: import_voice_with_dialog()), rename_voice_button,
+                    delete_voice_button, export_voice_button,
+                    Button("Library", font, (0, 0), lambda: open_library("voice", back=lambda: open_voice_list())),
+                    Button("Refresh", font, (0, 0), refresh_voices), Button("Back", font, (0, 0), go_back)], spacing=22))
 
 portrait_for = Label("", small_font, color=GREY)
 portrait_strip = PortraitStrip(small_font, width=900, on_pick=pick_portrait, keys=True)
@@ -2485,9 +2531,11 @@ portrait_menu.add(portrait_for)
 portrait_menu.add(portrait_big, space_before=4)
 portrait_menu.add(portrait_strip)
 portrait_menu.add(portrait_details)
-portrait_menu.add(Row([portraits_folder_button,
+use_set_button = Button("Use a set", font, (0, 0), lambda: open_set_pick())   # (18c)
+save_set_button = Button("Save as a set", font, (0, 0), lambda: save_faces_as_set())
+portrait_menu.add(Row([use_set_button, save_set_button, portraits_folder_button,
                        Button("Refresh", font, (0, 0), lambda: open_portraits(note=("Portraits reloaded.", OK_COLOR))),
-                       Button("Done", font, (0, 0), go_back)], spacing=40))
+                       Button("Done", font, (0, 0), go_back)], spacing=28))
 
 # Replace / Keep both / Cancel, when importing a character you already have
 clash_text = TextBlock(small_font, 760, lines=7, align="center")
@@ -3026,6 +3074,12 @@ def handle_menu_event(evt):
     if evt.type == pygame.DROPFILE and (item_list.visible or shop_list.visible):   # (items aren't; 17b: shops are)
         (item_list if item_list.visible else shop_list).drop(evt.file)
         return
+    if evt.type == pygame.DROPFILE and portrait_sets_menu.visible:   # (18c) faces: a new set
+        new_set_from(evt.file)
+        return
+    if evt.type == pygame.DROPFILE and voice_menu.visible and Path(evt.file).suffix.lower() in (".wav", ".ogg"):
+        import_voice_file(evt.file)
+        return
     if evt.type == pygame.DROPFILE and pick_menu.visible:   # a character's .zip
         import_character_from(evt.file)
         return
@@ -3115,7 +3169,587 @@ def handle_patterns_event(evt):
 def open_create():
     unpin_worlds()   # (17a)
     close_menu()
+    game.manage = None
     create_hub.open()
+
+
+# --- (18c) Create > Looks, Voices and Portraits; the library ---
+
+def open_create_looks():
+    game.editing, game.manage = None, "looks"
+    open_look_gallery()
+
+
+def open_create_voices():
+    game.editing, game.manage = None, "voices"
+    open_voice_list()
+
+
+def handle_screen_event(evt, view):
+    """The library or the sprite maker on a face: a question over it gets the events."""
+    if evt.type == pygame.KEYDOWN and evt.key == pygame.K_ESCAPE and any_submenu_open():
+        go_back()
+        play_sound("click")
+        return
+    if evt.type == pygame.DROPFILE:
+        if any_submenu_open():
+            toast.show("Answer the question first, then drop the file again.")
+        elif hasattr(view, "drop"):
+            view.drop(evt.file)
+        return
+    if any_submenu_open():
+        send_to_open_menu(evt)
+    else:
+        view.handle_event(evt)
+
+
+def screen_ask(question, choices):
+    """A question over the library or the sprite maker: two answers (the first, then the last)."""
+    (yes, on_yes), (no, on_no) = choices[0], choices[-1]
+    ask(question, on_yes, on_no, back_to=False, yes=yes, no=no)
+
+
+def open_library(tab="look", only=None, place=None, back=None):
+    try:
+        master = master_address(settings["master_server"])
+    except ValueError as err:
+        toast.show(f"Master server: {err}", ERROR_COLOR)
+        return
+    if master is None:
+        toast.show("The library is on a master server: set one in Settings (Master server) first.", ERROR_COLOR)
+        return
+    if game.identity is None:
+        game.identity = load_identity()
+    game.library_from = (game.state, back, place)
+    close_menu()
+    library_screen.open(master, game.identity, settings["library_name"], on_get=library_got, on_close=leave_library,
+                        ask=screen_ask, tab=tab, server_name=settings["master_server"].strip(), only=only,
+                        filter_text=live_text, play=lambda path: setattr(game, "sample", [path, 6, 0.0]),
+                        set_name=lambda name: set_setting(settings, "library_name", name))
+    game.state = "library"
+
+
+def leave_library():
+    state, back, _place = game.library_from or ("menu", None, None)
+    game.state = state
+    if back is not None:
+        back()
+    elif state == "menu":
+        open_create()
+
+
+def library_got(path, item, server):
+    """Something got from the library: brought in the way Import does."""
+    kind, name = item["kind"], item["name"]
+    try:
+        if kind == "look":
+            pending = prepare_look_import(path)
+
+            def go(replace):
+                look_id = install_look(pending, replace)
+                got_done("look", USER_SPRITES_DIR / f"{look_id}.json", item, server,
+                         f"the look {name}: it's in your looks (the Look gallery).")
+            if pending.taken:
+                ask(f"You already have a look called {pending.look_id}. Replace it, or keep both?",
+                    lambda: go(True), lambda: go(False), back_to=False, yes="Replace", no="Keep both",
+                    third=("Cancel", None))
+                return
+            go(False)
+        elif kind == "voice":
+            got_done("voice", libitems.install_voice(path), item, server, f"the voice {name}: it's in your voices.")
+        elif kind == "portraits":
+            one = portraitsets.install_set(path)
+            got_done("portraits", one.folder, item, server, f"the portrait set {name}: it's in Create > Portraits.")
+        elif kind == "stamp":
+            stamp = stamplib.import_stamp(path)
+            got_done("stamp", stamp.folder, item, server, f"the stamp {name}: it's on the Stamps tab of any room's Tiles.")
+            if game.library_from and game.library_from[0] == "rooms":
+                room_editor._load_stamps()
+        elif kind in ("tileset", "room"):
+            place = game.library_from[2] if game.library_from else None
+            if place is not None:
+                library_into(kind, path, item, server, place)
+                return
+            places = [p for p in patternlib.places() if p.is_world and not p.read_only]
+            if not places:
+                library_screen._flash("Make a world of your own first (Worlds > Duplicate makes one).", ERROR_COLOR)
+                return
+            import_where.ask(importer_found(kind, name), places, settings["last_import_world"],
+                             on_pick=lambda place: (close_menu(), library_into(kind, path, item, server, place)),
+                             on_cancel=close_menu)
+    except (LookShareError, maplib.MapError, shared_library.LibraryError, portraitsets.PortraitError, OSError,
+            zipfile.BadZipFile) as err:
+        library_screen._flash(f"Couldn't bring it in: {err}", ERROR_COLOR)
+
+
+def importer_found(kind, name):
+    from importer import Found
+    return Found(kind, name)
+
+
+def library_into(kind, path, item, server, place):
+    set_setting(settings, "last_import_world", place.key)
+    try:
+        if kind == "tileset":
+            key = maplib.import_tileset(place.world_root, path)
+            got_done("tileset", (place.key, key), item, server, f"the tileset {item['name']} into {place.name}.")
+            if game.library_from and game.library_from[0] == "rooms":
+                room_editor._tileset_added(key, "Got")
+        else:
+            room_id, note = maplib.import_room(place, path)
+            got_done("room", (place.key, room_id), item, server,
+                     f"the room {item['name']} into {place.name} as {room_id}." + (f" {note}" if note else ""))
+    except (maplib.MapError, OSError) as err:
+        library_screen._flash(f"Couldn't bring it in: {err}", ERROR_COLOR)
+
+
+def got_done(kind, ref, item, server, words):
+    libitems.remember(libitems.thing_for(kind, ref), item, server)
+    library_screen._flash(f"Got {words}", OK_COLOR)
+    print(f"[library] Got {item['kind']} {item['name']} ({item['id']}) from {server}")
+
+
+# Renaming a look, a voice, a portrait set or a face (18c)
+
+rename_title = Label("Rename", font)
+rename_field = TextField(font, 600, 40, placeholder="Its name", on_enter=lambda: finish_rename())
+rename_note = TextBlock(small_font, 680, lines=2, align="center")
+rename_menu.add(rename_title)
+rename_menu.add(rename_field)
+rename_menu.add(rename_note)
+rename_menu.add(Row([Button("Rename", font, (0, 0), lambda: finish_rename()),
+                     Button("Cancel", font, (0, 0), lambda: leave_rename())], spacing=40))
+
+
+def start_rename(kind, thing, current, title):
+    game.renaming = (kind, thing)
+    rename_title.set_text(title)
+    rename_field.set_text(current)
+    rename_note.set_lines([])
+    open_menu(rename_menu)
+    rename_field.focus()
+
+
+def leave_rename():
+    kind = game.renaming[0] if game.renaming else None
+    game.renaming = None
+    if kind == "look":
+        open_look_gallery()
+    elif kind == "voice":
+        open_voice_list()
+    else:
+        open_portrait_sets()
+
+
+def finish_rename():
+    kind, thing = game.renaming
+    text = " ".join(rename_field.text.split())
+    if not text:
+        rename_note.set_lines([("Give it a name.", ERROR_COLOR)])
+        return
+    try:
+        if kind == "look":   # (its title: the look's name for characters stays the same)
+            data = json.loads(thing.path.read_bytes())
+            data["name"] = text[:30]
+            temp = thing.path.with_name(thing.path.name + ".tmp")
+            temp.write_text(json.dumps(data, indent=4) + "\n", encoding="utf-8")
+            temp.replace(thing.path)
+            game.renaming = None
+            open_look_gallery(note=(f"Renamed it {text[:30]}.", OK_COLOR), select=thing.name)
+            return
+        if kind == "voice":
+            new = libitems.safe_stem(text)
+            target = thing.path.with_name(new + thing.path.suffix)
+            if target.exists() and target != thing.path:
+                rename_note.set_lines([(f"You have a voice called {new} already.", ERROR_COLOR)])
+                return
+            thing.path.rename(target)
+            moved = 0
+            for character in list_characters()[0]:   # (characters using it follow it)
+                if character.voice == thing.name:
+                    character.voice = new
+                    save_character(character)
+                    moved += 1
+            game.renaming = None
+            open_voice_list(note=(f"Renamed it {new}." + (f" {moved} character(s) using it use it by its new name."
+                                                         if moved else ""), OK_COLOR), select=new)
+            return
+        if kind == "set":
+            portraitsets.rename_set(thing, text)
+        elif kind == "face":
+            one, face = thing
+            game.face_pick = portraitsets.rename_face(one, face, text)
+    except (OSError, ValueError, portraitsets.PortraitError) as err:
+        rename_note.set_lines([(str(err), ERROR_COLOR)])
+        return
+    game.renaming = None
+    open_portrait_sets()
+
+
+def rename_selected(kind):
+    if kind == "look":
+        asset = selected_own_look()
+        if asset is not None:
+            start_rename("look", asset, asset.title, "Rename the look")
+    else:
+        voice = selected_voice()
+        if voice is not None and voice.source == "yours":
+            start_rename("voice", voice, voice.name, "Rename the voice")
+
+
+def characters_using(kind, name):
+    field = "sprite" if kind == "look" else "voice"
+    return [c for c in list_characters()[0] if getattr(c, field) == name]
+
+
+def delete_selected(kind):
+    """(18c) Delete one of your looks or voices, asking first (and saying who uses it)."""
+    thing = selected_own_look() if kind == "look" else selected_voice()
+    if thing is None or thing.source != "yours":
+        return
+    users = characters_using(kind, thing.name)
+    noun = "look" if kind == "look" else "voice"
+    words = f"Delete the {noun} {thing.title}?"
+    if users:
+        names = ", ".join(c.name for c in users[:3]) + (" and others" if len(users) > 3 else "")
+        words += (f" {len(users)} character(s) use it ({names}): they'll go back to the Default {noun}. "
+                  "Characters that made it their own keep their copy.")
+    back = gallery_menu if kind == "look" else voice_menu
+
+    def go():
+        try:
+            if kind == "look":
+                image = thing.path.with_suffix(".png")
+                thing.path.unlink()
+                image.unlink(missing_ok=True)
+            else:
+                thing.path.unlink()
+            for character in users:
+                if kind == "look":
+                    character.sprite = DEFAULT_SPRITE
+                else:
+                    character.voice = DEFAULT_VOICE
+                save_character(character)
+        except OSError as err:
+            toast.show(f"Couldn't delete it: {err}", ERROR_COLOR)
+        if kind == "look":
+            open_look_gallery(note=(f"Deleted {thing.title}.", OK_COLOR))
+        else:
+            open_voice_list(note=(f"Deleted {thing.title}.", OK_COLOR))
+    ask(words, go, back_to=back, yes="Delete", no="Cancel")
+
+
+def import_voice_with_dialog():
+    if not desktop.dialogs_available():
+        show_voice(note=("Drag a .wav or .ogg onto this window to import it.", GREY))
+        return
+    was_fullscreen = pygame.display.is_fullscreen()
+    if was_fullscreen:
+        pygame.display.toggle_fullscreen()
+    try:
+        path = desktop.pick_file("Choose a voice (.wav or .ogg)", [("Sounds", "*.wav *.ogg"), ("All files", "*.*")])
+    finally:
+        if was_fullscreen:
+            pygame.display.toggle_fullscreen()
+    if path is not None:
+        import_voice_file(path)
+
+
+def import_voice_file(path):
+    path = Path(path)
+    try:
+        if path.stat().st_size > 2 * 1024 * 1024:
+            raise ValueError("it's over 2 MB")
+        USER_VOICES_DIR.mkdir(parents=True, exist_ok=True)
+        stem = libitems.safe_stem(path.stem)
+        final, n = stem, 2
+        while any((USER_VOICES_DIR / f"{final}{s}").exists() for s in (".wav", ".ogg")):
+            final, n = f"{stem}_{n}", n + 1
+        shutil.copyfile(path, USER_VOICES_DIR / f"{final}{path.suffix.lower()}")
+    except (OSError, ValueError) as err:
+        show_voice(note=(f"Couldn't import it: {err}", ERROR_COLOR))
+        return
+    open_voice_list(note=(f"Imported the voice {final}.", OK_COLOR), select=final)
+
+
+def export_selected_voice():
+    voice = selected_voice()
+    if voice is None or voice.source != "yours":
+        return
+    try:
+        data = libitems.export_bytes(libitems.Thing("voice", voice.path, voice.name))
+        target = USER_DIR / "exports" / f"{voice.name} voice.zip"
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(data)
+    except (OSError, shared_library.LibraryError) as err:
+        show_voice(note=(f"Couldn't export it: {err}", ERROR_COLOR))
+        return
+    desktop.open_folder(target.parent)
+    show_voice(note=(f"Exported to {target.name} (in UserData/exports): send that file to share the voice.", OK_COLOR))
+
+
+# Create > Portraits: portrait sets of your own (18c)
+
+sets_list = ListBox(font, small_font, 900, rows=2, on_select=lambda i: show_portrait_set(),
+                    empty_text="No portrait sets yet. New makes one from pictures, or drop a folder of faces here.")
+sets_strip = PortraitStrip(small_font, width=900, on_pick=lambda name: pick_set_face(name), keys=False)
+sets_details = TextBlock(small_font, 900, lines=2, align="center")
+set_buttons = {name: Button(name, font, (0, 0), action) for name, action in (
+    ("New", lambda: new_set_with_dialog()), ("Rename", lambda: rename_portrait_set()),
+    ("Delete", lambda: delete_portrait_set()), ("Export", lambda: export_portrait_set()),
+    ("Draw a face", lambda: draw_face()), ("Rename face", lambda: rename_set_face()),
+    ("Earlier", lambda: move_set_face(-1)), ("Later", lambda: move_set_face(1)),
+    ("Remove face", lambda: remove_set_face()))}
+portrait_sets_menu.add(Label("Portraits", font))
+portrait_sets_menu.add(Label("Sets of faces (one picture per expression) for any character", small_font, color=GREY))
+portrait_sets_menu.add(sets_list, space_before=4)
+portrait_sets_menu.add(sets_strip)
+portrait_sets_menu.add(sets_details)
+portrait_sets_menu.add(Row([set_buttons[n] for n in ("Draw a face", "Rename face", "Earlier", "Later", "Remove face")],
+                           spacing=22))
+portrait_sets_menu.add(Row([set_buttons[n] for n in ("New", "Rename", "Delete", "Export")] +
+                           [Button("Library", font, (0, 0), lambda: open_library("portraits", back=open_portrait_sets)),
+                            Button("Back", font, (0, 0), go_back)], spacing=22))
+game.portrait_sets = []
+game.face_pick = None
+
+
+def open_portrait_sets(note=None, select=None):
+    game.portrait_sets = portraitsets.list_sets()
+    rows = [(one.name, f"{one.count} face{'s' if one.count != 1 else ''}", WHITE) for one in game.portrait_sets]
+    ids = [one.id for one in game.portrait_sets]
+    keep = select or (selected_set().id if selected_set() is not None else None)
+    sets_list.set_items(rows, ids.index(keep) if keep in ids else (0 if ids else None))
+    show_portrait_set(note)
+    open_menu(portrait_sets_menu)
+
+
+def selected_set():
+    i = sets_list.selected
+    return game.portrait_sets[i] if i is not None and i < len(game.portrait_sets) else None
+
+
+def show_portrait_set(note=None):
+    one = selected_set()
+    faces = load_portraits(one.folder) if one is not None else None
+    if faces is not None and game.face_pick not in faces.names:
+        game.face_pick = faces.names[0]
+    sets_strip.set_faces(faces, game.face_pick)
+    lines = [note] if note else []
+    if one is None:
+        lines.append(("New makes a set from pictures (one .png per expression: neutral.png, happy.png...), or drop "
+                      "them here. A character picks a set in the character editor's Portraits.", GREY))
+    else:
+        picked = f" Picked: {game.face_pick}." if game.face_pick else ""
+        lines.append((f"{one.name}: {one.count} faces.{picked} Pick a face to draw on it, rename it or move it.", GREY))
+    sets_details.set_lines(lines)
+    has_face = faces is not None and game.face_pick is not None
+    for name in ("Rename", "Delete", "Export", "Draw a face"):
+        set_buttons[name].enabled = one is not None
+    for name in ("Rename face", "Earlier", "Later", "Remove face"):
+        set_buttons[name].enabled = has_face
+
+
+def pick_set_face(name):
+    game.face_pick = name
+    show_portrait_set()
+
+
+def new_set_with_dialog():
+    if not desktop.dialogs_available():
+        show_portrait_set(("Drag a folder of faces (or a .zip, or one .png) onto this window.", GREY))
+        return
+    was_fullscreen = pygame.display.is_fullscreen()
+    if was_fullscreen:
+        pygame.display.toggle_fullscreen()
+    try:
+        path = desktop.pick_folder("Choose a folder of faces (one .png per expression)")
+    finally:
+        if was_fullscreen:
+            pygame.display.toggle_fullscreen()
+    if path is not None:
+        new_set_from(path)
+
+
+def new_set_from(path):
+    path = Path(path)
+    try:
+        if path.suffix.lower() == ".zip" and zipfile.is_zipfile(path):
+            try:
+                found = recognise(path)
+            except ImportKindError:
+                found = None
+            if found is not None and found.kind == "portraits":
+                one = portraitsets.install_set(path)
+                open_portrait_sets((f"Imported {one.name}.", OK_COLOR), select=one.id)
+                return
+        one = portraitsets.new_set(path.stem.replace("_", " ").title(), portraitsets.read_pictures(path))
+    except (portraitsets.PortraitError, OSError, zipfile.BadZipFile) as err:
+        show_portrait_set((str(err), ERROR_COLOR))
+        return
+    open_portrait_sets((f"Made the set {one.name} ({one.count} faces).", OK_COLOR), select=one.id)
+
+
+def rename_portrait_set():
+    one = selected_set()
+    if one is not None:
+        start_rename("set", one, one.name, "Rename the set")
+
+
+def delete_portrait_set():
+    one = selected_set()
+    if one is None:
+        return
+
+    def go():
+        portraitsets.delete_set(one)
+        open_portrait_sets((f"Deleted {one.name}. Characters that use it keep their own copy.", OK_COLOR))
+    ask(f"Delete the portrait set {one.name}? Characters that picked it keep their own copy of the faces.", go,
+        back_to=portrait_sets_menu, yes="Delete", no="Cancel")
+
+
+def export_portrait_set():
+    one = selected_set()
+    if one is None:
+        return
+    try:
+        target = portraitsets.export_set(one)
+    except OSError as err:
+        show_portrait_set((f"Couldn't export it: {err}", ERROR_COLOR))
+        return
+    desktop.open_folder(target.parent)
+    show_portrait_set((f"Exported to {target.name} (in UserData/exports).", OK_COLOR))
+
+
+def rename_set_face():
+    one = selected_set()
+    if one is not None and game.face_pick:
+        start_rename("face", (one, game.face_pick), game.face_pick, "Rename the face (its expression)")
+
+
+def move_set_face(step):
+    one = selected_set()
+    if one is not None and game.face_pick in one.faces:
+        portraitsets.move_face(one, game.face_pick, step)
+        show_portrait_set()
+
+
+def remove_set_face():
+    one = selected_set()
+    if one is None or game.face_pick not in one.faces:
+        return
+    face = game.face_pick
+
+    def go():
+        try:
+            portraitsets.remove_face(one, face)
+        except portraitsets.PortraitError as err:
+            open_portrait_sets((str(err), ERROR_COLOR))
+            return
+        game.face_pick = None
+        open_portrait_sets((f"Removed {face}.", OK_COLOR))
+    ask(f"Remove the face {face} from {one.name}?", go, back_to=portrait_sets_menu, yes="Remove", no="Cancel")
+
+
+def draw_face():
+    """Draw on the picked face (up to 128 x 128), or a new one when the set has none picked."""
+    import pixellib
+    from pixeleditor import Frame, Track
+    one = selected_set()
+    if one is None:
+        return
+    face = game.face_pick if game.face_pick in one.faces else None
+    if face is not None:
+        image = pygame.image.load(str(one.folder / f"{face}.png"))
+        w, h = image.get_size()
+        if max(w, h) > pixellib.MAX_SIDE:
+            show_portrait_set((f"{face} is {w}x{h}: faces up to {pixellib.MAX_SIDE}x{pixellib.MAX_SIDE} can be drawn on "
+                               "here (bigger ones still work).", ERROR_COLOR))
+            return
+        raw = (getattr(pygame.image, "tobytes", None) or pygame.image.tostring)(image, "RGBA")
+        frames = [Frame.of(pixellib.Canvas(w, h, raw), face)]
+    else:
+        frames = [Frame(pixellib.Canvas(64, 64), None)]
+    tracks = [Track("face", face or "New face", frames)]
+    game.face_set = one
+    close_menu()
+    error = face_editor.open(f"Drawing a face: {face or 'a new one'} ({one.name})", tracks, on_done=face_drawn,
+                             ask=screen_ask, kind="face", can_add=False, can_delete=False,
+                             pick_png=pick_png if desktop.dialogs_available() else None,
+                             on_cancel=lambda: (setattr(game, "state", "menu"), open_portrait_sets()))
+    if error:
+        open_portrait_sets((error, ERROR_COLOR))
+        return
+    game.state = "drawface"
+
+
+def face_drawn(editor):
+    import io as _io
+    frame = editor.tracks[0].frames[0]
+    canvas = frame.canvas
+    image = pygame.image.frombytes(bytes(canvas.data), (canvas.w, canvas.h), "RGBA")
+    out = _io.BytesIO()
+    pygame.image.save(image, out, "face.png")
+    one = game.face_set
+    try:
+        name = portraitsets.save_face(one, frame.ref or "new_face", out.getvalue())
+    except (portraitsets.PortraitError, OSError) as err:
+        return str(err)
+    game.face_pick = name
+    game.state = "menu"
+    open_portrait_sets((f"Saved the face {name}." + (" Rename face gives it its expression's name." if frame.ref is None
+                                                    else ""), OK_COLOR), select=one.id)
+    return None
+
+
+# A character picks a set, or saves their faces as one (18c)
+
+set_pick_list = ListBox(font, small_font, 820, rows=4, on_select=lambda i: None, empty_text="No portrait sets yet.")
+set_pick_menu.add(Label("Use a portrait set", font))
+set_pick_menu.add(Label("Its faces are copied into the character (replacing theirs)", small_font, color=GREY))
+set_pick_menu.add(set_pick_list, space_before=4)
+set_pick_menu.add(Row([Button("Use it", font, (0, 0), lambda: use_picked_set()), Button("Cancel", font, (0, 0), go_back)],
+                      spacing=40))
+
+
+def open_set_pick():
+    game.portrait_sets = portraitsets.list_sets()
+    set_pick_list.set_items([(one.name, f"{one.count} faces", WHITE) for one in game.portrait_sets],
+                            0 if game.portrait_sets else None)
+    open_menu(set_pick_menu)
+
+
+def use_picked_set():
+    i = set_pick_list.selected
+    character = game.editing
+    if i is None or character is None or i >= len(game.portrait_sets):
+        return
+    one = game.portrait_sets[i]
+
+    def go():
+        try:
+            portraitsets.copy_to_character(one, character)
+        except OSError as err:
+            open_portraits(note=(f"Couldn't copy it: {err}", ERROR_COLOR))
+            return
+        game.edit_portrait = one.faces[0] if one.faces else ""
+        open_portraits(note=(f"{character.name} now has the faces of {one.name}.", OK_COLOR))
+    if load_portraits(character.portraits_dir) is not None:
+        ask(f"Replace {character.name}'s faces with {one.name}'s?", go, back_to=set_pick_menu, yes="Replace", no="Cancel")
+        return
+    go()
+
+
+def save_faces_as_set():
+    character = game.editing
+    if character is None:
+        return
+    try:
+        one = portraitsets.from_character(character, character.name)
+    except (portraitsets.PortraitError, OSError) as err:
+        open_portraits(note=(str(err), ERROR_COLOR))
+        return
+    open_portraits(note=(f"Saved {character.name}'s faces as the set {one.name} (Create > Portraits).", OK_COLOR))
 
 
 # --- (17b) The one Import: anything the game makes, told apart by what's inside (importer.py) ---
@@ -3166,6 +3800,17 @@ def import_anything(path, back=None):
         return
     if found.kind == "look":   # (17c: a finished look, shared)
         import_look_file(path, back=back)
+        return
+    if found.kind in ("voice", "portraits"):   # (18c: yours, for any character)
+        try:
+            if found.kind == "voice":
+                target = libitems.install_voice(path)
+                toast.show(f"Imported the voice {target.stem}: it's in Create > Voices and the character editor.", OK_COLOR)
+            else:
+                one = portraitsets.install_set(path)
+                toast.show(f"Imported the portrait set {one.name}: it's in Create > Portraits.", OK_COLOR)
+        except (shared_library.LibraryError, portraitsets.PortraitError, OSError, zipfile.BadZipFile) as err:
+            toast.show(f"Import failed: {err}", ERROR_COLOR)
         return
     if found.kind == "stamp":   # (18a: stamps are yours, for any map)
         try:
@@ -4904,6 +5549,8 @@ while running:
             handle_shop_event(event)
         elif game.state == "lookimport":   # (17b fix 1)
             handle_look_import_event(event)
+        elif game.state in ("library", "drawface"):   # (18c)
+            handle_screen_event(event, library_screen if game.state == "library" else face_editor)
 
     screen.fill("black")
 
@@ -5030,12 +5677,13 @@ while running:
         chat.draw_ui(screen)
 
     elif game.state in ("patterns", "enemies", "battles", "testfight", "rooms", "liveedit", "items", "shops",
-                        "shoptest", "liveshop", "lookimport"):
+                        "shoptest", "liveshop", "lookimport", "library", "drawface"):
         asking = any_submenu_open()
         view = {"patterns": pattern_editor, "enemies": enemy_editor, "battles": battle_editor,
                 "testfight": battle_screen, "rooms": room_editor, "liveedit": room_editor,
                 "items": item_editor, "shops": shop_editor, "shoptest": shop_screen,
-                "liveshop": shop_editor, "lookimport": look_importer}[game.state]
+                "liveshop": shop_editor, "lookimport": look_importer, "library": library_screen,
+                "drawface": face_editor}[game.state]
         if not asking:
             view.update(dt, pygame.key.get_pressed())
         if game.state == "enemies" and not (enemy_editor.visible or enemy_editor.importer.visible):
@@ -5089,6 +5737,8 @@ if game.state == "items":
     item_editor.keep_draft()      # (16d: the item editor's and the shop editor's, also from Try it)
 if game.state == "lookimport":
     look_importer.keep_draft()    # (18b: a look being drawn)
+if library_screen.client is not None:
+    library_screen.client.close()   # (18c)
 if game.state in ("shops", "shoptest") and shop_editor.server is None:
     shop_editor.keep_draft()
 leave_online()

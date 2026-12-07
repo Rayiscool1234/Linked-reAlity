@@ -64,6 +64,7 @@ def load_config(path):
               "folder": str(path.parent)}
     for section in ("master", "relay"):
         config[section] = dict(DEFAULTS[section], **(data.get(section) or {}))
+    config["library"] = data.get("library") if isinstance(data.get("library"), dict) else None   # (18c)
     return config
 
 

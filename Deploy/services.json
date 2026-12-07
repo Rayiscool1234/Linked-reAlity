@@ -16,5 +16,17 @@
     "max_sessions": 400,
     "sessions_per_host": 32,
     "usage_file": "relay_usage.json"
+  },
+  "library": {
+    "enabled": true,
+    "owners": [],
+    "contact": "",
+    "max_total_mb": 2048,
+    "max_item_kb": 1024,
+    "max_items_per_player": 50,
+    "uploads_per_day": 10,
+    "hide_after_reports": 3,
+    "blocked_words": [],
+    "rules_version": 1
   }
 }

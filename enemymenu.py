@@ -41,7 +41,7 @@ import itemlib
 import maplib
 import placelib
 import shoplib
-from ui import GREY, WHITE, Button, Cycle, Label, ListBox, Menu, Row, TextBlock, TextField, wrap_text
+from ui import GREY, WHITE, YELLOW, Button, Cycle, Label, ListBox, Menu, Row, ScrollMenu, TextBlock, TextField, wrap_text
 
 ERROR = (255, 110, 110)
 OK = (130, 230, 130)
@@ -88,32 +88,42 @@ SHOPS = Kind(shoplib, "Shops", "shop", "shops", ("A simple shop", "Sells the wor
 
 
 class CreateHub:
+    """* Create: what you make, in two groups (18c), scrolling when it doesn't all fit."""
+
     def __init__(self, panel, center, font, small, on_patterns, on_enemies, on_battles, on_close, on_rooms=None,
-                 on_items=None, on_shops=None, on_import=None):
+                 on_items=None, on_shops=None, on_import=None, on_looks=None, on_voices=None, on_portraits=None,
+                 on_library=None):
         self.on_close = on_close
-        self.menu = Menu(panel, center, size=(640, None), spacing=8)
+        nothing = lambda: None
+        self.menu = ScrollMenu(panel, center, (640, 660), small, spacing=8)
         self.menu.add(Label("Create", font))
-        self.menu.add(Label("Make things for your worlds", small, color=GREY))
-        self.patterns_button = Button("Patterns", font, (0, 0), on_patterns)
+        self.menu.add(Label("Make things, keep them, share them", small, color=GREY))
+        self.maps_button = self.rooms_button = Button("Maps", font, (0, 0), on_rooms or nothing)   # (16c; 18a: the maps)
         self.enemies_button = Button("Enemies", font, (0, 0), on_enemies)
         self.battles_button = Button("Battles", font, (0, 0), on_battles)
-        self.rooms_button = Button("Maps", font, (0, 0), on_rooms or (lambda: None))   # (16c; 18a: the maps)
-        self.maps_button = self.rooms_button
-        self.items_button = Button("Items", font, (0, 0), on_items or (lambda: None))   # (16d)
-        self.shops_button = Button("Shops", font, (0, 0), on_shops or (lambda: None))
-        self.menu.add(self.patterns_button, space_before=6)
-        self.menu.add(self.enemies_button)
-        self.menu.add(self.battles_button)
-        self.menu.add(self.rooms_button)
-        self.menu.add(self.items_button)
-        self.menu.add(self.shops_button)
+        self.patterns_button = Button("Patterns", font, (0, 0), on_patterns)
+        self.items_button = Button("Items", font, (0, 0), on_items or nothing)   # (16d)
+        self.shops_button = Button("Shops", font, (0, 0), on_shops or nothing)
+        self.looks_button = Button("Looks", font, (0, 0), on_looks or nothing)   # (18c)
+        self.voices_button = Button("Voices", font, (0, 0), on_voices or nothing)
+        self.portraits_button = Button("Portraits", font, (0, 0), on_portraits or nothing)
+        self.library_button = Button("Library", font, (0, 0), on_library or nothing)
+        self.menu.add(Label("For your worlds", small, color=YELLOW), space_before=6)
+        for button in (self.maps_button, self.enemies_button, self.battles_button, self.patterns_button,
+                       self.items_button, self.shops_button):
+            self.menu.add(button)
+        self.menu.add(Label("For your characters", small, color=YELLOW), space_before=8)
+        for button in (self.looks_button, self.voices_button, self.portraits_button):
+            self.menu.add(button)
+        self.menu.add(Label("What players share (through your master server)", small, color=GREY), space_before=8)
+        self.menu.add(self.library_button)
         self.coming = []
         for name, step in COMING:
             button = Button(name, font, (0, 0), lambda: None)
             button.enabled = False
             self.coming.append(button)
             self.menu.add(Row([button, Label(f"Coming in {step}", small, color=GREY)], spacing=24))
-        self.import_button = Button("Import", font, (0, 0), on_import or (lambda: None))   # (17b: anything)
+        self.import_button = Button("Import", font, (0, 0), on_import or nothing)   # (17b: anything)
         self.menu.add(Label("Import takes anything made in Linked Reality", small, color=GREY), space_before=10)
         self.menu.add(Row([self.import_button, Button("Back", font, (0, 0), self.back)], spacing=60))
 
