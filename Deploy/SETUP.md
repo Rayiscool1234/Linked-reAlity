@@ -166,7 +166,8 @@ unzip it into `/opt/linked-reality/library`, and start the master again.
 ## Changing settings, updating, stopping
 
 - After editing `services.json`: `sudo systemctl restart linked-reality-master linked-reality-relay`
-- To update, copy the new `.py` files over and restart the same way.
+- To update, copy the new `.py` files over and restart the same way. If the VM has the
+  game as a git copy, `update.sh` does it in one go (see **Updating with update.sh** below).
 - To stop for good: `sudo systemctl disable --now linked-reality-master linked-reality-relay`
 
 ### Updating to 18c (the library)
@@ -224,6 +225,32 @@ Then restart it (`sudo systemctl restart linked-reality-world`). Adding `--owner
 or `/role Name admin`). Bans, mutes, reports and the admin log are kept in the same folder
 (`bans.json`, `mutes.json`, `reports.jsonl`, `adminlog.jsonl`), and the server prints each
 staff action in its log (`journalctl -u linked-reality-world`).
+
+## Updating with update.sh
+
+If the VM has the game as a git copy (say `~/linked-reality`, made with `git clone`), one
+command updates everything from GitHub:
+
+```
+bash ~/linked-reality/Deploy/update.sh
+```
+
+It pulls, checks every `.py` file for typos (so a half-finished push is never copied),
+copies the master and relay files to `/opt/linked-reality` and the game to
+`/opt/linked-reality/game` (if the world server is set up), and restarts only the services
+whose files changed. If one doesn't come back up, it shows that service's log. Before
+restarting the world server it asks, because that disconnects everyone on it.
+
+- `--yes` restarts the world server without asking.
+- `--no-pull` copies what's already there, without pulling.
+- `--help` shows all of this.
+
+It never touches `services.json`, the world's data folder or the `.service` files in
+`/etc/systemd/system`, so your settings and owner ID stay put. When an update changes
+something in `Deploy/`, it lists it at the end: those changes are yours to make by hand,
+as that version's "Updating to" notes say. It stops without copying anything if `git
+pull` can't fast-forward, which happens when the VM's copy has changes of its own (`git
+status` shows them).
 
 ## Good to know
 
