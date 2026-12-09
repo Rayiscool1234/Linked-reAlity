@@ -26,6 +26,8 @@ import soulstates
 from bullets import Wave
 from sprites import READY, READY_POSES, placeholder_sheet
 from textbox import HEART, HEART_RED, TextBox
+from transitions import LEFT_EDGE
+from tween import ease, lerp
 from ui import DISABLED, GREY, WHITE, YELLOW, fit_text
 
 CONFIRM = (pygame.K_z, pygame.K_RETURN, pygame.K_KP_ENTER)
@@ -51,6 +53,9 @@ READY_OF_PLAN = {"fight": "fight", "act": "act", "check": "act", "spare": "act",
 HELD_POSES = ("defend", "victory") + tuple(action + READY for action in READY_POSES)
 RESOLVED_POSES = set(POSE_OF_PLAN.values()) | {"fight" + READY}   # what co-op's resolve may say
 MIN_POSE = 0.3
+ARRIVE_TIME = 0.45                  # (19b) a player let into a co-op battle jumps in from the left
+ARRIVE_JUMP = 60
+COMMAND_W, COMMAND_GAP, COMMAND_Y = 168, 14, 442
 
 
 class BattleScreen:
@@ -96,6 +101,8 @@ class BattleScreen:
         self.shards = []
         self.choice_index = 0
         self.outcome = None
+        self.arrived = {id(m) for m in fight.party}   # (19b) who has been here: anyone new jumps in
+        self.arrivals = {}        # (19b) id(member) -> when they started jumping in
         for member in fight.party:
             self.set_pose(member, "intro")
         intro = fight.battle.intro or next((f.enemy.intro for f in fight.foes if f.enemy.intro), "") \
@@ -518,6 +525,11 @@ class BattleScreen:
             return
         self.time += dt
         self.box.update(dt)
+        for member in self.fight.party:   # (19b) someone new (let into co-op): they jump in from the left
+            if id(member) not in self.arrived:
+                self.arrived.add(id(member))
+                self.arrivals[id(member)] = self.time
+                self._sound("intro_whoosh")
         for popup in self.popups:
             popup[2] -= 40 * dt
             popup[4] -= dt
@@ -715,6 +727,30 @@ class BattleScreen:
         index = self.fight.party.index(member)
         return 230 - index * 30, 170 + index * 95
 
+    # --- (19b) Where things are, for a battle's transition (transitions.Stage) ---
+
+    def member_spot(self, member):
+        """A member's feet on screen."""
+        return self._member_spot(member)
+
+    def member_frame(self, member):
+        """A member's picture now (a sprites frame: .image, .origin), drawn at 3x."""
+        return self._member_frame(member)
+
+    def foe_spot(self, foe):
+        return self._foe_spot(foe)
+
+    def foe_frame(self, foe):
+        """An enemy standing (a sprites frame), drawn at its enemy's scale."""
+        return self._foe_frame(foe, self._foe_sheet(foe), "idle")
+
+    def fight_heart_spot(self):
+        """The middle of the heart on the FIGHT button, as your first turn shows it."""
+        you = self._you() or (self.fight.party[0] if self.fight.party else None)
+        count = len(self._commands(you)) if you is not None else 1
+        total = count * COMMAND_W + (count - 1) * COMMAND_GAP
+        return (self.size[0] - total) // 2 + 17, COMMAND_Y + 24
+
     # --- For chat (chatui.Chat.enter_battle) ---
 
     @property
@@ -741,6 +777,15 @@ class BattleScreen:
     def _draw_party(self, surface):
         for member in self.fight.party:
             x, y = self._member_spot(member)
+            arrived = self.arrivals.get(id(member))
+            if arrived is not None:   # (19b) jumping in from the left
+                p = (self.time - arrived) / ARRIVE_TIME
+                if p >= 1:
+                    del self.arrivals[id(member)]
+                else:
+                    k = ease("out", max(0.0, p))
+                    x = round(lerp(LEFT_EDGE, x, k))
+                    y = round(y - ARRIVE_JUMP * 4 * k * (1 - k))
             frame = self._member_frame(member)   # (17c: its battle pose, or standing facing right)
             image = pygame.transform.scale(frame.image, (frame.image.get_width() * 3, frame.image.get_height() * 3))
             if member.down:
@@ -847,11 +892,11 @@ class BattleScreen:
             surface.blit(note, (rect.x + 70, rect.bottom - 40))
 
     def _draw_commands(self, surface):
-        width, gap = 168, 14
+        width, gap = COMMAND_W, COMMAND_GAP
         total = len(self.commands) * width + (len(self.commands) - 1) * gap
         x = (self.size[0] - total) // 2
         for i, (name, enabled) in enumerate(self.commands):
-            rect = pygame.Rect(x + i * (width + gap), 442, width, 48)
+            rect = pygame.Rect(x + i * (width + gap), COMMAND_Y, width, 48)
             selected = i == self.cursor
             color = ORANGE if selected and enabled else (WHITE if enabled else DISABLED)
             pygame.draw.rect(surface, (0, 0, 0), rect)

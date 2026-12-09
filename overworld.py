@@ -23,13 +23,15 @@ import pygame
 from dialogue import DEFAULT_VOICE, pages_from_text
 from events import Page, ScriptRunner
 from sprites import FACINGS, load_look, load_look_file
+from transitions import Run
 from worlds import WorldError
 
 ZOOM = 3                 # 1280x720 shows 427x240 room pixels (240 tall, like Deltarune)
 WALK_SPEED = 90          # room pixels per second
 RUN_SPEED = 150
 MAX_STEP = 1 / 20        # longest frame time used for movement, so a hitch can't skip walls
-FADE_TIME = 0.25         # seconds to fade out, and again to fade in, when changing rooms
+FADE_TIME = 0.25         # seconds to fade out, and again to fade in, when changing rooms (the
+                         # game's "fade" transition; 19b: a world can pick another, transitions.py)
 FRAME_TIME = 0.15        # seconds per walking frame (running is 1.5x faster)
 
 LEFT_KEYS = (pygame.K_LEFT, pygame.K_a)
@@ -189,14 +191,14 @@ class Overworld:
         self.state = state if state is not None else world.new_state()
         self.runner = None        # the ScriptRunner running now, if any
         self.queue = []           # scripts waiting to run (e.g. a room's on_enter)
-        self.after_warp = None    # a script waiting for its warp's fade to finish
+        self.after_warp = None    # a script waiting for its warp's transition to finish
         self.trigger_lock = set()
         self.save_wanted = False  # a good moment to save has come (see main.py)
         if textbox is not None:
             textbox.close()
         self.view = pygame.Surface((math.ceil(screen_size[0] / ZOOM),
                                     math.ceil(screen_size[1] / ZOOM)))
-        self.cover = pygame.Surface(screen_size)   # black, faded in and out for transitions
+        self.screen_size = screen_size
         # a look's name, or the path of a particular look's .json (a world's stand-in)
         sheet, problems = load_look(sprite) if isinstance(sprite, str) else load_look_file(sprite)
         for problem in problems:
@@ -205,6 +207,9 @@ class Overworld:
         self.player = Player(sheet)
         self.actors = {}          # id(object) -> Actor, for the room's characters
         self.talking_to = None    # the Actor turned to face the player, if any
+        self.talked = None        # (19b) the Actor whose script is running (an enemy you walked into)
+        self.hidden = set()       # (19b) not drawn while a battle's transition shows them: "player",
+                                  # id(obj) for the room's characters, ("other", id) for other players
         self.others = {}          # other players in this room (online), by their id
         self.on_battle = None     # on_battle(args, done): starts a script's battle (main.py)
         self.on_shop = None       # (16d) on_shop(args, done): opens a script's shop (main.py)
@@ -214,15 +219,15 @@ class Overworld:
         self.jumped = False       # a script moved the player at once (online: not a cheat)
         self.room = None
         self.camera = (0, 0)
-        self.fade = 1.0           # 1 = fully black
-        self.fading = -1          # -1 fading in, +1 fading out, 0 none
-        self.pending = None       # warp waiting for the fade-out to finish
+        self.transition = None    # (19b) a transitions.Run: changing rooms, or walking into the world
+        self.pending = None       # the warp waiting for its transition's swap
         self.warp_lock = set()    # warps the player is standing in and must leave first
         self.arrived = None       # (16c.5) the spawn point the player came into this room by
         self.refresh_wanted = False   # (16c.5) the room's live things changed: refresh once free
         self.carrying = None      # (16c.5) F > Move: (sheet or None, size) shown where it'll go
         if start is None or not self._resume(start):
             self.enter(world.info.start_room, world.info.start_spawn)
+        self._play(world.transition("join"), from_swap=True)   # (19b: coming in from black, as it starts)
 
     # --- Rooms ---
 
@@ -281,17 +286,57 @@ class Overworld:
             self.audio.play_music(music)
         self._update_camera()
 
-    def _start_warp(self, warp):
+    def _start_warp(self, warp, transition=None):
+        """Go through a warp: the world's warp transition (or `transition`, a name), with the
+        room changing at its swap moment."""
         self.pending = warp
-        self.fading = 1
         self.player.walking = False
+        self._play(self.world.transition("warp", transition), on_swap=self._do_warp, on_end=self._warp_done)
+
+    def _play(self, transition, on_swap=None, on_end=None, from_swap=False):
+        """(19b) Play a transition over the room (straight through, if there's none to play)."""
+        if transition is None:
+            if on_swap is not None:
+                on_swap()
+            if on_end is not None:
+                on_end()
+            return
+
+        def ended():
+            self.transition = None
+            if on_end is not None:
+                on_end()
+        self.transition = Run(transition, on_swap=on_swap, on_end=ended, play=self._transition_sound,
+                              from_swap=from_swap, size=self.screen_size)
+
+    def _transition_sound(self, name):
+        path = self.world.sound(name)
+        play = getattr(self.audio, "play_sfx", None)
+        if path is not None and play is not None:
+            play(path)
+
+    def _do_warp(self):
+        warp, self.pending = self.pending, None
+        if warp is None:
+            return
+        try:
+            self.enter(warp.room, warp.spawn)
+        except WorldError as err:
+            self.report(f"Warp '{warp.name}' failed: {err}")
+            print(f"[overworld] Warp '{warp.name}' in '{self.room.id}' failed: {err}")
+            self.warp_lock = {id(w) for w in self._touching_warps()}
+
+    def _warp_done(self):
+        done, self.after_warp = self.after_warp, None
+        if done:
+            done()  # a script that warped carries on now
 
     # --- Talking and scripts ---
 
     @property
     def busy(self):
         """True while a script, a room change or a waiting script is in progress."""
-        return self.runner is not None or bool(self.fading) or bool(self.queue)
+        return self.runner is not None or self.transition is not None or bool(self.queue)
 
     def present(self, obj):
         """Is this object here right now? (See the "if" property in worlds.py.)"""
@@ -356,6 +401,7 @@ class Overworld:
 
     def _script_done(self):
         self.runner = None
+        self.talked = None
         if self.talking_to is not None:
             self.talking_to.facing = self.talking_to.home   # back to what it was doing
             self.talking_to = None
@@ -402,6 +448,7 @@ class Overworld:
         if actor is not None and actor.turns:
             actor.facing = OPPOSITE[self.player.facing]   # look at the player
             self.talking_to = actor
+        self.talked = actor   # (19b: before run(), which may start a battle straight away)
         self.run(steps)
         return True
 
@@ -555,10 +602,10 @@ class Overworld:
         if self.refresh_wanted and not self.busy:
             self.refresh_room()
         self._animate(dt)
-        if self.fading:
-            self._update_fade(dt)
-            if self.fading:
-                return  # no walking while the screen is fading
+        if self.transition is not None:
+            self.transition.update(dt)
+            if self.transition is not None:
+                return  # no walking while the screen changes
         if self.runner is not None:
             if self.textbox is not None:
                 self.textbox.update(dt)
@@ -597,23 +644,6 @@ class Overworld:
         """Other players (online) move on even while your game is paused."""
         for other in self.others.values():
             other.update(dt)
-
-    def _update_fade(self, dt):
-        self.fade = min(1.0, max(0.0, self.fade + self.fading * dt / FADE_TIME))
-        if self.fading > 0 and self.fade >= 1.0:
-            warp, self.pending = self.pending, None
-            try:
-                self.enter(warp.room, warp.spawn)
-            except WorldError as err:
-                self.report(f"Warp '{warp.name}' failed: {err}")
-                print(f"[overworld] Warp '{warp.name}' in '{self.room.id}' failed: {err}")
-                self.warp_lock = {id(w) for w in self._touching_warps()}
-            self.fading = -1
-        elif self.fading < 0 and self.fade <= 0.0:
-            self.fading = 0
-            done, self.after_warp = self.after_warp, None
-            if done:
-                done()  # a script that warped carries on now
 
     def _move(self, dt, keys):
         p = self.player
@@ -841,9 +871,10 @@ class Overworld:
 
         room.draw(view, cam_x, cam_y, above=False)
         # Characters stand on their feet: whoever is lower on screen is drawn in front
-        standing = [(round(p.y), round(p.y), round(p.x), p.frame())]
+        hidden = self.hidden
+        standing = [] if "player" in hidden else [(round(p.y), round(p.y), round(p.x), p.frame())]
         for obj, _sheet in room.npcs:
-            if not self.present(obj):
+            if not self.present(obj) or id(obj) in hidden:
                 continue
             left, top, right, bottom = _object_box(obj, point_size=0)
             actor = self.actors.get(id(obj))
@@ -853,6 +884,8 @@ class Overworld:
                 standing.append((order, round(bottom), round((left + right) / 2), actor.frame()))
         tags = []
         for other in self.others.values():
+            if ("other", other.id) in hidden:
+                continue
             frame = other.frame()
             standing.append((round(other.draw_y), round(other.draw_y), round(other.draw_x), frame))
             note = (" (in battle)" if other.battle else " (editing)" if other.editing else
@@ -885,9 +918,33 @@ class Overworld:
         if self.runner is not None and self.textbox is not None:
             self.textbox.draw(screen)
 
-        if self.fade > 0:
-            self.cover.set_alpha(round(self.fade * 255))
-            screen.blit(self.cover, (0, 0))
+        if self.transition is not None:
+            self.transition.draw(screen)
+
+    # --- (19b) Where things are on screen, for a battle's transition ---
+
+    def on_screen(self, x, y):
+        cam_x, cam_y = self.camera
+        return (x - cam_x) * ZOOM, (y - cam_y) * ZOOM
+
+    def player_spot(self):
+        """Your feet on screen."""
+        return self.on_screen(self.player.x, round(self.player.y))
+
+    def player_middle(self):
+        """The middle of you on screen (where your SOUL is)."""
+        x, y = self.player_spot()
+        return x, y - self.player.frame().origin[1] * ZOOM / 2
+
+    def actor_spot(self, actor):
+        """A character of the room's feet on screen."""
+        left, top, right, bottom = _object_box(actor.obj, point_size=0)
+        return self.on_screen((left + right) / 2, bottom)
+
+    def other_spot(self, player_id):
+        """Another player's feet on screen, or None if they aren't in this room."""
+        other = self.others.get(player_id)
+        return self.on_screen(round(other.draw_x), round(other.draw_y)) if other is not None else None
 
 
     def heads(self, you=None):

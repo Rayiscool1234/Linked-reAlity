@@ -41,6 +41,7 @@ from other people are safe to play.
 | 📚 **Library** | Share looks, tilesets, stamps, room templates, voices and portrait sets with everyone on your master server, and get what others shared (**Create > Library**, or **Library** in the Look gallery, the voice list and a room's Tiles tab): search, newest or most downloaded, previews, Update when there's a newer version, credit to whoever made it, reports, and tools for the server's owner (18c) |
 | ⚔️ **Battles** | FIGHT, ACT, MAGIC, ITEM, SPARE and DEFEND with a timing bar, TP, spells and mercy; bullet patterns as files, including blue and orange bullets |
 | ❤️ **The SOUL** | Your SOUL in one of seven colours or your own (**SOUL** in the character editor). Attacks can put it in a state: blue (gravity and jumping), green (a shield), yellow (shooting), magenta (lines), orange (can't stop) or cyan (hops), shown by its outline, with platforms and switches in the box (19a) |
+| 🎬 **Transitions** | The screen changes with style: battles start the DELTARUNE way (the party jumps to its spots, the enemy you walked into slides in) or the UNDERTALE way (the heart blinks on you and flies to FIGHT), and end by jumping back. Fades, a closing circle, blinds, diamonds and pixelating for warps. Each world picks its own, a battle can pick another, and worlds can make their own from layers (19b) |
 | 🤝 **Together** | Co-op battles (others nearby can ask to join yours) and friendly one-on-one battles between players |
 | 🎨 **Pattern editor** | Make bullet patterns in the game: a timeline, a live preview, test them with your own heart, fairness warnings; use them as your own attacks |
 | 👾 **Enemy and battle editors** | Make a world's enemies (**Create > Enemies**): stats, looks (import a sprite sheet), attacks, words, ACTs with effects, item drops, sounds and music, balance warnings. Put them in battles (**Create > Battles**) with allies, a background, music and their own rules. Fight either straight away |
@@ -232,6 +233,7 @@ my_world/
 ├── patterns/            bullet patterns (or make them with the pattern editor)
 ├── bullets/             pictures for bullets
 ├── shops/               one .json per shop (or make them with the shop editor)
+├── transitions/         (19b) the world's own transitions, and their pictures
 ├── items.json           what can be carried (or make them with the item editor)
 ├── stats.json           extra stats
 └── music/  sounds/  faces/  voices/  backgrounds/
@@ -257,6 +259,7 @@ Every format is explained at the top of the file that reads it:
 | Enemies and battles | [`battle.py`](battle.py) |
 | Bullet patterns | [`patterns.py`](patterns.py) |
 | The SOUL's colours and states, platforms and switches | [`soulstates.py`](soulstates.py), [`bullets.py`](bullets.py) |
+| Transitions, and the curves things move along | [`transitions.py`](transitions.py), [`tween.py`](tween.py) |
 | Sprites and animations | [`sprites.py`](sprites.py) |
 | Character looks from pictures (the look importer) | [`lookimport.py`](lookimport.py) |
 | Sharing finished looks (Import, Export) | [`lookshare.py`](lookshare.py) |
@@ -427,7 +430,7 @@ something takes it out of the library; people who already got it keep their copy
 **SOUL** in the character editor picks your SOUL's colour: red, orange, yellow, green, cyan,
 blue or magenta, or **Custom** (hue, colour and light bars; its code, like `#3fc8e0`, can be
 typed in by others). A small box lets you try it. The colour is yours: it changes nothing in
-a battle (abilities by colour come in 19b). Others see it in co-op and friendly battles.
+a battle (abilities by colour come in 19f). Others see it in co-op and friendly battles.
 
 An attack can put the SOUL in a **state** for the whole attack. The outline shows which (red
 while it's free), and a line above the box says what it does (**Settings > SOUL hints** turns
@@ -464,6 +467,43 @@ format 2, so older games say it needs a newer version instead of playing it wron
 battles stay red) and **Keep SOUL colours** (each player keeps the colour they first joined
 with).
 
+### Transitions (19b)
+
+A transition is what the screen does while one thing becomes another: changing rooms,
+a battle starting or ending, walking into a world. The game comes with these:
+
+| Name | What it does |
+|---|---|
+| `fade` | Fade to black and back (warps and walking in, unless a world picks another) |
+| `fade_white` | The same, in white |
+| `circle` | A circle closes and opens again |
+| `blinds` | Stripes close across the screen |
+| `diamonds` | Diamonds grow across the screen, left to right |
+| `pixelate` | The screen goes blocky as it fades |
+| `deltarune_start` | DELTARUNE's battle start: a hit, the party jumping to its spots, the enemy you walked into sliding over, the others fading in (battles, unless a world picks another) |
+| `deltarune_end` | The party jumps back to where you stood (the end of battles) |
+| `undertale_start` | UNDERTALE's: the room goes dark, your SOUL blinks on you three times, then flies to FIGHT |
+| `undertale_end` | A quick fade |
+
+Each world picks its own in `manifest.json`, and a battle can pick another (**Create >
+Battles**, Settings: **Starts with** and **Ends with**):
+
+```json
+"transitions": {"warp": "circle", "battle_start": "undertale_start", "battle_end": "undertale_end", "join": "fade"}
+```
+
+A battle waits for its intro before it begins, and nothing takes keys while the screen
+changes. Transitions only show on your own screen. In a co-op battle, someone who's let in
+jumps in from the left (their own game plays them the intro).
+
+A world can make its own: a `.json` file in `transitions/` (one named like the game's is
+used instead of it). It's a list of layers (a colour, a shape, a hole, stripes, diamonds,
+a picture, or the screen as it was), each moving over time from one key to the next along a
+curve (linear, ease in, ease out, ease in-out, back, bounce, elastic or steps), sounds at set
+times, and the moment the old screen becomes the new one. Battles' transitions can also move
+the party, the enemies and the SOUL. The format is at the top of
+[`transitions.py`](transitions.py); a maker in the game comes in 19c.
+
 ## ✦ Roadmap
 
 - [x] Worlds, rooms and scripting
@@ -490,7 +530,10 @@ with).
 - [x] A sprite maker: looks and tiles drawn pixel by pixel (Draw, 18b)
 - [x] Sharing what you make: a library on the master server, and looks, voices and portrait sets in Create (18c)
 - [x] The SOUL: your colour, seven states, platforms and switches, and patterns in the library (19a)
-- [ ] Abilities and magic by race (19b), and the vessel maker (19c)
+- [x] Transitions: DELTARUNE's and UNDERTALE's battle starts, warps, and a world's own (19b)
+- [ ] The transition maker (19c), effects (19d) and cutscenes (19e)
+- [ ] Abilities and magic by race (19f), and the vessel maker (19g)
+- [ ] Parties: player parties, following, and companions (20)
 
 ## ✦ Credits
 

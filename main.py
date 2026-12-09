@@ -51,7 +51,9 @@ from chatui import Chat
 from emotemenu import EmoteMenu, pose_names
 from events import ScriptReader
 from gamestate import GameState
-from overworld import Overworld
+from overworld import ZOOM as ROOM_ZOOM, Overworld
+from transitions import Piece, Run, Stage   # (19b)
+from bullets import CENTER as BOX_CENTER
 from gallery import FacePreview, LookGrid, PortraitStrip
 from identity import load_identity
 from netclient import LanFinder, NetClient
@@ -98,6 +100,7 @@ from downloads import (DownloadEntry, WorldDownload, about as download_about, de
                        list_downloads, size_text, touch as touch_download)
 
 WINDOW_SIZE = (1280, 720)
+BUSY_EVENTS = (pygame.KEYDOWN, pygame.MOUSEBUTTONDOWN, pygame.TEXTINPUT, pygame.MOUSEWHEEL)   # (19b: not during a transition)
 ERROR_COLOR = (255, 110, 110)
 OK_COLOR = (130, 230, 130)
 NOTE_COLOR = (255, 200, 90)   # allowed, with a change (a stand-in look)
@@ -229,6 +232,8 @@ class Game:
     store = None                # what other players shared with us (sharing.ContentStore)
     look_cache = {}             # other players' looks, by fingerprint
     battle_done = None          # a battle's script waits for this: done(outcome)
+    transition = None           # (19b) a transitions.Run over the whole screen: a battle starting or ending
+    battle_starting = False     # (19b) a battle's intro is playing: it's on screen at its swap
     last_saved = None           # the last save (saves.Progress), for Respawn after a Game Over
     edit_spells = []            # the spells chosen in the editor
     invite = None               # co-op: {"battle", "from"} someone near asked you to join
@@ -686,27 +691,51 @@ def start_battle(args, done):
         game_over = book.settings.game_over
     if game.walk_test:
         game_over = False   # (16c: Walk around has no Game Over)
-    background = battle_scene(world, fight_def, enemies)
+    background = battle_scene(world, fight_def, enemies, music=False)
     close_menu()
     game.battle_done = done
-    game.state = "battle"
     game.invite, game.invite_shown = None, False
-    game.view = battle_screen
     battle_screen.soul_fill = soul_now()   # (19a) your SOUL's colour
     battle_screen.start(fight, world, on_end=finish_battle, game_over=game_over,
                         rewards=rules is None or rules.rewards,
                         spells=None if rules is None else rules.spells,
                         alert=chat.alert, lock=chat.lock, background=background,
                         coop=coop_setup() if game.session is not None and not game.walk_test else None)
-    chat.enter_battle(battle_screen)   # chat shows in the battle's own way
-    if game.session is not None and not game.walk_test:
-        game.session.send_status(True)
-        game.session.send_coop("open")   # players near you are asked to join (if the server allows)
+
+    def begin():   # (19b: at the intro's swap; the battle waits for the rest of it)
+        game.battle_starting = False
+        battle_music(world, fight_def, enemies)
+        game.state = "battle"
+        game.view = battle_screen
+        chat.enter_battle(battle_screen)   # chat shows in the battle's own way
+
+    def going():   # (19b: once the intro is over)
+        if game.session is not None and not game.walk_test and game.view is battle_screen and battle_screen.active:
+            game.session.send_status(True)
+            game.session.send_coop("open")   # players near you are asked to join (if the server allows)
+    battle_intro(world.transition("battle_start", fight_def.start_transition), overworld, begin, then=going)
 
 
-def battle_scene(world, fight_def, enemies=()):
-    """A battle's background (a Surface, or None for the grid), and its music started: the
-    battle's, else the first enemy's own (16a), else what's playing goes on."""
+def battle_intro(transition, overworld, begin, walked_into=True, then=None):
+    """(19b) Play a battle's start transition: the room until its swap (begin() puts the
+    battle on screen), then the battle, which waits for it to end (then then()). The party,
+    the enemy you walked into and your SOUL are drawn moving by it, so they don't stand in
+    the room meanwhile."""
+    stage = None
+    if transition is not None and transition.special:
+        stage, overworld.hidden = battle_stage(battle_screen, overworld, walked_into=walked_into)
+    game.battle_starting = True
+
+    def ended():
+        overworld.hidden.clear()
+        if then is not None:
+            then()
+    play_transition(transition, begin, on_end=ended, stage=stage)
+
+
+def battle_scene(world, fight_def, enemies=(), music=True):
+    """A battle's background (a Surface, or None for the grid), and (unless music=False:
+    19b, it waits for the intro's swap) its music started: battle_music()."""
     background = None
     if fight_def is not None and fight_def.background:
         try:
@@ -714,13 +743,78 @@ def battle_scene(world, fight_def, enemies=()):
             background = pygame.transform.scale(image, (WINDOW_SIZE[0], 380))
         except (pygame.error, OSError) as err:
             print(f"[battle] background {fight_def.background}: {err}")
+    if music:
+        battle_music(world, fight_def, enemies)
+    return background
+
+
+def battle_music(world, fight_def, enemies=()):
+    """A battle's music: the battle's, else the first enemy's own (16a), else what's playing goes on."""
     if fight_def is not None and fight_def.music:
         audio.play_music(world.music(fight_def.music))
     else:
         music = next((e.music for e in enemies if e.music), None)
         if music:
             audio.play_music(world.music(music))
-    return background
+
+
+# --- (19b) Transitions over the whole screen: a battle starting and ending (transitions.py) ---
+
+def transition_sound(name):
+    world = game.overworld.world if game.overworld is not None else None
+    path = world.sound(name) if world is not None else None
+    if path is not None:
+        audio.play_sfx(path)
+
+
+def play_transition(transition, on_swap, on_end=None, stage=None):
+    """Play a transition over the screen: what's on screen changes at its swap (on_swap()),
+    and nothing takes keys until it's over (on_end()). None: both straight away."""
+    if game.transition is not None:
+        game.transition.finish()   # (one at a time: one still going ends at once)
+    if transition is None:
+        on_swap()
+        if on_end is not None:
+            on_end()
+        return
+
+    def ended():
+        game.transition = None
+        if on_end is not None:
+            on_end()
+    game.transition = Run(transition, stage, on_swap=on_swap, on_end=ended, play=transition_sound, size=WINDOW_SIZE)
+
+
+def battle_stage(view, overworld, walked_into=True):
+    """Who and what a battle's transition moves (transitions.Stage), and what to hide in
+    the room meanwhile: the party from where each stands in the room (you, and other players
+    here) to their battle spots (those who aren't here: from the left edge), the enemy you
+    walked into from where it stood (walked_into=False: none; they all fade in), and your
+    SOUL from you to its button."""
+    middle = (WINDOW_SIZE[0] // 2, WINDOW_SIZE[1] // 2)
+    stage = Stage(soul_colour=view.soul_fill, soul_start=overworld.player_middle(),
+                  soul_targets={"fight": view.fight_heart_spot(), "box": BOX_CENTER, "center": middle})
+    hidden = {"player"}
+    for member in view.fight.party:
+        frame = view.member_frame(member)
+        start = None
+        if member.player and not member.remote:
+            start = overworld.player_spot()
+        elif member.player and member.pid is not None:
+            start = overworld.other_spot(member.pid)
+            if start is not None:
+                hidden.add(("other", member.pid))
+        stage.party.append(Piece(frame.image, frame.origin, view.member_spot(member), 3, start, ROOM_ZOOM))
+    actor = overworld.talked if walked_into else None
+    if actor is not None and actor.obj.properties.get("enemy") is not True:
+        actor = None   # (someone who starts a battle by talking isn't the enemy: it fades in)
+    if actor is not None:
+        hidden.add(id(actor.obj))
+    for foe in view.fight.foes:
+        frame = view.foe_frame(foe)
+        start = overworld.actor_spot(actor) if actor is not None and foe.index == 0 else None
+        stage.foes.append(Piece(frame.image, frame.origin, view.foe_spot(foe), foe.enemy.scale, start, ROOM_ZOOM))
+    return stage, hidden
 
 
 # --- Co-op battles (coop.py; the server's side is battlerelay.py) ---
@@ -769,21 +863,23 @@ def handle_coop(message):
         else:
             toast.show(str(message.get("reason") or "You couldn't join that battle.")[:200], ERROR_COLOR)
     elif action == "data" and isinstance(message.get("data"), dict) and message["data"].get("k") == "joining" \
-            and game.state == "overworld":
+            and game.state == "overworld" and not game.battle_starting:
         join_battle(message["data"])
     elif action in ("challenged", "challenge_sent", "declined", "refused", "duel") or (
             action == "data" and isinstance(message.get("data"), dict) and message["data"].get("k") == "start"
-            and game.state == "overworld"):
+            and game.state == "overworld" and not game.battle_starting):
         handle_challenge(message)
     elif game.state == "battle":
         game.view.receive(message)
+    elif game.battle_starting:   # (19b: your battle's intro is playing; it's on screen at the swap)
+        battle_screen.receive(message)
 
 
 def offer_invite():
     """Ask about a co-op invite once you're free to answer."""
     overworld = game.overworld
     if (game.invite is None or game.invite_shown or game.state != "overworld" or any_submenu_open()
-            or overworld.busy or chat.typing or rules_screen.visible):
+            or overworld.busy or chat.typing or rules_screen.visible or game.transition is not None):
         return
     invite = game.invite
     game.invite_shown = True
@@ -853,15 +949,22 @@ def join_battle(data):
         toast.show(f"Couldn't join: {err}", ERROR_COLOR)
         session.send_coop("leave")
         return
-    battle_screen.background = battle_scene(world, fight_def, [f.enemy for f in battle_screen.fight.foes])
+    enemies = [f.enemy for f in battle_screen.fight.foes]
+    battle_screen.background = battle_scene(world, fight_def, enemies, music=False)
     close_menu()
     overworld.player.walking = False
     game.battle_done = None   # (the battle's script is the leader's)
-    game.view = battle_screen
-    game.state = "battle"
     game.invite, game.invite_shown = None, False
-    chat.enter_battle(battle_screen)
-    session.send_status(True)
+
+    def begin():   # (19b: at the intro's swap)
+        game.battle_starting = False
+        battle_music(world, fight_def, enemies)
+        game.view = battle_screen
+        game.state = "battle"
+        chat.enter_battle(battle_screen)
+        session.send_status(True)
+    battle_intro(world.transition("battle_start", fight_def.start_transition if fight_def is not None else None),
+                 overworld, begin, walked_into=False)
 
 
 # --- Battles between players (duel.py; the server's side is battlerelay.py) ---
@@ -953,7 +1056,8 @@ def offer_challenge():
         game.challenge, game.challenge_shown = None, False
         return
     overworld = game.overworld
-    if game.challenge_shown or any_submenu_open() or overworld.busy or chat.typing or rules_screen.visible:
+    if game.challenge_shown or any_submenu_open() or overworld.busy or chat.typing or rules_screen.visible \
+            or game.transition is not None:   # (19b: not while the screen changes)
         return
     game.challenge_shown = True
     session = game.session
@@ -1066,7 +1170,28 @@ def show_duel(opponent_id, state, lead, duel=None):
 
 
 def finish_battle(outcome, choice):
-    """The battle is over (its effects on your stats are made already)."""
+    """The battle is over (its effects on your stats are made already). (19b) Back to the
+    room with the battle's end transition, unless it was cancelled or ended in a Game Over
+    (that has its own: the shattering heart, then Respawn or the title screen)."""
+    overworld = game.overworld
+    fight = battle_screen.fight
+    if outcome == "cancelled" or choice is not None or fight is None:
+        overworld.hidden.clear()
+        end_battle(outcome, choice)
+        return
+    transition = overworld.world.transition("battle_end", getattr(fight.battle, "end_transition", None))
+    stage, hidden = None, set()
+    if transition is not None and transition.special:
+        stage, hidden = battle_stage(battle_screen, overworld, walked_into=False)
+
+    def swap():
+        overworld.hidden = hidden
+        end_battle(outcome, choice)
+    play_transition(transition, swap, on_end=lambda: overworld.hidden.clear(), stage=stage)
+
+
+def end_battle(outcome, choice):
+    """Back in the room: what the battle's end means (finish_battle() decides when)."""
     overworld = game.overworld
     game.state = "overworld"
     chat.leave_battle()
@@ -1212,6 +1337,8 @@ def return_to_title(save=True):
     game.keeping = Keeping()
     game.shop_view = None
     stop_carrying()
+    game.transition = None        # (19b: one playing just stops)
+    game.battle_starting = False
     if save:
         save_progress()
     if game.state == "battle":
@@ -4844,7 +4971,7 @@ def offer_trade_ask():
         return
     overworld = game.overworld
     if game.trade_ask_shown or any_submenu_open() or overworld.busy or chat.typing or rules_screen.visible \
-            or shop_setup.visible or trade_screen.visible:
+            or shop_setup.visible or trade_screen.visible or game.transition is not None:
         return
     game.trade_ask_shown = True
     session = game.session
@@ -5588,6 +5715,8 @@ while running:
         if event.type == pygame.QUIT:
             running = False
             continue
+        if game.transition is not None and event.type in BUSY_EVENTS:
+            continue   # (19b: nothing takes keys or clicks while the screen changes)
 
         if game.state == "menu":
             handle_menu_event(event)
@@ -5618,6 +5747,9 @@ while running:
         elif game.state in ("library", "drawface"):   # (18c)
             handle_screen_event(event, library_screen if game.state == "library" else face_editor)
 
+    if game.transition is not None:
+        game.transition.update(dt)   # (19b: it may change what's on screen, at its swap)
+
     screen.fill("black")
 
     rules_screen.tick(dt)
@@ -5643,7 +5775,8 @@ while running:
             return_to_title(save=False)
             toast.show(f"Disconnected: {reason}", ERROR_COLOR)
         elif (game.session.needs_agree and not rules_screen.visible and not confirm_menu.visible
-              and not game.overworld.busy and game.state == "overworld"):   # new rules: once you're free
+              and not game.overworld.busy and game.state == "overworld"
+              and game.transition is None):   # new rules: once you're free
             show_changed_rules()
     elif game.state == "menu":
         if game.asking is not None:
@@ -5708,7 +5841,9 @@ while running:
     elif game.state == "battle":
         paused = any_submenu_open()
         game.play_time += dt
-        if not paused:
+        if game.transition is not None:
+            pass   # (19b: the battle waits for its intro to finish)
+        elif not paused:
             game.view.update(dt, NoKeys() if chat.typing else pygame.key.get_pressed())
         elif game.view.shared:
             game.view.update(dt, NoKeys())   # co-op: the others don't wait for your menu
@@ -5780,6 +5915,8 @@ while running:
         for submenu in submenus:
             submenu.draw(screen)
 
+    if game.transition is not None:
+        game.transition.draw(screen)   # (19b: over everything but the toasts)
     toast.update(dt)
     toast.lift = chat.bottom_space()
     toast.draw(screen)

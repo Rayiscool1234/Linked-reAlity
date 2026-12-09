@@ -189,6 +189,12 @@ Copy the new `library.py` over the old one (the library takes bullet patterns no
 `sudo systemctl restart linked-reality-master`. Nothing else changes on the VM. If you're
 coming straight from 18b, do the 18c steps above with 19a's files instead.
 
+### Updating to 19b
+
+Nothing changes for the master or the relay. A world server needs the new game files (the
+transitions and their sounds): `bash ~/linked-reality/Deploy/update.sh` copies them and
+restarts it.
+
 ## Optional: a world that's always online
 
 A world server can run on the VM too, with no window. It needs the whole game folder and

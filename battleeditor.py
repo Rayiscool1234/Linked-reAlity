@@ -33,6 +33,7 @@ from editorkit import DARK, OK, RED, WARN, History, Hot, held_ctrl, held_shift
 from formeditor import FormEditor
 from paths import FONTS_DIR
 from spritelib import SpriteLibrary
+from transitions import DEFAULTS as DEFAULT_TRANSITIONS
 from sprites import load_look, placeholder_sheet
 from textmarkup import parse as parse_markup
 from ui import GREY, WHITE, YELLOW, fit_text, wrap_text
@@ -49,7 +50,8 @@ DRAFT_EVERY = 60.0
 TABS = ("Enemies", "Allies", "Settings")
 TAB_HELP = {"Enemies": "Who you fight: 1 to 3 of the world's enemies.",
             "Allies": "Up to 2 allies who fight beside you.",
-            "Settings": "Its intro, music, background, and whether you can run or get a Game Over."}
+            "Settings": "Its intro, music, background, whether you can run or get a Game Over, and how it starts and "
+                        "ends."}
 NUMBERS = {
     "ally_hp": ("HP", 1, 99999, 1, True, None, "The ally's HP (they're knocked down at 0, and get back up a little "
                                                "each turn)."),
@@ -524,6 +526,14 @@ class BattleEditor(FormEditor):
                                         "Add a PNG to the world's backgrounds/ and use it here. (You can also drag a "
                                         "PNG onto the window.)", not self.place.read_only)]))
         rows.append(self._toggle_row("Can run away", ("flee",), "Off: SPARE has no Flee in this battle.", default=True))
+        for key, label, moment, help in (
+                ("start_transition", "Starts with", "battle_start", "How the screen changes as it starts (19b): the party "
+                                                                    "jumping in, the heart flashing, or any transition."),
+                ("end_transition", "Ends with", "battle_end", "How the screen changes back to the room when it's over.")):
+            world = self.world.transition_default(moment) if self.world is not None else DEFAULT_TRANSITIONS[moment]
+            titles = dict(self.offer.transitions)
+            options = [(None, f"The world's ({titles.get(world, world)})")] + list(self.offer.transitions)
+            rows.append(self._choice_row(label, (key,), options, help + " The world's: its manifest's \"transitions\"."))
         world = "Yes" if self.world_game_over else "No"
         options = [(None, f"The world's ({world})"), (True, "Yes: Game Over"), (False, "No: 'You lose'")]
         rows.append(self._choice_row("Game Over", ("game_over",), options,

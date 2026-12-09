@@ -67,7 +67,9 @@ A world's files (all optional):
         "flee": true,                      can you run away? (default yes)
         "game_over": null,                 true / false: whether losing is a Game Over here;
                                            null: the world's setting
-        "intro": "* Two slimes block the way!"
+        "intro": "* Two slimes block the way!",
+        "start_transition": "undertale_start",   (19b) how the screen changes as it starts and
+        "end_transition": "undertale_end"        ends (transitions.py); none: the world's
     }
     Or a script names enemies straight away: {"do": "battle", "enemies": ["slime"]}.
 
@@ -227,6 +229,8 @@ class BattleDef:
     game_over: bool = None
     intro: str = ""
     name: str = ""
+    start_transition: str = None   # (19b) a transition's name (transitions.py); None: the world's
+    end_transition: str = None
 
 
 @dataclass
@@ -543,7 +547,7 @@ class BattleBook:
             ally = self._ally(raw, where)
             if ally is not None:
                 battle.party.append(ally)
-        for key in ("music", "background"):
+        for key in ("music", "background", "start_transition", "end_transition"):
             if key in data and data[key] is not None:
                 if isinstance(data[key], str) and _ID.fullmatch(data[key]):
                     setattr(battle, key, data[key])

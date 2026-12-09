@@ -1081,7 +1081,8 @@ def _objects(world, room_id, thing, object_id, talk_for, problems, label, where,
         sprite = sprite or "player"
         _sheet, box = _look_box(world, sprite, problems, where, label)
         flag = flag_name(room_id, thing["id"], source)
-        props.update(sprite=sprite, facing=thing.get("facing", "down"), solid=True)
+        props.update(sprite=sprite, facing=thing.get("facing", "down"), solid=True,
+                     enemy=True)   # (19b: it's the enemy its battle starts with: the intro slides it in)
         if start is not None:
             mark = [{"do": "stamp", "flag": flag}] if thing.get("again") else [{"do": "set", "flag": flag}]
             script = script_name(room_id, thing["id"], "battle", source)

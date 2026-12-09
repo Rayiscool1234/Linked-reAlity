@@ -28,6 +28,9 @@ How a room is built in Tiled (custom properties are set in Tiled's Properties pa
                         "solid" = false; any object with "solid" = true is too. Sheets can
                         also have string "facing" and "animation", and bool "turn" = false
                         to stop them turning to face you (see overworld.Actor).
+    Enemies             (19b) bool "enemy" = true on something whose talk starts a battle: it's
+                        that battle's first enemy, so the battle's start transition slides it in
+                        from where it stands (placed enemies have it already)
     Class "trigger"     a rectangle that runs string "script" when the player steps in;
                         bool "once" = true runs it only the first time
     Map property        string "on_enter": a script to run each time the room is entered
@@ -64,6 +67,7 @@ from paths import (BUILTIN_WORLDS_DIR, FACES_DIR, MUSIC_DIR, OBJECTS_DIR, SFX_DI
 from sprites import SpriteError, load_image_sheet, load_sheet
 from stats import StatRules
 from textmarkup import parse as parse_markup
+from transitions import DEFAULTS as TRANSITION_DEFAULTS, MOMENTS as TRANSITION_MOMENTS, TransitionBook
 from tiled import (FLIP_D, FLIP_H, FLIP_V, GID_MASK, ObjectLayer, TiledError, TileLayer,
                    load_map, map_from_data)
 
@@ -99,6 +103,7 @@ class WorldInfo:
     battles: object = None      # the "battles" settings, as written (see battle.py)
     downloaded: str = ""        # (17a) a downloaded copy: the server it came from ("" otherwise)
     based_on: str = ""          # (17b) a duplicate: the name of the world it was made from
+    transitions: object = None  # (19b) the "transitions" defaults, as written (see transitions.py)
 
 
 @dataclass
@@ -196,6 +201,7 @@ def read_manifest(folder, builtin=False):
         characters=data.get("characters"),
         battles=data.get("battles"),
         based_on=data["based_on"][:100] if isinstance(data.get("based_on"), str) else "",
+        transitions=data.get("transitions"),
     )
 
 
@@ -277,6 +283,7 @@ class World:
         self._checker = None
         self._rule_problems = []
         self._battles = None
+        self._transitions = None   # (19b)
         self.placed = {}     # room id -> a placed layer to use instead of placed/<room>.json
                              # (the room editor's Walk around: what it has now, unsaved)
         self.live = {}       # (16c.5) room id -> the server's live layer, laid over the room too
@@ -364,6 +371,7 @@ class World:
             problems += self._check_script(f"script '{name}'", steps, rooms)
         problems += self._check_enemies()
         problems += self._check_shops()
+        problems += self._check_transitions()
         for item in items.items.values():
             if item.use and book.get(item.use) is None:
                 problems.append(f"items.json: '{item.id}' uses script '{item.use}', "
@@ -458,6 +466,38 @@ class World:
                 problems.append(f"{where}: music '{enemy.music}' not found (music/{enemy.music}.ogg)")
         return problems
 
+    def _check_transitions(self):
+        """(19b) Problems with the manifest's "transitions", the battles' picks, and the world's
+        own transitions/ (their files, and the sounds they play)."""
+        problems = []
+        book = self.transition_book()
+        raw = self.info.transitions
+        if raw is not None and not isinstance(raw, dict):
+            problems.append("manifest.json: \"transitions\" must be an object (moment: transition name)")
+        elif isinstance(raw, dict):
+            for moment, name in raw.items():
+                if moment not in TRANSITION_MOMENTS:
+                    problems.append(f"manifest.json: \"transitions\" has '{moment}'; the moments are "
+                                    f"{', '.join(TRANSITION_MOMENTS)}")
+                elif not isinstance(name, str) or not _ID.fullmatch(name) or not book.has(name):
+                    problems.append(f"manifest.json: the transition for {moment}, {name!r}, isn't there "
+                                    f"(the game's {TRANSITION_DEFAULTS[moment]} is used)")
+        for battle in self.battles().battles.values():
+            for which in ("start_transition", "end_transition"):
+                name = getattr(battle, which, None)
+                if name and not book.has(name):
+                    problems.append(f"battles/{battle.id}.json: {which} '{name}' isn't there "
+                                    "(the world's is used)")
+        folder = self.root / "transitions"
+        if folder.is_dir():
+            for path in sorted(folder.glob("*.json")):
+                transition = book.get(path.stem)
+                for sound in transition.sounds if transition is not None else ():
+                    if self.sound(sound[1]) is None:
+                        problems.append(f"transitions/{path.name}: sound '{sound[1]}' isn't in sounds/ "
+                                        "or the game's")
+        return problems + book.problems
+
     def _check_shops(self):
         """Problems with the world's shops (16d): their files, and the items, looks and sounds
         they point at."""
@@ -527,6 +567,30 @@ class World:
         if self._battles is None:
             self._battles = BattleBook(self.root, self.info.battles)
         return self._battles
+
+    def transition_book(self):
+        """(19b) The world's transitions/ and the game's own (transitions.py), loaded as they're asked for."""
+        if self._transitions is None:
+            self._transitions = TransitionBook(self.root)
+        return self._transitions
+
+    def transition_default(self, moment):
+        """(19b) The name the manifest's "transitions" picks for a moment ("warp", "battle_start",
+        "battle_end", "join"), or the game's default."""
+        chosen = self.info.transitions.get(moment) if isinstance(self.info.transitions, dict) else None
+        return chosen if isinstance(chosen, str) and _ID.fullmatch(chosen) else TRANSITION_DEFAULTS[moment]
+
+    def transition(self, moment, name=None):
+        """(19b) The Transition to play for a moment: `name` (a battle's own pick, say), else the
+        world's default for it, else the game's. One that can't be used falls back (the
+        book's problems and the console say why); None only if even the game's is missing."""
+        book = self.transition_book()
+        for choice in (name, self.transition_default(moment), TRANSITION_DEFAULTS[moment]):
+            if choice:
+                found = book.get(choice)
+                if found is not None:
+                    return found
+        return None
 
     def checker(self):
         """What looks and voices are allowed here (the manifest's "characters" rule)."""

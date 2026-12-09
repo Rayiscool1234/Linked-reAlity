@@ -31,6 +31,7 @@ from pathlib import Path
 
 import importer
 import worldfiles as wf
+from transitions import TransitionBook
 from battle import MAX_ALLIES, MAX_ENEMIES, MAX_FILE_BYTES, SPELLS, BattleBook
 from characters import EXPORTS_DIR
 from enemybalance import GOOD_TIMING
@@ -46,7 +47,8 @@ DRAFTS_DIR = DRAFTS.folder
 _ID = wf._ID
 
 # What's saved, in this order; a value equal to its default is left out (except ALWAYS)
-KEYS = ("name", "enemies", "party", "music", "background", "flee", "game_over", "intro")
+KEYS = ("name", "enemies", "party", "music", "background", "flee", "game_over", "intro",
+        "start_transition", "end_transition")   # (19b: how it starts and ends)
 DEFAULTS = {"flee": True, "game_over": None}
 ALLY_KEYS = ("name", "sprite", "hp", "at", "df", "spells", "rogue")
 NEW_ALLY = {"name": "Ally", "hp": 30, "at": 8, "df": 2}
@@ -258,6 +260,7 @@ class Choices:
     sprites: list = field(default_factory=list)       # look names
     backgrounds: list = field(default_factory=list)   # names in backgrounds/
     music: list = field(default_factory=list)         # [(name, the world's?)]
+    transitions: list = field(default_factory=list)   # (19b) [(name, title)]: the world's own, then the game's
 
 
 def choices(place, battles=None):
@@ -272,6 +275,8 @@ def choices(place, battles=None):
     if (root / "backgrounds").is_dir():
         out.backgrounds = sorted(p.stem for p in (root / "backgrounds").glob("*.png") if _ID.fullmatch(p.stem))
     out.music = wf.audio_names(root / "music", ASSETS_DIR / "Audio" / "Music", MUSIC_SUFFIXES)
+    transitions = TransitionBook(root)
+    out.transitions = [(name, transitions.title(name)) for name in transitions.names()]
     return out
 
 
