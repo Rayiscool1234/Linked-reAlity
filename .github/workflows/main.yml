@@ -1,10 +1,13 @@
-# (18a fix 1) Builds the Mac versions of Linked Reality on GitHub's own Macs, so nobody
-# needs a Mac to make them. On the repo's page: Actions > Build the Mac versions >
-# Run workflow. It takes a few minutes; then the zips are at the bottom of that run's
-# page (Artifacts), and on the Releases page too if "Put them on the Releases page" was
-# ticked. It's free on a public repo; a private one uses its free monthly minutes.
-# What it runs is release/build_release.py, the same as a Windows build.
-name: Build the Mac versions
+# (19c) Builds Linked Reality for Windows, Linux and both kinds of Mac on GitHub's own
+# computers, so nobody needs any of them (until 19c this file built only the Macs). On the
+# repo's page: Actions > Build the game > Run workflow > Run workflow. About ten minutes
+# later the four zips are at the bottom of that run's page, under Artifacts: click one to
+# download it (it's the zip itself). Tick "Put them on the Releases page too" and, once all
+# four are built, they also go on the Releases page as Linked Reality <version> (replacing
+# any zips already there for that version). If one fails, the others are still built, and
+# nothing goes on the Releases page. Each one runs release/build_release.py, the same
+# script as a build on your own PC. Free, as the repo is public.
+name: Build the game
 
 on:
   workflow_dispatch:
@@ -18,52 +21,97 @@ permissions:
   contents: write   # (only used to put the zips on the Releases page)
 
 jobs:
-  mac:
-    name: Mac (${{ matrix.chip }})
+  build:
+    name: ${{ matrix.system }}
     strategy:
-      fail-fast: false
+      fail-fast: false   # (one failing doesn't stop the others)
       matrix:
         include:
+          - runner: windows-2025
+            system: Windows
+            asset: Linked-Reality-Windows.zip
+          - runner: ubuntu-24.04     # (runs on Linux from 2024 on: Ubuntu 24.04, Debian 13, Fedora 40...)
+            system: Linux
+            asset: Linked-Reality-Linux.zip
           - runner: macos-15         # Macs with an Apple chip (M1 and newer)
-            chip: Apple chip
+            system: Mac (Apple chip)
             asset: Linked-Reality-Mac-Apple-chip.zip
-          - runner: macos-15-intel   # older Macs with an Intel chip
-            chip: Intel
+          - runner: macos-15-intel   # older Macs with an Intel chip (GitHub has these until 2027)
+            system: Mac (Intel)
             asset: Linked-Reality-Mac-Intel.zip
     runs-on: ${{ matrix.runner }}
+    defaults:
+      run:
+        shell: bash
     steps:
       - name: Get the game's code
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       - name: Get Python 3.13
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v6
         with:
           python-version: "3.13"
 
       - name: Get pygame, PyInstaller and Pillow
         run: python -m pip install "pygame==2.6.1" pyinstaller pillow
 
-      - name: Build the app
+      - name: Build it
         run: python release/build_release.py --yes
 
       - name: Name the zip for downloading
-        run: cp release/*Mac*.zip "${{ matrix.asset }}"
+        run: |
+          shopt -s nullglob
+          made=(release/*.zip)
+          if [ "${#made[@]}" -ne 1 ]; then
+            echo "Expected one zip in release/, found ${#made[@]}: ${made[*]}"
+            exit 1
+          fi
+          cp "${made[0]}" "${{ matrix.asset }}"
+          size=$(python -c "import os; print(f'{os.path.getsize(\"${{ matrix.asset }}\") / 1048576:.1f} MB')")
+          echo "**${{ matrix.system }}**: ${{ matrix.asset }} ($size), under Artifacts at the bottom of this page." >> "$GITHUB_STEP_SUMMARY"
 
       - name: Keep the zip with this run
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
-          name: ${{ matrix.asset }}
           path: ${{ matrix.asset }}
+          archive: false   # (the download is the zip itself, not a zip inside a zip)
           retention-days: 30
 
-      - name: Put it on the Releases page
-        if: ${{ inputs.release }}
+  release:
+    name: Releases page
+    needs: build   # (only once all four are built)
+    if: ${{ inputs.release }}
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Get the game's code (for its version)
+        uses: actions/checkout@v5
+
+      - name: Get the four zips
+        uses: actions/download-artifact@v8
+        with:
+          path: zips
+          merge-multiple: true
+
+      - name: Put them on the Releases page
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          version=$(python -c "import re; print(re.search(r'^VERSION\s*=\s*\"([^\"]+)\"', open('versions.py').read(), re.M).group(1))")
+          shopt -s nullglob globstar
+          zips=(zips/**/Linked-Reality-*.zip)
+          if [ "${#zips[@]}" -ne 4 ]; then
+            echo "Expected four zips, found ${#zips[@]}: ${zips[*]}"
+            exit 1
+          fi
+          version=$(python3 -c "import re; print(re.search(r'^VERSION\s*=\s*\"([^\"]+)\"', open('versions.py').read(), re.M).group(1))")
           tag="v${version// /-}"
-          gh release view "$tag" > /dev/null 2>&1 || gh release create "$tag" --title "Linked Reality $version" \
-            --notes "Linked Reality $version. Mac: pick Apple chip (M1 and newer) or Intel; the Read me inside says how to open it the first time." \
-            || true
-          gh release upload "$tag" "${{ matrix.asset }}" --clobber
+          if ! gh release view "$tag" > /dev/null 2>&1; then
+            gh release create "$tag" --target "$GITHUB_SHA" --title "Linked Reality $version" --notes "Linked Reality $version.
+
+          - **Windows**: Linked-Reality-Windows.zip. Unzip it and double-click Linked Reality.exe (Windows may say it protected your PC: More info, then Run anyway).
+          - **Mac**: Apple chip for M1 and newer, Intel for older Macs. The Read me inside says how to open it the first time.
+          - **Linux**: Linked-Reality-Linux.zip, for 64-bit PCs with a Linux from 2024 or newer. The Read me inside says how to start it.
+
+          Your saves carry over: nothing to copy."
+          fi
+          gh release upload "$tag" "${zips[@]}" --clobber
+          echo "On the Releases page as $tag: $(basename -a "${zips[@]}" | tr '\n' ' ')" >> "$GITHUB_STEP_SUMMARY"

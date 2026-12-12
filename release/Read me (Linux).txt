@@ -1,0 +1,87 @@
+Linked Reality {version} for Linux
+==================================
+
+A multiplayer DELTARUNE-style roleplaying game by .rayiscool.
+It's a free fan game, not made by or connected to Toby Fox.
+
+
+Starting
+--------
+1. Unzip this folder anywhere you can save files, like your home folder.
+2. Open a terminal in the folder (in most file managers: right-click inside
+   it, then "Open in Terminal") and type:
+
+       ./"Linked Reality"
+
+Some file managers also start it with a double-click, or with right-click >
+Run as a Program.
+
+Nothing to install, and no Python needed. Keep the folder together: the game
+needs Assets, Fonts, Worlds and _internal beside "Linked Reality".
+
+It runs on 64-bit PCs (not ARM, like a Raspberry Pi) with a Linux from 2024 or
+newer: Ubuntu 24.04, Linux Mint 22, Debian 13, Fedora 40 or later, and others
+like them. On an older one it stops straight away, saying a GLIBC version
+wasn't found.
+
+
+"Permission denied"
+-------------------
+If your unzip program lost the file's permission to run, type this once in
+the same terminal, then start it again:
+
+    chmod +x "Linked Reality"
+
+
+Your saves
+----------
+Everything you make and play is kept in one folder that every version of the
+game uses: your characters, saves, worlds, downloads, exports and settings.
+It's ~/.local/share/linked-reality (a hidden folder: Ctrl+H shows hidden
+folders in most file managers). Settings > Your data shows it and opens it.
+
+To update to a new version: unzip the new one and play. Nothing to copy.
+
+Never share identity.json from that folder. It's how servers know you're you:
+anyone with it can play as you. (Copy it yourself to stay "you" on another
+computer.)
+
+
+Hosting
+-------
+If your computer has a firewall turned on (ufw, firewalld), let the game's
+port through: TCP 7777 (unless you changed it in Host), and UDP 7778 so people
+at home can find your game. Otherwise nobody can join.
+
+
+Typing
+------
+Hold Backspace to keep deleting. In names, bios and chat, Ctrl+Backspace
+deletes a whole word.
+
+
+Your own look
+-------------
+In a character's Look, press Import (or drag a .png, a .zip of pictures or a
+folder of pictures onto the window), then click the frames for walking down,
+left, right and up. To share a look, press Export in the Look gallery and send
+the .zip it makes.
+
+
+Making rooms
+------------
+Create > Maps lists your worlds (a map is a world). Open one, press New room,
+give it a name and a size, and paint it on the Tiles tab. To make rooms in the
+Sandbox, duplicate it in Worlds first: built-in worlds can only be looked at.
+
+
+If the game crashes
+-------------------
+The error is written to crash.log in the folder above. Send that file to
+.rayiscool. Starting it from a terminal also shows what went wrong there.
+
+
+Licences
+--------
+See the licences folder. The game's font, 8bitoperator JVE by nipcen, may only
+be used in things that aren't sold, so Linked Reality is free and must stay free.

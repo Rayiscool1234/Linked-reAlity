@@ -26,11 +26,20 @@ A build is for the system it's made on: build on Windows for Windows players.
 (Apple chip).zip (or Intel), holding one folder with Linked Reality.app (Assets, Fonts and
 Worlds inside it), Read me.txt (release/Read me (Mac).txt) and licences/. Links inside the
 app are kept as links in the zip, so its signature stays whole. Nobody needs a Mac for it:
-.github/workflows/build-mac.yml builds both kinds on GitHub's Macs at the press of a button
-(Actions > Build the Mac versions > Run workflow). PyInstaller signs the app for free
+GitHub builds both kinds on its own Macs (see below). PyInstaller signs the app for free
 ("ad-hoc"); Macs still ask once (System Settings > Privacy & Security > Open Anyway), as
 the Mac Read me says, because it isn't signed by Apple. Players' data goes in
 ~/Library/Application Support/Linked Reality (paths.py), never inside the app.
+
+(19c) On Linux it makes release/Linked Reality <version> Linux.zip: the program (which keeps
+its permission to run, inside the zip) and _internal/, the game's folders beside it, the
+Linux Read me (release/Read me (Linux).txt) and licences/. It runs on Linux systems as new as
+the one it was built on, or newer.
+
+GitHub builds every version at once: .github/workflows/main.yml (on the repo's page,
+Actions > Build the game > Run workflow) runs this script on Windows, Linux and both kinds
+of Mac, and the zips are at the bottom of that run's page (and on the Releases page if
+that's ticked).
 """
 import argparse
 import importlib.metadata
@@ -65,7 +74,12 @@ def mac_chip():
 
 
 def zip_name(ver, system):
-    return f"{NAME} {ver} Mac ({mac_chip()}).zip" if system == "mac" else f"{NAME} {ver}.zip"
+    if system == "mac":
+        return f"{NAME} {ver} Mac ({mac_chip()}).zip"
+    return f"{NAME} {ver} Linux.zip" if system == "linux" else f"{NAME} {ver}.zip"
+
+
+READMES = {"windows": "Read me.txt", "mac": "Read me (Mac).txt", "linux": "Read me (Linux).txt"}
 
 
 class BuildError(Exception):
@@ -130,6 +144,8 @@ def check_build(folder, exe_name, system=None):
     else:
         if not (folder / exe_name).is_file():
             problems.append(f"{exe_name} is missing")
+        elif system == "linux" and not (folder / exe_name).stat().st_mode & 0o111:
+            problems.append(f"{exe_name} isn't allowed to run (it needs chmod +x)")
         if not (folder / "_internal").is_dir():
             problems.append("_internal is missing")
         tops = {folder, folder / "_internal"}   # (where a .py of the game's would land if it were copied in)
@@ -165,7 +181,7 @@ def describe(ver, files, system=None):
         lines = [f"Release: {NAME} {ver} for Macs with an {mac_chip()}" + (" chip" if mac_chip() == "Intel" else ""), "",
                  f"  {NAME}.app   made by PyInstaller (Python, pygame and the game's code, no .py files), with:"]
     else:
-        lines = [f"Release: {NAME} {ver}", "",
+        lines = [f"Release: {NAME} {ver}" + (" for Linux" if system == "linux" else ""), "",
                  f"  {exe} and _internal/   made by PyInstaller (Python, pygame and the game's code, no .py files)"]
     for folder, paths in files.items():
         lines.append(f"  {folder + '/':<20}{len(paths)} file{'' if len(paths) == 1 else 's'}, {_mb(_size(paths))}")
@@ -188,7 +204,9 @@ def run_pyinstaller(dist, work, system=None):
             "--name", NAME, "--onedir", "--windowed", "--noconfirm", "--clean",
             "--distpath", str(dist), "--workpath", str(work), "--specpath", str(work),
             "--paths", str(ROOT)]
-    if icon.is_file():
+    if system == "linux":
+        args.remove("--windowed")   # (19c: Linux has no console window to hide, and no icon in the file)
+    if icon.is_file() and system != "linux":
         args += ["--icon", str(icon)]   # (on a Mac, Pillow turns it into an .icns)
     if system == "mac":
         args += ["--osx-bundle-identifier", MAC_BUNDLE_ID]
@@ -203,14 +221,14 @@ def copy_in(target, files, ver, system=None):
     """Assets, Fonts and Worlds beside the .exe (a Mac app has them inside already), the
     Read me and the licences."""
     system = system or this_system()
-    newline = "\n" if system == "mac" else "\r\n"
+    newline = "\r\n" if system == "windows" else "\n"   # (for Windows' Notepad; Macs and Linux use \n)
     if system != "mac":
         for folder, paths in files.items():
             for path in paths:
                 out = target / path.relative_to(ROOT)
                 out.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copy2(path, out)
-    readme = RELEASE / ("Read me (Mac).txt" if system == "mac" else "Read me.txt")
+    readme = RELEASE / READMES[system]
     text = readme.read_text(encoding="utf-8").replace("{version}", ver)
     (target / "Read me.txt").write_text(text, encoding="utf-8", newline=newline)
     licences = target / "licences"
@@ -329,8 +347,9 @@ def main(argv=None, ask=input):
         print(f"\nMade {zip_path.relative_to(ROOT)}: {count} files, {_mb(zip_path.stat().st_size)}.")
         for item in missing:
             print(f"Note: couldn't find {item} to put in licences/ (Notices.txt says where to read it).")
-        print("Unzip it somewhere new (not inside the game folder) and play it before sharing."
-              if system != "mac" else "Try it on a Mac before sharing (Open Anyway the first time, as its Read me says).")
+        print({"mac": "Try it on a Mac before sharing (Open Anyway the first time, as its Read me says).",
+               "linux": "Unzip it somewhere new and play it on Linux before sharing."}.get(
+            system, "Unzip it somewhere new (not inside the game folder) and play it before sharing."))
         return 0
     except BuildError as err:
         print(f"\nStopped: {err}")

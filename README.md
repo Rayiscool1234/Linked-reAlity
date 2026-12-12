@@ -107,6 +107,14 @@ cd ~/Downloads && curl -LO https://github.com/Rayiscool1234/Linked-reAlity/relea
 (For an Intel Mac, change both `Apple-chip` to `Intel`.) Wherever the game says Ctrl,
 Cmd works too.
 
+### Playing on Windows or Linux without Python
+
+The **Releases** page has ready-made zips too: `Linked-Reality-Windows.zip` (unzip it and
+double-click `Linked Reality.exe`; if Windows says it protected your PC, click **More
+info**, then **Run anyway**) and `Linked-Reality-Linux.zip`, for 64-bit PCs with a Linux
+from 2024 or newer (Ubuntu 24.04, Debian 13, Fedora 40...). On Linux, unzip it, open a
+terminal in the folder and run `./"Linked Reality"`. Each zip's `Read me.txt` says more.
+
 ### Making a release
 
 A release is one folder people unzip and run: no Python, no install, no `.py` files.
@@ -125,13 +133,15 @@ anything private (like `identity.json`) or any of the game's source code in what
 Unzip the result somewhere new and play it before sharing it. The font's licence
 (CC BY-NC-SA 3.0) means a release may not be sold.
 
-**Mac versions** are built by GitHub on its own Macs, so you don't need one: on the
-repo's page, **Actions > Build the Mac versions > Run workflow** (tick *Put them on the
-Releases page too* to publish them). A few minutes later there are two zips, Apple
-chip and Intel, at the bottom of that run's page. It runs the same
-`release/build_release.py` (`.github/workflows/build-mac.yml`). It's free on a public
-repo; a private one uses its free monthly minutes. Have someone with a Mac try each
-new one before sharing it.
+**GitHub builds every version at once** (19c), so you don't need a Mac or a Linux PC:
+on the repo's page, **Actions > Build the game > Run workflow > Run workflow**. About
+ten minutes later the four zips (Windows, Linux, Mac with an Apple chip, Mac with an
+Intel chip) are at the bottom of that run's page, under **Artifacts**: each downloads as
+the zip itself. Tick *Put them on the Releases page too* to also put them on the
+Releases page as that version, once all four are built (if one fails, the others are
+still there to download, and nothing goes on the Releases page). It runs the same
+`release/build_release.py` on each (`.github/workflows/main.yml`), and it's free while the
+repo is public. Try a new one (or have someone try it) before sharing it.
 
 ## ✦ Controls
 
