@@ -195,6 +195,14 @@ Nothing changes for the master or the relay. A world server needs the new game f
 transitions and their sounds): `bash ~/linked-reality/Deploy/update.sh` copies them and
 restarts it.
 
+### Updating to 19c
+
+The master needs the new `library.py` (the library takes transitions now):
+`bash ~/linked-reality/Deploy/update.sh` copies it and restarts the master (and a world
+server, if you run one). Copying by hand instead: put the new `library.py` over the old
+one, then `sudo systemctl restart linked-reality-master`. Until then, sharing a transition
+says the library doesn't take that kind of thing; everything else works.
+
 ## Optional: a world that's always online
 
 A world server can run on the VM too, with no window. It needs the whole game folder and

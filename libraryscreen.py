@@ -36,7 +36,7 @@ LIST_ROWS = 8
 TABS = list(library.KINDS) + ["mine", "reports"]
 TAB_NAMES = dict(library.NAMES, mine="Mine", reports="Reports")
 NOUN = {"look": "look", "tileset": "tileset", "stamp": "stamp", "room": "room template", "voice": "voice",
-        "portraits": "portrait set", "pattern": "bullet pattern"}
+        "portraits": "portrait set", "pattern": "bullet pattern", "transition": "transition"}
 
 
 class LibraryScreen(EditorParts):

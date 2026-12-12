@@ -417,6 +417,38 @@ class Stage:
     soul_targets: dict = field(default_factory=dict)   # "fight", "box", "center" -> (x, y)
 
 
+def make_stage(view, room, actor=None, room_zoom=3, size=(1280, 720)):
+    """(19c: shared by the game and the maker) Who and what a battle's transition moves, and
+    what to hide in the room meanwhile: (Stage, hidden). view: the battle screen (its party,
+    foes and spots); room: the overworld (where everyone stands); actor: the room's
+    character you walked into, if it's the battle's first enemy (it slides in from there).
+    The party goes from where each stands in the room (you, and other players there) to
+    their battle spots (those who aren't there: from the left edge); your SOUL from you to
+    its button."""
+    middle = (size[0] // 2, size[1] // 2)
+    from bullets import CENTER as BOX_CENTER
+    stage = Stage(soul_colour=view.soul_fill, soul_start=room.player_middle(),
+                  soul_targets={"fight": view.fight_heart_spot(), "box": BOX_CENTER, "center": middle})
+    hidden = {"player"}
+    for member in view.fight.party:
+        frame = view.member_frame(member)
+        start = None
+        if member.player and not member.remote:
+            start = room.player_spot()
+        elif member.player and member.pid is not None:
+            start = room.other_spot(member.pid)
+            if start is not None:
+                hidden.add(("other", member.pid))
+        stage.party.append(Piece(frame.image, frame.origin, view.member_spot(member), 3, start, room_zoom))
+    if actor is not None:
+        hidden.add(id(actor.obj))
+    for foe in view.fight.foes:
+        frame = view.foe_frame(foe)
+        start = room.actor_spot(actor) if actor is not None and foe.index == 0 else None
+        stage.foes.append(Piece(frame.image, frame.origin, view.foe_spot(foe), foe.enemy.scale, start, room_zoom))
+    return stage, hidden
+
+
 class Run:
     """One transition playing. on_swap() and on_end() are called from update()."""
 

@@ -52,8 +52,11 @@ from emotemenu import EmoteMenu, pose_names
 from events import ScriptReader
 from gamestate import GameState
 from overworld import ZOOM as ROOM_ZOOM, Overworld
-from transitions import Piece, Run, Stage   # (19b)
-from bullets import CENTER as BOX_CENTER
+from transitions import Run, make_stage   # (19b)
+import transitionlib   # (19c) Create > Transitions: the list, the maker and its preview
+from transitionmenu import TransitionList
+from transitioneditor import TransitionEditor
+from transitionpreview import Previewer
 from gallery import FacePreview, LookGrid, PortraitStrip
 from identity import load_identity
 from netclient import LanFinder, NetClient
@@ -336,7 +339,8 @@ create_hub = CreateHub(panel, screen_center, font, small_font,   # * Create (16a
                        on_rooms=lambda: open_maps(), on_items=lambda: open_items(), on_shops=lambda: open_shops(),
                        on_import=lambda: import_with_picker(), on_looks=lambda: open_create_looks(),   # (18c)
                        on_voices=lambda: open_create_voices(), on_portraits=lambda: open_portrait_sets(),
-                       on_library=lambda: open_library("look", back=open_create))
+                       on_library=lambda: open_library("look", back=open_create),
+                       on_transitions=lambda: open_transitions())   # (19c)
 pattern_screen = PatternScreen(panel, screen_center, font, small_font,   # Create > Patterns; patternmenu.py
                                on_edit=lambda *args: open_pattern_editor(*args), on_close=lambda: open_create())
 pattern_screen.on_library = lambda: open_library("pattern", back=lambda: pattern_screen.open())   # (19a)
@@ -349,6 +353,12 @@ pixeleditor.pens_store = (lambda: settings["pens"], lambda pens: set_setting(set
 battle_list = BattleList(panel, screen_center, font, small_font,   # Create > Battles (16b); enemymenu.py
                          on_edit=lambda *args: open_battle_editor(*args), on_close=lambda: open_create())
 battle_editor = BattleEditor(font, small_font)   # the battle editor; battleeditor.py
+transition_list = TransitionList(panel, screen_center, font, small_font,   # (19c) Create > Transitions; transitionmenu.py
+                                 on_edit=lambda *args: open_transition_editor(*args), on_close=lambda: open_create())
+transition_list.on_library = lambda: open_library("transition", back=lambda: transition_list.open(),
+                                                  place=transition_list.place)
+transition_previewer = Previewer(font, small_font, panel)   # what the maker's preview plays between
+transition_editor = TransitionEditor(font, small_font, transition_previewer, audio)   # the maker; transitioneditor.py
 map_list = MapList(panel, screen_center, font, small_font,   # (18a) Create > Maps; enemymenu.py
                    on_open=lambda place: open_rooms(place_key=place.key), on_close=lambda: open_create())
 room_list = RoomList(panel, screen_center, font, small_font,   # Create > Maps > a map's rooms (16c); enemymenu.py
@@ -376,8 +386,8 @@ submenus = [join_menu, download_menu, host_menu, settings_menu, pause_menu, worl
             portrait_menu, clash_menu, players_screen.menu, emote_menu.menu, chat_settings_menu,
             spell_menu, attack_menu, data_menu, rename_menu, portrait_sets_menu, set_pick_menu,
             soul_menu] + pattern_screen.menus + [create_hub.menu] + enemy_screen.menus \
-    + battle_list.menus + map_list.menus + room_list.menus + [live_menu] + item_list.menus + shop_list.menus \
-    + [import_where.menu, world_name_menu]
+    + battle_list.menus + transition_list.menus + map_list.menus + room_list.menus + [live_menu] \
+    + item_list.menus + shop_list.menus + [import_where.menu, world_name_menu]
 
 
 def any_submenu_open():
@@ -426,6 +436,9 @@ def go_back():
         return
     if battle_list.visible:
         battle_list.back()
+        return
+    if transition_list.visible:   # (19c)
+        transition_list.back()
         return
     if room_list.visible:
         room_list.back()
@@ -786,35 +799,13 @@ def play_transition(transition, on_swap, on_end=None, stage=None):
 
 
 def battle_stage(view, overworld, walked_into=True):
-    """Who and what a battle's transition moves (transitions.Stage), and what to hide in
-    the room meanwhile: the party from where each stands in the room (you, and other players
-    here) to their battle spots (those who aren't here: from the left edge), the enemy you
-    walked into from where it stood (walked_into=False: none; they all fade in), and your
-    SOUL from you to its button."""
-    middle = (WINDOW_SIZE[0] // 2, WINDOW_SIZE[1] // 2)
-    stage = Stage(soul_colour=view.soul_fill, soul_start=overworld.player_middle(),
-                  soul_targets={"fight": view.fight_heart_spot(), "box": BOX_CENTER, "center": middle})
-    hidden = {"player"}
-    for member in view.fight.party:
-        frame = view.member_frame(member)
-        start = None
-        if member.player and not member.remote:
-            start = overworld.player_spot()
-        elif member.player and member.pid is not None:
-            start = overworld.other_spot(member.pid)
-            if start is not None:
-                hidden.add(("other", member.pid))
-        stage.party.append(Piece(frame.image, frame.origin, view.member_spot(member), 3, start, ROOM_ZOOM))
+    """Who and what a battle's transition moves (transitions.make_stage), and what to hide in
+    the room meanwhile. walked_into: the enemy you walked into (if what you talked to is one)
+    slides in from where it stood; False: they all fade in."""
     actor = overworld.talked if walked_into else None
     if actor is not None and actor.obj.properties.get("enemy") is not True:
         actor = None   # (someone who starts a battle by talking isn't the enemy: it fades in)
-    if actor is not None:
-        hidden.add(id(actor.obj))
-    for foe in view.fight.foes:
-        frame = view.foe_frame(foe)
-        start = overworld.actor_spot(actor) if actor is not None and foe.index == 0 else None
-        stage.foes.append(Piece(frame.image, frame.origin, view.foe_spot(foe), foe.enemy.scale, start, ROOM_ZOOM))
-    return stage, hidden
+    return make_stage(view, overworld, actor, ROOM_ZOOM, WINDOW_SIZE)
 
 
 # --- Co-op battles (coop.py; the server's side is battlerelay.py) ---
@@ -3251,6 +3242,9 @@ def handle_menu_event(evt):
     if evt.type == pygame.DROPFILE and battle_list.visible:   # a battle's .zip or .json
         battle_list.drop(evt.file)
         return
+    if evt.type == pygame.DROPFILE and transition_list.visible:   # (19c) a transition's .zip or .json
+        transition_list.drop(evt.file)
+        return
     if evt.type == pygame.DROPFILE and room_list.visible:   # (18a: a room template's .zip)
         room_list.drop(evt.file)
         return
@@ -3451,9 +3445,9 @@ def library_got(path, item, server):
             got_done("stamp", stamp.folder, item, server, f"the stamp {name}: it's on the Stamps tab of any room's Tiles.")
             if game.library_from and game.library_from[0] == "rooms":
                 room_editor._load_stamps()
-        elif kind in ("tileset", "room", "pattern"):
+        elif kind in ("tileset", "room", "pattern", "transition"):
             place = game.library_from[2] if game.library_from else None
-            if place is not None and kind != "pattern":
+            if place is not None and not place.read_only and kind != "pattern":
                 library_into(kind, path, item, server, place)
                 return
             places = [p for p in patternlib.places() if not p.read_only and (p.is_world or kind == "pattern")]
@@ -3482,6 +3476,14 @@ def library_into(kind, path, item, server, place):
                      f"the pattern {item['name']} into {place.name if place.is_world else 'your patterns'}"
                      f" ({pattern_id}): Create > Patterns has it.")
             return
+        if kind == "transition":   # (19c) into one of your worlds
+            target = transitionlib.find_place(place.key)
+            if target is None or target.read_only:
+                raise OSError("that world can't be changed")
+            transition_id = transitionlib.prepare_transition_import(path, target).commit(keep_both=True)
+            got_done("transition", (place.key, transition_id), item, server,
+                     f"the transition {item['name']} into {place.name} ({transition_id}): Create > Transitions has it.")
+            return
         if kind == "tileset":
             key = maplib.import_tileset(place.world_root, path)
             got_done("tileset", (place.key, key), item, server, f"the tileset {item['name']} into {place.name}.")
@@ -3491,7 +3493,7 @@ def library_into(kind, path, item, server, place):
             room_id, note = maplib.import_room(place, path)
             got_done("room", (place.key, room_id), item, server,
                      f"the room {item['name']} into {place.name} as {room_id}." + (f" {note}" if note else ""))
-    except (maplib.MapError, patternlib.PatternImportError, OSError) as err:
+    except (maplib.MapError, patternlib.PatternImportError, transitionlib.TransitionImportError, OSError) as err:
         library_screen._flash(f"Couldn't bring it in: {err}", ERROR_COLOR)
 
 
@@ -4259,7 +4261,7 @@ def import_into(kind, path, place):
                                           "has it.", OK_COLOR))
         return
     screen = {"pattern": pattern_screen, "enemy": enemy_screen, "battle": battle_list, "shop": shop_list,
-              "room": room_list}[kind]
+              "room": room_list, "transition": transition_list}[kind]
     unpin_worlds()
     close_menu()
     screen.open(place_key=place.key)
@@ -4506,6 +4508,51 @@ def fight_battle(model, party, invincible):
     game_over = fight_def.game_over if fight_def.game_over is not None else book.settings.game_over
     background = battle_scene(world, fight_def, enemies)
     start_test_fight(world, fight, back_to_battle_editor, battle_list.ask, invincible, game_over, background)
+
+
+# --- (19c) Create > Transitions: the list (transitionmenu.py) and the maker (transitioneditor.py) ---
+
+def open_transitions(select=None, place_key=None, note=None):
+    unpin_worlds()
+    close_menu()
+    transition_list.open(select=select, place_key=place_key, note=note)
+
+
+def open_transition_editor(place, transition_id, data, saved=None):
+    """The maker, its preview showing you as your last character."""
+    close_menu()
+    game.state = "transitions"
+    characters, _problems = list_characters()
+    character = next((c for c in characters if c.id == settings["last_character"]), None)
+    look = character_look(character) if character is not None else None
+    transition_previewer.look = look.path if look is not None else None
+    transition_previewer.name = character.name if character is not None else "Kris"
+    transition_previewer.soul = character.soul if character is not None else "red"
+    transition_previewer.forget()
+    transition_editor.open(place, transition_id, data, ask=transition_list.ask, on_exit=leave_transition_editor,
+                           saved=saved, pick_png=pick_png if desktop.dialogs_available() else None)
+
+
+def leave_transition_editor(transition_id):
+    game.state = "menu"
+    transition_list.open(select=transition_id, place_key=transition_editor.place.key)
+
+
+def handle_transitions_event(evt):
+    if evt.type == pygame.KEYDOWN and evt.key == pygame.K_ESCAPE and any_submenu_open():
+        go_back()
+        play_sound("click")
+        return
+    if evt.type == pygame.DROPFILE:
+        if any_submenu_open():
+            toast.show("Answer the question first, then drop the file again.")
+        else:
+            transition_editor.drop(evt.file)   # (a PNG: a picture for its layers)
+        return
+    if any_submenu_open():
+        send_to_open_menu(evt)
+    else:
+        transition_editor.handle_event(evt)
 
 
 # --- Create > Maps (18a) > a map's rooms (16c): the lists (enemymenu.py) and the room editor (roomeditor.py) ---
@@ -5730,6 +5777,8 @@ while running:
             handle_enemies_event(event)
         elif game.state == "battles":
             handle_battles_event(event)
+        elif game.state == "transitions":   # (19c)
+            handle_transitions_event(event)
         elif game.state == "testfight":
             handle_test_fight_event(event)
         elif game.state in ("rooms", "liveedit"):
@@ -5878,13 +5927,13 @@ while running:
         chat.draw_ui(screen)
 
     elif game.state in ("patterns", "enemies", "battles", "testfight", "rooms", "liveedit", "items", "shops",
-                        "shoptest", "liveshop", "lookimport", "library", "drawface"):
+                        "shoptest", "liveshop", "lookimport", "library", "drawface", "transitions"):
         asking = any_submenu_open()
         view = {"patterns": pattern_editor, "enemies": enemy_editor, "battles": battle_editor,
                 "testfight": battle_screen, "rooms": room_editor, "liveedit": room_editor,
                 "items": item_editor, "shops": shop_editor, "shoptest": shop_screen,
                 "liveshop": shop_editor, "lookimport": look_importer, "library": library_screen,
-                "drawface": face_editor}[game.state]
+                "drawface": face_editor, "transitions": transition_editor}[game.state]
         if not asking:
             view.update(dt, pygame.key.get_pressed())
         if game.state == "enemies" and not (enemy_editor.visible or enemy_editor.importer.visible):
@@ -5940,6 +5989,8 @@ if game.state == "items":
     item_editor.keep_draft()      # (16d: the item editor's and the shop editor's, also from Try it)
 if game.state == "lookimport":
     look_importer.keep_draft()    # (18b: a look being drawn)
+if game.state == "transitions":
+    transition_editor.keep_draft()   # (19c: a transition being made)
 if library_screen.client is not None:
     library_screen.client.close()   # (18c)
 if game.state in ("shops", "shoptest") and shop_editor.server is None:

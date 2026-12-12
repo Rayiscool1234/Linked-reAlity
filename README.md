@@ -8,7 +8,7 @@
 <p align="center">
   <img alt="Python 3.13" src="https://img.shields.io/badge/python-3.13-3776AB?logo=python&logoColor=white">
   <img alt="pygame 2.6" src="https://img.shields.io/badge/pygame-2.6-2E8B57">
-  <img alt="Progress: 17 of 18 steps" src="https://img.shields.io/badge/progress-17%20of%2018%20steps-FFD700">
+  <img alt="Progress: step 19c of 20" src="https://img.shields.io/badge/progress-step%2019c%20of%2020-FFD700">
   <img alt="Status: in development" src="https://img.shields.io/badge/status-in%20development-orange">
 </p>
 
@@ -38,10 +38,10 @@ from other people are safe to play.
 | 🖌️ **Map maker** | Make rooms without Tiled (**Create > Maps**): open a map (one of your worlds), **New room** with a name and a size (empty, or a copy of any room), then paint it on the room editor's **Tiles** tab: layers (one can block the way or be drawn over the player), a tileset palette, Pencil, Rectangle, Fill, Eraser and Pick up (right-click), **Solid** for invisible walls (shown in red), always-solid tiles like water, and dragging an edge to change the room's size. Add tilesets from a picture or another map, keep areas of tiles as **stamps** for any map, and share stamps, tilesets and rooms as `.zip` files. Rooms stay Tiled files, so they open in both |
 | ✏️ **Sprite maker** | Draw looks and tiles pixel by pixel in the game: **Draw** in the Look gallery (a look from nothing) or in the look importer (every facing of what's picked, battle poses too), and **Draw** by a tile in the map maker (or **Add tileset > Draw one**). Pencil, eraser, fill, line, rectangle, colour picker, select and move, mirror drawing, the last frame shown faintly, a picture to trace, frames to copy, zoom, undo, and the animation playing as you draw; pens of any size, square or round, with up to 8 saved; a palette saved with each look or tileset |
 | 🧍 **Characters** | Your own characters with looks, voices, portraits and a bio; progress is saved per character and per world; export a character as a `.zip` to share it. Your looks, voices and portrait sets have a place of their own in **Create** too (18c) |
-| 📚 **Library** | Share looks, tilesets, stamps, room templates, voices and portrait sets with everyone on your master server, and get what others shared (**Create > Library**, or **Library** in the Look gallery, the voice list and a room's Tiles tab): search, newest or most downloaded, previews, Update when there's a newer version, credit to whoever made it, reports, and tools for the server's owner (18c) |
+| 📚 **Library** | Share looks, tilesets, stamps, room templates, voices, portrait sets, bullet patterns and transitions with everyone on your master server, and get what others shared (**Create > Library**, or **Library** in the Look gallery, the voice list and a room's Tiles tab): search, newest or most downloaded, previews, Update when there's a newer version, credit to whoever made it, reports, and tools for the server's owner (18c) |
 | ⚔️ **Battles** | FIGHT, ACT, MAGIC, ITEM, SPARE and DEFEND with a timing bar, TP, spells and mercy; bullet patterns as files, including blue and orange bullets |
 | ❤️ **The SOUL** | Your SOUL in one of seven colours or your own (**SOUL** in the character editor). Attacks can put it in a state: blue (gravity and jumping), green (a shield), yellow (shooting), magenta (lines), orange (can't stop) or cyan (hops), shown by its outline, with platforms and switches in the box (19a) |
-| 🎬 **Transitions** | The screen changes with style: battles start the DELTARUNE way (the party jumps to its spots, the enemy you walked into slides in) or the UNDERTALE way (the heart blinks on you and flies to FIGHT), and end by jumping back. Fades, a closing circle, blinds, diamonds and pixelating for warps. Each world picks its own, a battle can pick another, and worlds can make their own from layers (19b) |
+| 🎬 **Transitions** | The screen changes with style: battles start the DELTARUNE way (the party jumps to its spots, the enemy you walked into slides in) or the UNDERTALE way (the heart blinks on you and flies to FIGHT), and end by jumping back. Fades, a closing circle, blinds, diamonds and pixelating for warps. Each world picks its own, a battle can pick another (19b), and you can make your own in the game (**Create > Transitions**): layers on a timeline, keys you drag, curves, pictures and sounds, played between the world's own rooms and battles as you work (19c) |
 | 🤝 **Together** | Co-op battles (others nearby can ask to join yours) and friendly one-on-one battles between players |
 | 🎨 **Pattern editor** | Make bullet patterns in the game: a timeline, a live preview, test them with your own heart, fairness warnings; use them as your own attacks |
 | 👾 **Enemy and battle editors** | Make a world's enemies (**Create > Enemies**): stats, looks (import a sprite sheet), attacks, words, ACTs with effects, item drops, sounds and music, balance warnings. Put them in battles (**Create > Battles**) with allies, a background, music and their own rules. Fight either straight away |
@@ -53,7 +53,7 @@ from other people are safe to play.
 | 🤝 **Trades** | On a server, press **Z** on someone and pick **Trade** (or type **/trade** and their name): both put items and money on the table, both confirm, and the server swaps them, checked by both games. **Settings > Chat** says who may ask you; the rules say who may trade |
 | 🌐 **Multiplayer** | Host or join on your network or online: join codes, a public game list, a relay when routers get in the way; a warning before you join a server on another version of the game |
 | 📥 **World downloads** | Join a server whose world you don't have and the game offers to download it (after a small change, only what changed). Downloaded worlds are kept apart from your own, checked before they're used, and listed in **Worlds**; hosts can turn sharing off in the rules |
-| 📦 **Sharing by hand** | One **Import** for everything (**Create > Import**, or drop the file on the window): worlds, characters, patterns, enemies, battles and shops are told apart by what's inside, and you're asked which of your worlds it goes into. Export a whole world as one `.zip`, or a shop with its items. **Worlds > Duplicate** makes any world (built-in or downloaded too) into one of your own to change |
+| 📦 **Sharing by hand** | One **Import** for everything (**Create > Import**, or drop the file on the window): worlds, characters, patterns, enemies, battles, shops and transitions are told apart by what's inside, and you're asked which of your worlds it goes into. Export a whole world as one `.zip`, or a shop with its items. **Worlds > Duplicate** makes any world (built-in or downloaded too) into one of your own to change |
 | 💬 **Chat** | In-character speech bubbles and text boxes, OOC, `/me`, whispers, private messages and dice rolls |
 | 🛡️ **Servers** | Rules players agree to, limits on looks, items, stats and battles, staff roles, reports, mutes, kicks and bans |
 
@@ -260,6 +260,7 @@ Every format is explained at the top of the file that reads it:
 | Bullet patterns | [`patterns.py`](patterns.py) |
 | The SOUL's colours and states, platforms and switches | [`soulstates.py`](soulstates.py), [`bullets.py`](bullets.py) |
 | Transitions, and the curves things move along | [`transitions.py`](transitions.py), [`tween.py`](tween.py) |
+| The transition maker (Create > Transitions) | [`transitionlib.py`](transitionlib.py), [`transitioneditor.py`](transitioneditor.py), [`transitionmenu.py`](transitionmenu.py), [`transitionpreview.py`](transitionpreview.py) |
 | Sprites and animations | [`sprites.py`](sprites.py) |
 | Character looks from pictures (the look importer) | [`lookimport.py`](lookimport.py) |
 | Sharing finished looks (Import, Export) | [`lookshare.py`](lookshare.py) |
@@ -502,7 +503,34 @@ a picture, or the screen as it was), each moving over time from one key to the n
 curve (linear, ease in, ease out, ease in-out, back, bounce, elastic or steps), sounds at set
 times, and the moment the old screen becomes the new one. Battles' transitions can also move
 the party, the enemies and the SOUL. The format is at the top of
-[`transitions.py`](transitions.py); a maker in the game comes in 19c.
+[`transitions.py`](transitions.py).
+
+#### Making your own (19c)
+
+**Create > Transitions** lists a world's own transitions, then the game's ten (those can't
+be changed: **Copy** makes one of yours). **Use for** picks which the world plays for warps,
+a battle's start and end, and walking in. **Export**, **Import**, **Library** and **Folder**
+work as they do for battles; an exported `.zip` carries the pictures it uses and any of the
+world's own sounds it plays.
+
+**New** or **Edit** opens the maker:
+
+- **The preview** plays it between two of the world's rooms and battles (**From** and **To**),
+  drawn the way the game draws them, with you as your last character. Between a room and a
+  battle, the party, enemies and SOUL layers move just as they will in the game.
+- **The timeline**: click or drag the ruler to move through it, drag the yellow marker to
+  change the swap (when the old screen becomes the new one). Click a layer's row to add a key
+  there (it holds what the layer shows at that moment), drag a key along its row,
+  right-click it to remove it. The **Sounds** row works the same way.
+- **The tabs**: **Transition** (length, swap, the layers in drawing order, sounds), **Layer**
+  (what kind it is, its shape, picture, stripes, jump or target) and **Key** (its time,
+  its curve, and the values it changes: leave one at **-** and it doesn't change there).
+- **Pictures**: drop a `.png` on the window (or **Import picture...** on the Layer tab) and
+  it goes into the world's `transitions/` and the picked picture layer. Drag in the preview
+  to move a layer's spot.
+- **Space** plays it, **Try it** plays it once on the whole screen, Ctrl+Z and Ctrl+Y undo
+  and redo, **Ctrl+S** saves, Escape goes back (asking if anything changed). Unsaved work
+  is kept as a draft if the game closes.
 
 ## ✦ Roadmap
 
@@ -531,7 +559,8 @@ the party, the enemies and the SOUL. The format is at the top of
 - [x] Sharing what you make: a library on the master server, and looks, voices and portrait sets in Create (18c)
 - [x] The SOUL: your colour, seven states, platforms and switches, and patterns in the library (19a)
 - [x] Transitions: DELTARUNE's and UNDERTALE's battle starts, warps, and a world's own (19b)
-- [ ] The transition maker (19c), effects (19d) and cutscenes (19e)
+- [x] The transition maker: layers, keys and curves on a timeline, with a live preview (Create > Transitions, 19c)
+- [ ] Effects (19d) and cutscenes (19e)
 - [ ] Abilities and magic by race (19f), and the vessel maker (19g)
 - [ ] Parties: player parties, following, and companions (20)
 

@@ -41,7 +41,8 @@ MAX_PART_BYTES = 2 * 1024 * 1024       # one image or sound in an imported .zip
 MAX_BACKGROUND_BYTES = 8 * 1024 * 1024
 MAX_ZIP_BYTES = 48 * 1024 * 1024
 FOLDERS = {"sprites": (".png", ".json"), "patterns": (".json",), "bullets": (".png",),
-           "sounds": SOUND_SUFFIXES, "voices": SOUND_SUFFIXES, "backgrounds": (".png",), "enemies": (".json",)}
+           "sounds": SOUND_SUFFIXES, "voices": SOUND_SUFFIXES, "backgrounds": (".png",), "enemies": (".json",),
+           "transitions": (".png",)}   # (19c: a transition's pictures)
 _SLUG = re.compile(r"[^a-z0-9]+")
 _ID = re.compile(r"[A-Za-z0-9_-]{1,64}")
 

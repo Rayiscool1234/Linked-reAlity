@@ -11,7 +11,8 @@ again as someone else's and a changed one says whose it's based on.
     got_version(item, server)                              # the version of it you got, or None
 
 A thing's ref: a look's .json path; a tileset (world key, tileset key); a stamp's folder;
-a room (world key, room id); a voice's file; a portrait set's folder.
+a room (world key, room id); a voice's file; a portrait set's folder; a pattern or (19c) a
+transition (place key, id).
 """
 import io
 import json
@@ -102,6 +103,12 @@ def things(kind):
                 if entry.usable:
                     out.append(Thing("pattern", (place.key, entry.id), entry.name or entry.id,
                                      place.name if place.is_world else None))
+    elif kind == "transition":   # (19c) your worlds' own (the game's are everyone's already)
+        import transitionlib
+        for place in transitionlib.writable_places():
+            for entry in transitionlib.list_transitions(place, builtins=False):
+                if entry.usable:
+                    out.append(Thing("transition", (place.key, entry.id), entry.name or entry.id, place.name))
     return sorted(out, key=lambda t: t.label.lower())
 
 
@@ -120,6 +127,17 @@ def _pattern(ref):
     entry = next((e for e in patternlib.list_patterns(place) if e.id == ref[1]), None) if place else None
     if entry is None:
         raise library.LibraryError("That pattern isn't there any more.")
+    return place, entry
+
+
+def _transition(ref):
+    """(19c) (place, entry) of one of your worlds' transitions."""
+    import transitionlib
+    place = transitionlib.find_place(ref[0])
+    entry = next((e for e in transitionlib.list_transitions(place, builtins=False) if e.id == ref[1]), None) \
+        if place else None
+    if entry is None or entry.data is None:
+        raise library.LibraryError("That transition isn't there any more.")
     return place, entry
 
 
@@ -162,6 +180,9 @@ def export_bytes(thing):
             with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as archive:
                 archive.writestr(LABEL, label("pattern"))
                 archive.writestr(made.name, made.read_bytes())
+        elif kind == "transition":   # (19c) its .json, the pictures it uses and the world's sounds it plays
+            import transitionlib
+            return transitionlib.export_bytes(*_transition(ref))
         else:
             raise library.LibraryError("The library doesn't take that kind of thing.")
         return Path(path).read_bytes()
@@ -229,8 +250,29 @@ def _pattern_picture(place, entry):
     return surface
 
 
+def transition_picture(transition, size=(320, 180)):
+    """(19c) A transition partway (just before its swap), over two plain screens."""
+    from transitions import Run, Stage
+    t = max(0.0, transition.swap - min(0.05, transition.swap / 4))
+    if transition.swap <= 0:
+        t = min(transition.length, transition.length * 0.4)
+    full = pygame.Surface((1280, 720))
+    full.fill((40, 44, 90) if t < transition.swap else (40, 90, 60))
+    for i in range(0, 1280, 160):   # (stripes, so sliding and spinning show)
+        full.fill((60, 66, 120) if t < transition.swap else (60, 120, 84), (i, 0, 80, 720))
+    run = Run(transition, Stage(), size=(1280, 720))
+    run.old = full.copy()
+    run.swapped, run.time = True, t
+    run.draw(full)
+    return pygame.transform.scale(full, size)
+
+
 def _preview_surface(thing):
     kind, ref = thing.kind, thing.ref
+    if kind == "transition":   # (19c)
+        import transitions
+        place, entry = _transition(ref)
+        return transition_picture(transitions.parse(entry.data, entry.id, entry.path.parent))
     if kind == "pattern":   # (19a)
         return _pattern_picture(*_pattern(ref))
     if kind == "look":

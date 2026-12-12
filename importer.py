@@ -12,6 +12,7 @@ the checks each Import screen already makes, in this order (none of them overlap
     a .zip with character.json (at the top or one folder down)            a character
     the one main .json (a .json file, or the only .json at the top of a .zip):
         "spawners"                                       a pattern
+        (19c) "layers" with "length" and "swap"           a transition
         a list of "enemies"                              a battle
         "buys" as a word, or "sells" or "buy_prices"     a shop (checked before enemies:
                                                          a shop has a name, as an enemy can)
@@ -34,11 +35,11 @@ from pathlib import Path, PurePosixPath
 
 LABEL = ".linked-reality.json"
 KINDS = ("world", "character", "pattern", "enemy", "battle", "shop", "look", "room", "tileset", "stamp",
-         "voice", "portraits")   # (18c: a voice and a portrait set, shared from Create or the library)
+         "voice", "portraits", "transition")   # (18c: a voice and a portrait set, shared from Create or the library)
 NOUNS = {"world": "a world", "character": "a character", "pattern": "a bullet pattern", "enemy": "an enemy",
          "battle": "a battle", "shop": "a shop", "look": "a look", "pictures": "pictures for a look",
          "room": "a room template", "tileset": "a tileset", "stamp": "a stamp", "voice": "a voice",
-         "portraits": "a portrait set"}
+         "portraits": "a portrait set", "transition": "a transition"}
 MAX_JSON = 2 * 1024 * 1024   # bytes of a main .json read to tell what it is
 NOT_KNOWN = "This isn't something Linked Reality can import."
 GIF = ("That's a GIF: the game can only read its first frame. Save each frame as a PNG, "
@@ -215,6 +216,8 @@ def _by_shape(data):
     name = data.get("name") if isinstance(data.get("name"), str) else ""
     if isinstance(data.get("spawners"), list):
         return Found("pattern", name)
+    if isinstance(data.get("layers"), list) and "length" in data and "swap" in data:   # (19c)
+        return Found("transition", name)
     if isinstance(data.get("enemies"), list):
         return Found("battle", name)
     if isinstance(data.get("buys"), str) or isinstance(data.get("sells"), list) or "buy_prices" in data:

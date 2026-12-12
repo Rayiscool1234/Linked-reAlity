@@ -92,7 +92,7 @@ class CreateHub:
 
     def __init__(self, panel, center, font, small, on_patterns, on_enemies, on_battles, on_close, on_rooms=None,
                  on_items=None, on_shops=None, on_import=None, on_looks=None, on_voices=None, on_portraits=None,
-                 on_library=None):
+                 on_library=None, on_transitions=None):
         self.on_close = on_close
         nothing = lambda: None
         self.menu = ScrollMenu(panel, center, (640, 660), small, spacing=8)
@@ -101,6 +101,7 @@ class CreateHub:
         self.maps_button = self.rooms_button = Button("Maps", font, (0, 0), on_rooms or nothing)   # (16c; 18a: the maps)
         self.enemies_button = Button("Enemies", font, (0, 0), on_enemies)
         self.battles_button = Button("Battles", font, (0, 0), on_battles)
+        self.transitions_button = Button("Transitions", font, (0, 0), on_transitions or nothing)   # (19c)
         self.patterns_button = Button("Patterns", font, (0, 0), on_patterns)
         self.items_button = Button("Items", font, (0, 0), on_items or nothing)   # (16d)
         self.shops_button = Button("Shops", font, (0, 0), on_shops or nothing)
@@ -110,7 +111,7 @@ class CreateHub:
         self.library_button = Button("Library", font, (0, 0), on_library or nothing)
         self.menu.add(Label("For your worlds", small, color=YELLOW), space_before=6)
         for button in (self.maps_button, self.enemies_button, self.battles_button, self.patterns_button,
-                       self.items_button, self.shops_button):
+                       self.items_button, self.shops_button, self.transitions_button):
             self.menu.add(button)
         self.menu.add(Label("For your characters", small, color=YELLOW), space_before=8)
         for button in (self.looks_button, self.voices_button, self.portraits_button):
