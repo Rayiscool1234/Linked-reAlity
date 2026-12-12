@@ -91,6 +91,7 @@ jobs:
         with:
           path: zips
           merge-multiple: true
+          skip-decompress: true   # (they're zips already: keep them as they are, not unpacked)
 
       - name: Put them on the Releases page
         env:
@@ -100,6 +101,8 @@ jobs:
           zips=(zips/**/Linked-Reality-*.zip)
           if [ "${#zips[@]}" -ne 4 ]; then
             echo "Expected four zips, found ${#zips[@]}: ${zips[*]}"
+            echo "What was downloaded:"
+            find zips -maxdepth 3 | head -40
             exit 1
           fi
           version=$(python3 -c "import re; print(re.search(r'^VERSION\s*=\s*\"([^\"]+)\"', open('versions.py').read(), re.M).group(1))")
