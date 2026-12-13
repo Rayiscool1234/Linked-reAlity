@@ -8,7 +8,7 @@
 <p align="center">
   <img alt="Python 3.13" src="https://img.shields.io/badge/python-3.13-3776AB?logo=python&logoColor=white">
   <img alt="pygame 2.6" src="https://img.shields.io/badge/pygame-2.6-2E8B57">
-  <img alt="Progress: step 19d of 20" src="https://img.shields.io/badge/progress-step%2019d%20of%2020-FFD700">
+  <img alt="Progress: step 19e of 20" src="https://img.shields.io/badge/progress-step%2019e%20of%2020-FFD700">
   <img alt="Status: in development" src="https://img.shields.io/badge/status-in%20development-orange">
 </p>
 
@@ -41,6 +41,7 @@ from other people are safe to play.
 | 📚 **Library** | Share looks, tilesets, stamps, room templates, voices, portrait sets, bullet patterns and transitions with everyone on your master server, and get what others shared (**Create > Library**, or **Library** in the Look gallery, the voice list and a room's Tiles tab): search, newest or most downloaded, previews, Update when there's a newer version, credit to whoever made it, reports, and tools for the server's owner (18c) |
 | ⚔️ **Battles** | FIGHT, ACT, MAGIC, ITEM, SPARE and DEFEND with a timing bar, TP, spells and mercy; bullet patterns as files, including blue and orange bullets. Hits flash and shake, damage pops out in the attacker's SOUL colour, HP and TP bars slide, and big hits shake the screen (19d) |
 | ❤️ **The SOUL** | Your SOUL in one of seven colours or your own (**SOUL** in the character editor). Attacks can put it in a state: blue (gravity and jumping), green (a shield), yellow (shooting), magenta (lines), orange (can't stop) or cyan (hops), shown by its outline, with platforms and switches in the box (19a) |
+| 🎥 **Cutscenes** | Scripts and the room editor's pages walk people about (online, everyone in the room sees them), move the camera, fade, flash and shake the screen, play transitions and effects, and each door or warp can pick its own transition (19e) |
 | 🎬 **Transitions** | The screen changes with style: battles start the DELTARUNE way (the party jumps to its spots, the enemy you walked into slides in) or the UNDERTALE way (the heart blinks on you and flies to FIGHT), and end by jumping back. Fades, a closing circle, blinds, diamonds and pixelating for warps. Each world picks its own, a battle can pick another (19b), and you can make your own in the game (**Create > Transitions**): layers on a timeline, keys you drag, curves, pictures and sounds, played between the world's own rooms and battles as you work (19c) |
 | ✨ **Effects** | Sparkles, dust and smoke: placed in rooms (going on for everyone there), played in transitions, and set in bullet patterns along with screen shakes and flashes (19d). Menus slide in and fade out with a heart gliding to the button you point at, messages and speech bubbles pop in, screens fade into each other, and a bobbing Z shows what you can talk to (19d fix 1). **Settings > Animations** turns the motion off |
 | 🤝 **Together** | Co-op battles (others nearby can ask to join yours) and friendly one-on-one battles between players |
@@ -599,6 +600,47 @@ The game has three effects: **sparkles**, **dust** and **smoke**. They go:
   box, 0 to 1. Older versions of the game play the pattern without them.
 - **In transitions**: an **Effect** layer (above).
 
+### Cutscenes (19e)
+
+Scripts (a world's `dialogue/` files, see [`events.py`](events.py)) can play scenes. Spots are
+room pixels, `[x, y]`, where feet stand:
+
+```json
+[
+  {"do": "camera", "follow": "pip", "wait": true},
+  {"do": "move", "who": "pip", "to": [160, 96], "wait": true},
+  "* Pip runs off to the door!",
+  {"do": "move", "who": "pip", "path": [[200, 96], [200, 40]], "run": true},
+  {"do": "fade", "color": "black"},
+  "* Later that day...",
+  {"do": "fade", "back": true},
+  {"do": "warp", "room": "hall", "spawn": "start", "transition": "circle"}
+]
+```
+
+- **move**: someone (`"who"`, a character in the room, or the player when left out) walks
+  `"to"` a spot, `"by"` an amount, or along a `"path"` of up to 32 spots, at walking speed
+  (`"run": true` runs) or over `"seconds"`, along a `"curve"`, facing the way they go (and
+  `"facing"` at the end). `"wait": true` waits for them; several can walk at once.
+- **camera**: pans `"to"` a spot, `"follow"`s someone, or comes `"back"` to you.
+- **fade** to a colour (it stays so, and pages can be read over it) and `"back"`; **flash**
+  (never quicker than half a second apart); **shake** (1 to 20 pixels).
+- **transition**: plays one without going anywhere; the script carries on at its swap,
+  while the screen is covered. **effect**: sparkles, dust or smoke on someone or at a spot.
+- A **warp** can pick its transition; so can a door in the room editor, and a warp in Tiled
+  (a `transition` property).
+
+You can't walk while a script moves someone or the camera; when the script ends, the camera
+comes back and a fade still covering the screen fades back. Online, everyone in the room
+sees a character walk, people who come in later find it where it ended, and it goes home
+once everyone has left the room (for a lasting change, set a flag and show the character
+with `"if"`). The camera, fades, flashes and shakes are only for the player whose script it
+is. With **Settings > Animations** off, shakes are a gentle nudge and flashes a soft fade
+(in battles too).
+
+The room editor's pages take them too (**Add an effect**, up to 12 a page): Walk, Camera,
+Fade, Flash, Shake, Transition, Sparkles etc. and Wait, played in turn after the page.
+
 ## ✦ Roadmap
 
 - [x] Worlds, rooms and scripting
@@ -629,7 +671,7 @@ The game has three effects: **sparkles**, **dust** and **smoke**. They go:
 - [x] The transition maker: layers, keys and curves on a timeline, with a live preview (Create > Transitions, 19c)
 - [x] Effects: battles that flash, shake and slide, sparkles, dust and smoke in rooms, patterns and transitions (19d)
 - [x] Motion everywhere: menus, a gliding heart, messages, screen fades, a Z over what you can talk to, and an Animations switch (19d fix 1)
-- [ ] Cutscenes (19e)
+- [x] Cutscenes: people walking, the camera, fades, flashes, shakes, transitions on warps, all in scripts and pages (19e)
 - [ ] Abilities and magic by race (19f), and the vessel maker (19g)
 - [ ] Parties: player parties, following, and companions (20)
 

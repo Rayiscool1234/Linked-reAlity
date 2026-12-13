@@ -28,7 +28,8 @@ editor's list call it.
                 opens it once
     door        a rectangle: "room" and "spawn" where it leads. "press": true to face it and
                 press Z (otherwise you step on it); then "locked": a flag, and while it
-                isn't set the door says "lock_text" (default "* It's locked.")
+                isn't set the door says "lock_text" (default "* It's locked."). (19e)
+                "transition": the transition it plays (left out: the world's for warps)
     spawn       a point where players can appear: "facing"; doors find it by its "name"
     trigger     a rectangle you step on: TALK; "once": true for once per player
     enemy       "enemy" (one of the world's enemies) or "battle" (one of its battles);
@@ -58,7 +59,14 @@ TALK is "talk": {"pages": [...]} or "script": "<one of the world's scripts>":
     {"do": "set", "flag": "x"}  {"do": "clear", "flag": "x"}  {"do": "give", "item": "key", "count": 1}
     {"do": "take", "item": "key", "count": 1}  {"do": "money", "amount": 10}  {"do": "heal"}
     {"do": "battle", "battle": "slimes"} or {"do": "battle", "enemy": "slime"}
-    {"do": "warp", "room": "hall", "spawn": "start"}
+    {"do": "warp", "room": "hall", "spawn": "start"}    (19e: and "transition": a name)
+    (19e) cutscenes, each played in turn (a page waits for its moves, camera and fades):
+    {"do": "move", "who": "pip", "x": 120, "y": 96}   ("who" left out: you; "run": true)
+    {"do": "camera", "x": 200, "y": 120}  or "follow": "pip", or "back": true
+    {"do": "fade", "color": "black"}  or "back": true      {"do": "flash", "color": "white"}
+    {"do": "shake", "strength": 6}   {"do": "transition", "name": "circle"}
+    {"do": "effect", "effect": "sparkles", "on": "pip"}   {"do": "wait", "seconds": 1}
+    Up to 12 a page
 
 In the game, placed things become map objects like the ones made in Tiled (worlds.py) and
 their talk becomes scripts (events.py) named "placed-<room>-<id>-<page>", added to the
@@ -91,11 +99,15 @@ RECT_KINDS = ("door", "trigger", "wall")
 TALKERS = ("person", "sign", "trigger")
 FACINGS = ("down", "left", "right", "up")
 LAYERS = ("under", "over")
-EFFECTS = ("set", "clear", "give", "take", "money", "heal", "battle", "warp")
+EFFECTS = ("set", "clear", "give", "take", "money", "heal", "battle", "warp",
+           "move", "camera", "fade", "flash", "shake", "transition", "effect", "wait")   # (19e: cutscenes)
+CUTSCENE_COLORS = ("black", "white", "red", "orange", "yellow", "green", "cyan", "blue", "purple", "pink")
+CUTSCENE_EFFECTS = ("sparkles", "dust", "smoke")
+MAX_WAIT = 10
 MAX_THINGS = 200
 MAX_PAGES = 20
 MAX_CHOICES = 4
-MAX_EFFECTS = 6
+MAX_EFFECTS = 12   # (19e: 6 before)
 MAX_TEXT = 300
 MAX_CHOICE_TEXT = 40
 MAX_NAME = 30
@@ -269,6 +281,8 @@ def _check_thing(raw, where, problems):
         for key in ("room", "spawn"):
             if isinstance(raw.get(key), str) and _ID.fullmatch(raw[key]):
                 thing[key] = raw[key]
+        if isinstance(raw.get("transition"), str) and _ID.fullmatch(raw["transition"]):   # (19e)
+            thing["transition"] = raw["transition"]
         if raw.get("press") is True:
             thing["press"] = True
             if isinstance(raw.get("locked"), str) and _ID.fullmatch(raw["locked"]):
@@ -361,7 +375,52 @@ def _check_effect(raw):
         if not all(isinstance(raw.get(k), str) and _ID.fullmatch(raw[k]) for k in ("room", "spawn")):
             return None
         out["room"], out["spawn"] = raw["room"], raw["spawn"]
+        if isinstance(raw.get("transition"), str) and _ID.fullmatch(raw["transition"]):   # (19e)
+            out["transition"] = raw["transition"]
+    elif do == "move":   # (19e) someone walks to a spot
+        x, y = _number(raw.get("x")), _number(raw.get("y"))
+        if x is None or y is None:
+            return None
+        out.update(who=_who(raw.get("who")), x=x, y=y)
+        if raw.get("run") is True:
+            out["run"] = True
+    elif do == "camera":
+        if raw.get("back") is True:
+            out["back"] = True
+        elif isinstance(raw.get("follow"), str) and _ID.fullmatch(raw["follow"]):
+            out["follow"] = raw["follow"]
+        else:
+            x, y = _number(raw.get("x")), _number(raw.get("y"))
+            if x is None or y is None:
+                return None
+            out.update(x=x, y=y)
+    elif do == "fade":
+        if raw.get("back") is True:
+            out["back"] = True
+        else:
+            out["color"] = raw.get("color") if raw.get("color") in CUTSCENE_COLORS else "black"
+    elif do == "flash":
+        out["color"] = raw.get("color") if raw.get("color") in CUTSCENE_COLORS else "white"
+    elif do == "shake":
+        out["strength"] = _count(raw.get("strength"), 1, 20) if raw.get("strength") is not None else 6
+    elif do == "transition":
+        if not (isinstance(raw.get("name"), str) and _ID.fullmatch(raw["name"])):
+            return None
+        out["name"] = raw["name"]
+    elif do == "effect":
+        out["effect"] = raw.get("effect") if raw.get("effect") in CUTSCENE_EFFECTS else "sparkles"
+        out["on"] = _who(raw.get("on"))
+    elif do == "wait":
+        seconds = raw.get("seconds")
+        if isinstance(seconds, bool) or not isinstance(seconds, (int, float)) or not 0 < seconds <= MAX_WAIT:
+            return None
+        out["seconds"] = round(float(seconds), 2)
     return out
+
+
+def _who(value):
+    """(19e) Who a page's move or effect is for: "player" (you) or a character's name."""
+    return value if isinstance(value, str) and _ID.fullmatch(value) else "player"
 
 
 def _number(value):
@@ -818,7 +877,33 @@ def effect_steps(effect):
         return [{"do": "battle", "battle": effect["battle"]} if "battle" in effect
                 else {"do": "battle", "enemies": [effect["enemy"]]}]
     if do == "warp":
-        return [{"do": "warp", "room": effect["room"], "spawn": effect["spawn"]}]
+        step = {"do": "warp", "room": effect["room"], "spawn": effect["spawn"]}
+        if effect.get("transition"):
+            step["transition"] = effect["transition"]
+        return [step]
+    if do == "move":   # (19e) pages wait for each move, so a cutscene plays in order
+        step = {"do": "move", "who": effect.get("who", "player"), "to": [effect["x"], effect["y"]], "wait": True}
+        if effect.get("run"):
+            step["run"] = True
+        return [step]
+    if do == "camera":
+        if effect.get("back"):
+            return [{"do": "camera", "back": True, "wait": True}]
+        if effect.get("follow"):
+            return [{"do": "camera", "follow": effect["follow"], "wait": True}]
+        return [{"do": "camera", "to": [effect["x"], effect["y"]], "wait": True}]
+    if do == "fade":
+        return [{"do": "fade", "back": True}] if effect.get("back") else [{"do": "fade", "color": effect["color"]}]
+    if do == "flash":
+        return [{"do": "flash", "color": effect["color"]}]
+    if do == "shake":
+        return [{"do": "shake", "strength": effect["strength"]}]
+    if do == "transition":
+        return [{"do": "transition", "name": effect["name"]}]
+    if do == "effect":
+        return [{"do": "effect", "effect": effect["effect"], "on": effect.get("on", "player")}]
+    if do == "wait":
+        return [{"do": "wait", "seconds": effect["seconds"]}]
     return []
 
 
@@ -986,9 +1071,10 @@ def _objects(world, room_id, thing, object_id, talk_for, problems, label, where,
         if not thing.get("room") or not thing.get("spawn"):
             problems.append(f"{where}: {label} doesn't lead anywhere yet (pick a room and spawn point)")
             return []
+        through = {"transition": thing["transition"]} if thing.get("transition") else {}   # (19e)
         if not thing.get("press"):
-            return rect("warp", dict(props, room=thing["room"], spawn=thing["spawn"]))
-        warp = {"do": "warp", "room": thing["room"], "spawn": thing["spawn"]}
+            return rect("warp", dict(props, room=thing["room"], spawn=thing["spawn"], **through))
+        warp = dict({"do": "warp", "room": thing["room"], "spawn": thing["spawn"]}, **through)
         steps = [warp] if not thing.get("locked") else \
             [{"if": thing["locked"], "then": [warp], "else": [thing.get("lock_text") or LOCKED]}]
         script = script_name(room_id, thing["id"], "door", source)

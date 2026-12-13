@@ -20,6 +20,7 @@ something; take_live() hands the game what came back (answers, /place's menu, /u
 "someone took over your room", a room's saves) to act on.
 """
 import re
+import math
 import time
 
 from assets import LOOK
@@ -126,6 +127,9 @@ class OnlineSession:
         if not self.client.active:
             self.lost = self.client.error or "Lost the connection to the server."
             return
+        ow = self.overworld
+        if getattr(ow, "on_npc_move", None) is None and self.server_has("cutscenes"):
+            ow.on_npc_move = self._send_npc   # (19e: others see characters our cutscenes walk)
         self._send_position(dt)
         self._retry_save()
         self.outgoing.expire()
@@ -165,6 +169,18 @@ class OnlineSession:
                 for data in players:
                     self._learn(data)
                 ow.set_others([(data, self.resolve_look(data.get("look"))) for data in players])
+                npcs = message.get("npcs")   # (19e) characters others' cutscenes left somewhere
+                if isinstance(npcs, dict) and hasattr(ow, "place_npcs"):
+                    ow.place_npcs({k: v for k, v in npcs.items() if isinstance(k, str) and _spot(v)})
+        elif kind == "npc":   # (19e) another player's cutscene walks a character here
+            path = message.get("path")
+            if isinstance(message.get("who"), str) and isinstance(path, list) and path \
+                    and all(_spot(p) for p in path) and hasattr(ow, "npc_moved"):
+                seconds = message.get("seconds")
+                ow.npc_moved(message["who"], [(float(p[0]), float(p[1])) for p in path[:32]],
+                             seconds if isinstance(seconds, (int, float)) and not isinstance(seconds, bool) else None,
+                             message.get("run") is True, message.get("curve") if isinstance(message.get("curve"), str)
+                             else "linear", message.get("facing"))
         elif kind == "appear":
             data = message.get("player")
             if isinstance(data, dict):
@@ -360,6 +376,11 @@ class OnlineSession:
         if self.exchange is not None:
             self.exchange.own[(LOOK, fingerprint)] = path
 
+    def _send_npc(self, who, path, seconds, run, curve, facing):
+        """(19e) Tell the server our cutscene walks a character, so everyone in the room sees it."""
+        self.client.send({"t": "npc", "who": who, "path": [[round(x, 2), round(y, 2)] for x, y in path],
+                          "seconds": seconds, "run": bool(run), "curve": curve, "facing": facing})
+
     def send_live(self, action, **fields):
         """Ask the server something about live placing (liveplace.py lists the actions)."""
         self.client.send(dict(fields, t="live", do=action))
@@ -455,6 +476,12 @@ class OnlineSession:
             self._retry_save()
             time.sleep(0.01)
         self.client.close(say_bye=True)
+
+
+def _spot(value):
+    """(19e) [x, y] (and maybe a facing) from the server."""
+    return isinstance(value, (list, tuple)) and len(value) >= 2 and all(
+        isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v) for v in value[:2])
 
 
 def _list(value):

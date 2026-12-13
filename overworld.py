@@ -23,7 +23,8 @@ import pygame
 import effects   # (19d)
 import ui   # (19d fix 1: ui.ANIMATIONS)
 from dialogue import DEFAULT_VOICE, pages_from_text
-from events import Page, ScriptRunner
+from events import Page, ScriptRunner, color_rgb
+from tween import ease, lerp
 from sprites import FACINGS, load_look, load_look_file
 from transitions import Run
 from worlds import WorldError
@@ -44,6 +45,7 @@ RUN_KEYS = (pygame.K_LSHIFT, pygame.K_RSHIFT, pygame.K_x)
 TALK_KEYS = (pygame.K_z, pygame.K_RETURN, pygame.K_KP_ENTER)
 REACH = 14               # how far in front of the player you can talk to things (room px)
 HINT_REACH = 20          # (19d fix 1) how close you are for the bobbing Z to show (room px, any side)
+FLASH_GAP = 0.5          # (19e) a script's flashes never come quicker than this
 Z_KEY = ("XXXXX",        # the Z it shows, 5 x 5 cells
          "...X.",
          "..X..",
@@ -105,8 +107,13 @@ class Actor:
         self.action = None
         self.time = 0.0
         self.turns = sheet.turns and props.get("turn", True) is not False
+        self.walking = self.running = False   # (19e) a script walking them somewhere
 
     def frame(self):
+        if self.walking and not self.action:   # (19e)
+            name = "run" if self.running and self.sheet.has("run") else "walk"
+            if self.sheet.has(name):
+                return self.sheet.frame(name, self.facing, self.time * (1.5 if self.running else 1.0))
         return self.sheet.frame(self.action or self.base, self.facing, self.time)
 
     def play(self, animation):
@@ -236,6 +243,15 @@ class Overworld:
         self.bursts = []          # (19d fix 1) [effect, x, y, when, "under"/"over"]: one-off effects in the room
         self.ran = False          # (19d fix 1) you were running last step (dust when you start)
         self.others_ran = {}      # the same for other players
+        self.movers = []          # (19e) Movers: people walking for a script (or another player's, online)
+        self.moved = {}           # (19e) id(obj) -> (obj, home x, home y): characters moved in this room
+        self.npc_spots = {}       # (19e) name -> (x, y, facing): where they ended (kept through live changes)
+        self.cam = None           # (19e) the cutscene camera (a dict), or None: on you
+        self.fade_fx = None       # (19e) [rgb, level from, level to, start, seconds, done]
+        self.flash_fx = None      # (19e) (rgb, start, seconds)
+        self.shake_fx = None      # (19e) (strength, start, seconds)
+        self.last_flash = -10.0
+        self.on_npc_move = None   # (19e) online: on_npc_move(name, path, seconds, run, curve, facing)
         if start is None or not self._resume(start):
             self.enter(world.info.start_room, world.info.start_spawn)
         self._play(world.transition("join"), from_swap=True)   # (19b: coming in from black, as it starts)
@@ -276,6 +292,10 @@ class Overworld:
         return self.room.id, round(p.x, 2), round(p.y, 2), p.facing
 
     def _arrive(self, room, x, y, facing):
+        self._put_back_moved()   # (19e) characters walked about in the room you're leaving go home
+        self.movers = []
+        self.cam = None
+        self.npc_spots = {}
         self.room = room
         self.player.x, self.player.y = float(x), float(y)
         self.player.facing = facing if facing in FACINGS else "down"
@@ -526,8 +546,10 @@ class Overworld:
         if self.textbox is not None:
             self.textbox.close()
         self.talking_to = None
+        self.movers = [m for m in self.movers if not m.local]   # (19e)
+        self.cam = self.fade_fx = self.flash_fx = self.shake_fx = None
 
-    def warp(self, room_id, spawn, done):
+    def warp(self, room_id, spawn, done, transition=None):
         try:
             room = self.world.room(room_id)
             if spawn not in room.spawns:
@@ -537,7 +559,7 @@ class Overworld:
             done()
             return
         self.after_warp = done
-        self._start_warp(_ScriptWarp(room_id, spawn))
+        self._start_warp(_ScriptWarp(room_id, spawn), transition)   # (19e: a script's warp can pick one)
 
     def sound(self, name):
         path = self.world.sound(name)
@@ -630,6 +652,10 @@ class Overworld:
         if self.queue:
             self.run(self.queue.pop(0))
             return
+        if self.cutscene_busy():   # (19e) a script's moves or camera: you wait for them
+            self.player.walking = False
+            self._update_camera()
+            return
         step = min(dt, MAX_STEP)
         self._move(step, keys)
         self._check_warps()
@@ -639,6 +665,10 @@ class Overworld:
     def _animate(self, dt):
         """Animation clocks run even during scripts, so cutscenes can animate."""
         self.clock = getattr(self, "clock", 0.0) + dt   # (19d: the room's effects)
+        self._walk_movers(dt)   # (19e)
+        self._tick_screen_fx()
+        if self.cam is not None:
+            self._update_camera()
         p = self.player
         if p.action:
             p.action_time += dt
@@ -677,7 +707,8 @@ class Overworld:
         a shopkeeper) that you're close to, unless it hides its Z ("hint": false, for secrets).
         The one in front of you first, else the nearest close one. None while something
         else is going on."""
-        if self.runner is not None or self.transition is not None or self.textbox is None or self.busy:
+        if self.runner is not None or self.transition is not None or self.textbox is None or self.busy \
+                or self.cutscene_busy():
             return None
         facing = self.facing_object()
         if facing is not None and self._hint_shown(facing):
@@ -817,7 +848,8 @@ class Overworld:
         self.warp_lock &= {id(w) for w in touching}
         for warp in touching:
             if id(warp) not in self.warp_lock:
-                self._start_warp(warp)
+                pick = warp.obj.properties.get("transition") if warp.obj is not None else None   # (19e)
+                self._start_warp(warp, pick if isinstance(pick, str) and pick else None)
                 return
 
     def _update_camera(self):
@@ -825,7 +857,269 @@ class Overworld:
         room, p = self.room, self.player
         target_x = round(p.x)
         target_y = round(p.y - p.sprite.size[1] / 2)
+        if self.cam is not None:   # (19e) a script's camera: panning, or on a spot or someone
+            target_x, target_y = self._cam_point()
         self.camera = (_axis(target_x, view_w, room.width), _axis(target_y, view_h, room.height))
+
+    def _cam_target(self, target):
+        """(19e) The middle of what the camera looks at: a spot, someone, or you."""
+        p = self.player
+        if target[0] == "spot":
+            return target[1], target[2]
+        if target[0] == "follow":
+            x, y = self._spot_of(target[1])
+            return x, y - self._height_of(target[1]) / 2
+        return p.x, p.y - p.sprite.size[1] / 2
+
+    def _cam_point(self):
+        cam = self.cam
+        tx, ty = self._cam_target(cam["target"])
+        k = 1.0 if cam["seconds"] <= 0 else min(1.0, (self.clock - cam["start"]) / cam["seconds"])
+        if k >= 1:
+            done, cam["done"] = cam["done"], None
+            if cam["release"]:
+                self.cam = None
+            if done is not None:
+                done()
+            return round(tx), round(ty)
+        k = ease(cam["curve"], k)
+        fx, fy = cam["from"]
+        return round(lerp(fx, tx, k)), round(lerp(fy, ty, k))
+
+    # --- (19e) Cutscenes: what scripts can do (moves, the camera, the screen) ---
+
+    def cutscene_busy(self):
+        """Whether a script is moving someone or the camera, so you can't walk."""
+        return self.cam is not None or any(m.local for m in self.movers)
+
+    def _who(self, name):
+        """"player" (or nothing) for you, else the Actor of that name here, else None (said why)."""
+        if name in (None, "player"):
+            return "player"
+        return self._actor(name)
+
+    def _spot_of(self, who):
+        """Where someone's feet are: (x, y) in the room."""
+        if who == "player":
+            return self.player.x, self.player.y
+        left, _top, right, bottom = _object_box(who.obj, point_size=0)
+        return (left + right) / 2, bottom
+
+    def _height_of(self, who):
+        if who == "player":
+            return self.player.sprite.size[1]
+        return who.sheet.size[1] if who.sheet is not None else 16
+
+    def _put(self, who, x, y, facing=None):
+        """Stand someone at (x, y) (their feet), facing a way."""
+        if who == "player":
+            self.player.x, self.player.y = x, y
+            if facing in FACINGS:
+                self.player.facing = facing
+            return
+        obj = who.obj
+        if id(obj) not in self.moved:
+            fx, fy = self._spot_of(who)
+            self.moved[id(obj)] = (obj, fx, fy)
+        obj.x, obj.y = x - obj.width / 2, y - obj.height
+        for wall_obj, rect in self.room.object_walls:   # a solid one's wall goes with it
+            if wall_obj is obj:
+                rect.x, rect.y = round(obj.x), round(obj.y)
+        if facing in FACINGS:
+            who.facing = facing
+        self.npc_spots[obj.name] = (round(x, 2), round(y, 2), who.facing)
+
+    def _put_back_moved(self):
+        for obj, x, y in list(self.moved.values()):
+            obj.x, obj.y = x - obj.width / 2, y - obj.height
+            for wall_obj, rect in self.room.object_walls if self.room is not None else ():
+                if wall_obj is obj:
+                    rect.x, rect.y = round(obj.x), round(obj.y)
+        self.moved = {}
+
+    def _named(self, name):
+        """The character of that name here (one that's there now first), or None, quietly."""
+        named = [a for a in self.actors.values() if a.obj.name == name]
+        return next((a for a in named if self.present(a.obj)), named[0] if named else None)
+
+    def place_npcs(self, spots):
+        """Characters straight to where they are (online: where others' scripts left them).
+        spots: {name: (x, y, facing)}."""
+        for name, spot in spots.items():
+            actor = self._named(name)
+            if actor is not None and isinstance(spot, (list, tuple)) and len(spot) >= 2:
+                self._put(actor, float(spot[0]), float(spot[1]), spot[2] if len(spot) > 2 else None)
+
+    def do_move(self, args, done=None):
+        """A script walks someone: to a spot, by an amount, or along spots."""
+        who = self._who(args.get("who"))
+        if who is None:
+            if done is not None:
+                done()
+            return
+        start = self._spot_of(who)
+        if "to" in args:
+            path = [args["to"]]
+        elif "by" in args:
+            path = [(start[0] + args["by"][0], start[1] + args["by"][1])]
+        else:
+            path = list(args["path"])
+        path = [(max(0.0, min(float(self.room.width), x)), max(0.0, min(float(self.room.height), y)))
+                for x, y in path]
+        self._start_mover(who, path, args.get("seconds"), args.get("run", False), args.get("curve", "linear"),
+                          args.get("facing"), done, local=True)
+        if who != "player" and self.on_npc_move is not None:   # (online: everyone here sees them walk)
+            self.on_npc_move(who.obj.name, path, args.get("seconds"), args.get("run", False),
+                             args.get("curve", "linear"), args.get("facing"))
+
+    def npc_moved(self, name, path, seconds=None, run=False, curve="linear", facing=None):
+        """(Online) another player's script walks a character here."""
+        actor = self._named(name)
+        if actor is not None and path:
+            self._start_mover(actor, path, seconds, run, curve, facing, None, local=False)
+
+    def _start_mover(self, who, path, seconds, run, curve, facing, done, local):
+        self.movers.append(Mover(who, path, seconds, run, curve, facing, done, local))
+
+    def _walk_movers(self, dt):
+        busy = set()
+        for mover in list(self.movers):
+            key = "player" if mover.who == "player" else id(mover.who)
+            if key in busy:
+                continue   # someone already walking finishes first
+            busy.add(key)
+            if mover.points is None:
+                mover.begin(self._spot_of(mover.who))
+            x, y, facing = mover.step(dt)
+            self._put(mover.who, x, y, facing)
+            walking = not mover.finished
+            if mover.who == "player":
+                p = self.player
+                p.walking, p.running = walking, mover.run and walking
+                p.anim = p.anim + dt * (1.5 if mover.run else 1.0) if walking else 0.0
+                if mover.fast:
+                    self.jumped = True   # (online: quicker than walking, so not a cheat)
+            else:
+                mover.who.walking, mover.who.running = walking, mover.run and walking
+            if mover.finished:
+                self.movers.remove(mover)
+                if mover.end_facing in FACINGS:
+                    self._put(mover.who, x, y, mover.end_facing)
+                if mover.done is not None:
+                    mover.done()
+
+    def do_camera(self, args, done=None):
+        """A script's camera: pans to a spot, follows someone, or comes back to you."""
+        if args.get("back"):
+            target = ("player",)
+        elif "follow" in args:
+            who = self._who(args["follow"])
+            if who is None:
+                if done is not None:
+                    done()
+                return
+            target = ("follow", who) if who != "player" else ("player",)
+        else:
+            target = ("spot",) + tuple(args["to"])
+        view_w, view_h = self.view.get_size()
+        here = (self.camera[0] + view_w / 2, self.camera[1] + view_h / 2)
+        seconds = args.get("seconds", 0.6) if ui.ANIMATIONS else 0.0
+        self.cam = {"target": target, "from": here, "start": self.clock, "seconds": seconds,
+                    "curve": args.get("curve", "in_out"), "done": done,
+                    "release": target == ("player",)}
+        self._update_camera()
+
+    def do_fade(self, args, done=None):
+        """The screen fades to a colour (staying so), or back."""
+        level = self.fade_level()
+        rgb = self.fade_fx[0] if self.fade_fx is not None else (0, 0, 0)
+        if args.get("back"):
+            target = 0.0
+        else:
+            target, rgb = 1.0, color_rgb(args.get("color", "black"))
+        self.fade_fx = [rgb, level, target, self.clock, args.get("seconds", 0.5), done]
+        self._tick_screen_fx()
+
+    def fade_level(self):
+        """How covered the screen is by a script's fade, 0 to 1."""
+        fx = self.fade_fx
+        if fx is None:
+            return 0.0
+        k = 1.0 if fx[4] <= 0 else min(1.0, (self.clock - fx[3]) / fx[4])
+        return lerp(fx[1], fx[2], k)
+
+    def do_flash(self, args):
+        """A flash that fades; never quicker than FLASH_GAP after the last."""
+        if self.clock - self.last_flash < FLASH_GAP:
+            return
+        self.last_flash = self.clock
+        self.flash_fx = (color_rgb(args.get("color", "white"), (255, 255, 255)), self.clock, args.get("seconds", 0.3))
+
+    def do_shake(self, args):
+        strength, seconds = effects.gentle_shake(args.get("strength", 6), args.get("seconds", 0.4))
+        self.shake_fx = (strength, self.clock, seconds)
+
+    def do_effect(self, args):
+        """One of the game's effects once: on someone (you, by default) or at a spot."""
+        if "at" in args:
+            x, y = args["at"]
+        else:
+            who = self._who(args.get("on"))
+            if who is None:
+                return
+            x, y = self._spot_of(who)
+            y -= self._height_of(who) / 2
+        self.burst(args["effect"], x, y, "over")
+
+    def do_transition(self, name, done):
+        """Play a transition without going anywhere: done() at its swap moment."""
+        self._play(self.world.transition("warp", name), on_swap=done)
+
+    def script_over(self):
+        """The script has ended: the camera comes back to you, a fade still covering the screen fades back."""
+        if self.cam is not None and not self.cam["release"]:
+            self.do_camera({"back": True, "seconds": 0.4})
+        if self.fade_fx is not None and self.fade_fx[2] > 0:
+            self.do_fade({"back": True, "seconds": 0.4})
+
+    def _tick_screen_fx(self):
+        fx = self.fade_fx
+        if fx is not None:
+            k = 1.0 if fx[4] <= 0 else (self.clock - fx[3]) / fx[4]
+            if k >= 1:
+                done, fx[5] = fx[5], None
+                if fx[2] <= 0:
+                    self.fade_fx = None
+                if done is not None:
+                    done()
+        if self.flash_fx is not None and self.clock - self.flash_fx[1] >= self.flash_fx[2]:
+            self.flash_fx = None
+        if self.shake_fx is not None and self.clock - self.shake_fx[1] >= self.shake_fx[2]:
+            self.shake_fx = None
+
+    def _shake_offset(self):
+        if self.shake_fx is None:
+            return 0, 0
+        strength, start, seconds = self.shake_fx
+        dx, dy = effects.shake2(self.clock - start, seconds, strength)
+        return dx * ZOOM, dy * ZOOM
+
+    def _draw_screen_fx(self, screen):
+        """A script's fade and flash over the room (under the text box)."""
+        level = self.fade_level()
+        if level > 0:
+            veil = pygame.Surface(screen.get_size())
+            veil.fill(self.fade_fx[0])
+            veil.set_alpha(round(255 * level))
+            screen.blit(veil, (0, 0))
+        if self.flash_fx is not None:
+            rgb, start, seconds = self.flash_fx
+            left = 1.0 - (self.clock - start) / seconds
+            if left > 0:
+                veil = pygame.Surface(screen.get_size())
+                veil.fill(rgb)
+                veil.set_alpha(round(effects.flash_alpha(200) * left))
+                screen.blit(veil, (0, 0))
 
     # --- Live changes (16c.5) ---
 
@@ -842,8 +1136,11 @@ class Overworld:
             self.report(str(err))
             return None
         old_music = self.world.music_for(self.room)
+        self._put_back_moved()
+        self.movers = [m for m in self.movers if m.who == "player"]
         self.room = room
         self.actors = {id(obj): Actor(obj, sheet) for obj, sheet in room.npcs}
+        self.place_npcs(dict(self.npc_spots))   # (19e: moved characters stay where they ended)
         self.talking_to = None
         self.warp_lock = {id(w) for w in self._touching_warps()}
         self.trigger_lock = {id(t) for t in self._touching_triggers()}
@@ -994,11 +1291,15 @@ class Overworld:
         room.draw(view, cam_x, cam_y, above=True)
 
         vw, vh = view.get_size()
-        screen.blit(pygame.transform.scale(view, (vw * ZOOM, vh * ZOOM)), (0, 0))
+        dx, dy = self._shake_offset()   # (19e)
+        if dx or dy:
+            screen.fill((0, 0, 0))
+        screen.blit(pygame.transform.scale(view, (vw * ZOOM, vh * ZOOM)), (dx, dy))
         if self.name_font is not None:
             for name, x, top in tags:   # name tags, drawn at full resolution
                 self._draw_tag(screen, name, (x - cam_x) * ZOOM, (top - cam_y) * ZOOM - 4)
         self._draw_hint(screen)   # (19d fix 1)
+        self._draw_screen_fx(screen)   # (19e: under the text box, so words can show over a fade)
         if self.runner is not None and self.textbox is not None:
             self.textbox.draw(screen)
 
@@ -1095,6 +1396,45 @@ class Overworld:
         other = self.others.get(data.get("id"))
         if other is not None:
             other.apply(data)
+
+
+class Mover:
+    """(19e) Someone walking along spots for a script: "player" or an Actor. Its path starts
+    where they stand when it begins (after anyone walking them already has finished)."""
+
+    def __init__(self, who, path, seconds, run, curve, facing, done, local):
+        self.who, self.path = who, [tuple(spot) for spot in path]
+        self.seconds_wanted, self.run, self.curve = seconds, bool(run), curve or "linear"
+        self.end_facing, self.done, self.local = facing, done, local
+        self.points = None
+        self.time = 0.0
+        self.finished = False
+        self.fast = False
+
+    def begin(self, start):
+        self.points = [tuple(start)] + self.path
+        self.lengths = [math.dist(a, b) for a, b in zip(self.points, self.points[1:])]
+        self.total = sum(self.lengths)
+        speed = RUN_SPEED if self.run else WALK_SPEED
+        self.seconds = self.seconds_wanted if self.seconds_wanted is not None else self.total / speed
+        self.fast = self.seconds > 0 and self.total / self.seconds > RUN_SPEED * 1.1
+
+    def step(self, dt):
+        """Further along: (x, y, facing) now."""
+        self.time += dt
+        k = 1.0 if self.seconds <= 0 or self.total <= 0 else min(1.0, self.time / self.seconds)
+        self.finished = k >= 1
+        along = self.total * (k if self.finished else ease(self.curve, k))
+        for (ax, ay), (bx, by), length in zip(self.points, self.points[1:], self.lengths):
+            if along <= length or (bx, by) == self.points[-1]:
+                t = 0.0 if length <= 0 else max(0.0, min(1.0, along / length))
+                dx, dy = bx - ax, by - ay
+                facing = None if not (dx or dy) else \
+                    ("right" if dx > 0 else "left") if abs(dx) >= abs(dy) else ("down" if dy > 0 else "up")
+                return ax + dx * t, ay + dy * t, facing
+            along -= length
+        x, y = self.points[-1]
+        return x, y, None
 
 
 class _ScriptWarp:

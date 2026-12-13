@@ -95,10 +95,16 @@ NUMBERS = {
     "y": ("Y", -lib.MAX_SIDE, lib.MAX_SIDE, 1, True, None, "Down the room, in room pixels."),
     "w": ("Width", 4, lib.MAX_SIDE, 1, True, None, "Its width, in room pixels."),
     "h": ("Height", 4, lib.MAX_SIDE, 1, True, None, "Its height, in room pixels."),
+    "strength": ("Strength", 1, 20, 1, True, None, "How far the screen shakes, in pixels."),   # (19e)
+    "seconds": ("Seconds", 0.25, lib.MAX_WAIT, 0.25, False, None, "How long to wait, in seconds."),
 }
 NUMBER_START = {"money": 10, "count": 1, "amount": 10}
 EFFECT_NAMES = {"set": "Set a flag", "clear": "Clear a flag", "give": "Give an item", "take": "Take an item",
-                "money": "Money", "heal": "Heal", "battle": "Start a battle", "warp": "Go to a room"}
+                "money": "Money", "heal": "Heal", "battle": "Start a battle", "warp": "Go to a room",
+                # (19e) cutscenes
+                "move": "Walk", "camera": "Camera", "fade": "Fade", "flash": "Flash", "shake": "Shake",
+                "transition": "Transition", "effect": "Sparkles etc.", "wait": "Wait"}
+COLOR_NAMES = {c: c.title() for c in lib.CUTSCENE_COLORS}
 FACING_NAMES = {"down": "Down", "left": "Left", "right": "Right", "up": "Up"}
 _CONDITION = re.compile(r"[^A-Za-z0-9_!-]")
 
@@ -168,6 +174,10 @@ class Offer:
         self.faces = sorted({p.stem for p in (root / "faces").glob("*.png")})
         self.voices = [n for n, _w in wf.audio_names(root / "voices", VOICES_DIR, wf.SOUND_SUFFIXES)]
         self.tracks = [n for n, _w in wf.audio_names(root / "music", MUSIC_DIR, wf.MUSIC_SUFFIXES)]
+        try:   # (19e) transitions for doors and pages: the world's own, then the game's
+            self.transitions = world.transition_book().names()
+        except Exception:   # (a world whose transitions can't be read still edits)
+            self.transitions = []
         self.spawns = {}
         for other in self.rooms:
             names = []
@@ -1367,6 +1377,9 @@ class RoomEditor(TilesTab, FormEditor):
             rows.append(self._choice_row("Spawn point", path + ("spawn",), spawns, "Where you come out in that room."))
         rows.append(self._choice_row("How", path + ("press",), [(None, "Step on it"), (True, "Face it and press Z")],
                                      "Whether walking onto it takes you, or facing it and pressing Z."))
+        rows.append(self._choice_row("Transition", path + ("transition",),   # (19e)
+                                     [(None, "The world's for doors")] + [(t, t) for t in self.offer.transitions],
+                                     "What the screen does as you go through (Create > Transitions makes your own)."))
         if thing.get("press"):
             rows.append(self._flag_row("Locked until", path + ("locked",), "A flag: the door is locked until it's set "
                                        "(empty: never locked)."))
@@ -1650,8 +1663,10 @@ class RoomEditor(TilesTab, FormEditor):
                         not self.place.read_only))
         if len(effects) < lib.MAX_EFFECTS and self.staff:
             add.append(("Add an effect", lambda: self._add(path + ("effects",), {"do": "set", "flag": "flag"}, lib.MAX_EFFECTS),
-                        "Something that happens after the page is read: a flag, an item, money, healing, "
-                        "a battle, or going to a room.", not self.place.read_only))
+                        "Something that happens after the page is read, in turn: a flag, an item, money, healing, "
+                        "a battle, going to a room, or (19e) a cutscene: someone walking, the camera, a fade, a "
+                        f"flash, a shake, a transition, sparkles, a wait (up to {lib.MAX_EFFECTS}).",
+                        not self.place.read_only))
         if add:
             rows.append(self._buttons_row(add))
         if not choices and n + 1 < count:
@@ -1698,6 +1713,25 @@ class RoomEditor(TilesTab, FormEditor):
                 room = self.offer.rooms[0] if self.offer.rooms else self.room_id
                 spawns = self.offer.spawns_of(room, self.model)
                 fresh.update(room=room, spawn=spawns[0] if spawns else "start")
+            elif new in ("move", "camera"):   # (19e) a spot near where the thing stands
+                fresh.update(x=round(self.model["things"][self.selected[1]]["x"]) if self.selected and
+                             self.selected[0] == "placed" else 100,
+                             y=round(self.model["things"][self.selected[1]]["y"]) if self.selected and
+                             self.selected[0] == "placed" else 100)
+                if new == "move":
+                    fresh["who"] = "player"
+            elif new == "fade":
+                fresh["color"] = "black"
+            elif new == "flash":
+                fresh["color"] = "white"
+            elif new == "shake":
+                fresh["strength"] = 6
+            elif new == "transition":
+                fresh["name"] = self.offer.transitions[0] if self.offer.transitions else "fade"
+            elif new == "effect":
+                fresh.update(effect="sparkles", on="player")
+            elif new == "wait":
+                fresh["seconds"] = 1.0
             self._set(path, fresh)
 
         def draw(surface, x, y):
@@ -1734,11 +1768,86 @@ class RoomEditor(TilesTab, FormEditor):
                 spawns = [(s, s) for s in self.offer.spawns_of(effect.get("room"), self.model)]
                 self._choice(surface, pygame.Rect(ax + half + 4, y, half, 30), path + ("spawn",), spawns,
                              "Where you come out.")
+            elif do in ("move", "camera", "fade", "flash", "shake", "transition", "effect", "wait"):   # (19e)
+                self._draw_cutscene_effect(surface, ax, y, width, path, effect)
             else:
                 self._text(surface, "all HP", (ax, y + 2), GREY)
             self._button(surface, (PANEL.right - 36, y, 30, 30), "x", lambda: self._remove(effects_path, e),
                          "Remove this effect.", enabled=not self.place.read_only)
-        return (ROW, draw)
+        two_lines = do == "move" or (do == "camera" and not effect.get("back") and "follow" not in effect)   # (19e)
+        return (ROW * 2 if two_lines else ROW, draw)
+
+    def _people(self):
+        """(19e) Who a page's move, camera or effect can be for: you, then the room's characters."""
+        names = [t.get("name") or t["id"] for t in self.model["things"]
+                 if t["kind"] in ("person", "shop", "enemy", "decoration")]
+        names += [o.name for o in self.tiled if o.name and "sprite" in o.properties]
+        return [("player", "You")] + [(n, n) for n in dict.fromkeys(names)]
+
+    def _spot_fields(self, surface, ax, y, path, word):
+        """(19e) A spot in the room, x and y, on its own line under an effect."""
+        self._text(surface, word, (ax - 40, y + 4), GREY)
+        self._number(surface, ax, y, path + ("x",), "x", width=56)
+        self._number(surface, ax + 116, y, path + ("y",), "y", width=56)
+
+    def _draw_cutscene_effect(self, surface, ax, y, width, path, effect):
+        """(19e) The fields of a page's cutscene action, after its kind."""
+        do = effect["do"]
+        if do == "move":   # (two lines: who, then the spot)
+            self._choice(surface, pygame.Rect(ax, y, width, 30), path + ("who",), self._people(),
+                         "Who walks there (at walking speed; the page waits for them).", default="player")
+            self._spot_fields(surface, ax, y + ROW, path, "To")
+        elif do == "camera":
+            mode = "back" if effect.get("back") else "follow" if "follow" in effect else "spot"
+
+            def step(direction):
+                modes = ["spot", "follow", "back"]
+                new = modes[(modes.index(mode) + direction) % len(modes)]
+                fresh = {"do": "camera"}
+                if new == "spot":
+                    fresh.update(x=100, y=100)
+                elif new == "follow":
+                    fresh["follow"] = (self._people()[1:] or [("player", "")])[0][0]
+                else:
+                    fresh["back"] = True
+                self._set(path, fresh)
+            self._cycle(surface, pygame.Rect(ax, y, 120, 30), mode, {"spot": "A spot", "follow": "Follow",
+                                                                     "back": "Back to you"}, step,
+                        "Where the camera goes: a spot, following someone, or back to you (the page waits for it). "
+                        "It comes back to you by itself when the talk ends.", enabled=not self.place.read_only)
+            if mode == "spot":
+                self._spot_fields(surface, ax, y + ROW, path, "At")
+            elif mode == "follow":
+                self._choice(surface, pygame.Rect(ax + 124, y, width - 124, 30), path + ("follow",), self._people()[1:],
+                             "Who it follows.")
+        elif do == "fade":
+            options = [("back", "Back from it")] + [(c, f"To {n.lower()}") for c, n in COLOR_NAMES.items()]
+            current = "back" if effect.get("back") else effect.get("color", "black")
+
+            def step(direction):
+                keys = [k for k, _n in options]
+                new = keys[(keys.index(current) + direction) % len(keys)] if current in keys else keys[0]
+                self._set(path, {"do": "fade", "back": True} if new == "back" else {"do": "fade", "color": new})
+            self._cycle(surface, pygame.Rect(ax, y, width, 30), current, dict(options), step,
+                        "The screen fades to a colour and stays so (pages can still be read over it), until a "
+                        "fade back; it fades back by itself when the talk ends.", enabled=not self.place.read_only)
+        elif do == "flash":
+            self._choice(surface, pygame.Rect(ax, y, width, 30), path + ("color",), list(COLOR_NAMES.items()),
+                         "The flash's colour (flashes never come quicker than half a second apart).", default="white")
+        elif do == "shake":
+            self._number(surface, ax, y, path + ("strength",), "strength", width=60)
+        elif do == "transition":
+            self._choice(surface, pygame.Rect(ax, y, width, 30), path + ("name",),
+                         [(t, t) for t in self.offer.transitions], "A transition played where you are: the next "
+                         "page or action comes while the screen is covered.")
+        elif do == "effect":
+            half = width // 2 - 2
+            self._choice(surface, pygame.Rect(ax, y, half, 30), path + ("effect",), list(effects.NAMES.items()),
+                         "Which effect.", default="sparkles")
+            self._choice(surface, pygame.Rect(ax + half + 4, y, half, 30), path + ("on",), self._people(),
+                         "Who it plays on.", default="player")
+        elif do == "wait":
+            self._number(surface, ax, y, path + ("seconds",), "seconds", width=60)
 
     # --- The panel: Room ---
 

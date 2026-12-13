@@ -113,6 +113,9 @@ DEFAULT_MAX_PLAYERS = 16
 LINGER = 2.0               # seconds a closing connection is drained, so goodbyes arrive
 
 _ID = re.compile(r"[A-Za-z0-9_-]{1,64}")
+MAX_NPC_PATH = 32          # (19e) spots in one cutscene move
+MAX_ROOM_NPCS = 64         # characters remembered moved in one room
+NPC_CURVES = ("linear", "in", "out", "in_out", "back", "bounce", "elastic", "steps")
 _CHARACTER_ID = re.compile(r"[0-9a-f]{12}")
 _FINGERPRINT = re.compile(r"[0-9a-f]{64}")
 
@@ -206,6 +209,7 @@ class Server:
         self.share = WorldShare(self)
         self.share.list_files(files)
         self.rooms = {}
+        self.npcs = {}   # (19e) room id -> {character name: [x, y, facing]}: where cutscenes left them
         for room_id in self.world.room_ids():
             try:
                 self.rooms[room_id] = RoomInfo(self.world.root / "rooms" / f"{room_id}.tmj")
@@ -998,7 +1002,8 @@ class Server:
         player.action = None
         player.moved_at = time.monotonic()
         others = [p for p in self._in_room(room_id) if p is not player]
-        player.conn.send({"t": "room", "room": room_id, "players": [p.snapshot() for p in others]})
+        player.conn.send({"t": "room", "room": room_id, "players": [p.snapshot() for p in others],
+                          "npcs": self.npcs.get(room_id, {})})   # (19e: characters others' cutscenes moved)
         for other in others:
             other.conn.send({"t": "appear", "player": player.snapshot()})
         self._send_roster()
@@ -1027,6 +1032,39 @@ class Server:
         form = message.get("form")   # (17c)
         player.form = form if isinstance(form, str) and _ID.fullmatch(form) else None
         player.dirty = True
+
+    def _on_npc(self, player, message):
+        """(19e) A player's cutscene walks a character: everyone else in the room sees it, and
+        the server remembers where it ends until the room is empty."""
+        if player.room is None or not player.agreed:
+            return
+        who, path = message.get("who"), message.get("path")
+        room = self.rooms[player.room]
+        if not (isinstance(who, str) and _ID.fullmatch(who)) or not isinstance(path, list) \
+                or not 1 <= len(path) <= MAX_NPC_PATH:
+            return
+        spots = []
+        for spot in path:
+            if not (isinstance(spot, list) and len(spot) == 2):
+                return
+            x, y = _number(spot[0]), _number(spot[1])
+            if x is None or y is None or not room.contains(x, y):
+                return
+            spots.append([round(x, 2), round(y, 2)])
+        seconds = _number(message.get("seconds"))
+        seconds = None if seconds is None else max(0.0, min(30.0, seconds))
+        curve = message.get("curve") if message.get("curve") in NPC_CURVES else "linear"
+        facing = message.get("facing") if message.get("facing") in FACINGS else None
+        here = self.npcs.setdefault(player.room, {})
+        if who not in here and len(here) >= MAX_ROOM_NPCS:
+            return
+        last = here.get(who)
+        here[who] = spots[-1] + [facing or (last[2] if last else None)]
+        move = {"t": "npc", "who": who, "path": spots, "seconds": seconds, "run": message.get("run") is True,
+                "curve": curve, "facing": facing}
+        for other in self._in_room(player.room):
+            if other is not player:
+                other.conn.send(move)
 
     def _correct(self, player):
         player.conn.send({"t": "correct", "room": player.room, "x": player.x, "y": player.y})
@@ -1131,7 +1169,9 @@ class Server:
         for other in self._in_room(player.room):
             if other is not player:
                 other.conn.send({"t": "vanish", "id": player.id})
-        player.room = None
+        room_id, player.room = player.room, None
+        if not self._in_room(room_id):
+            self.npcs.pop(room_id, None)   # (19e) everyone has left: characters go home
 
     def _send_moves(self):
         rooms = {}

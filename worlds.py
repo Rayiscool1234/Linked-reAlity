@@ -842,6 +842,10 @@ class Room:
                 print(f"[world] {label}: warps need string properties 'room' and 'spawn'; skipped")
             else:
                 self.warps.append(Warp(obj.name or str(obj.id), _rect(obj), room, spawn, obj))
+                pick = obj.properties.get("transition")   # (19e) the warp's own transition
+                if pick is not None and not (isinstance(pick, str) and self.world.transition_book().has(pick)):
+                    self.problems.append(f"{label}: transition {pick!r} isn't one of the world's or the "
+                                         "game's; the world's for warps plays instead")
         elif cls == "effect":   # (19d) one of the game's effects, at a point, while you're here
             effect, placed = obj.properties.get("effect"), _placed()
             if effect not in placed.ROOM_EFFECTS:

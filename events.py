@@ -51,6 +51,37 @@ Actions:
                                                         script waits until you leave it.
                                                         "server": true for a server's own shop
 
+Cutscenes (19e). Spots are room pixels, [x, y], where feet stand:
+  {"do": "move", "who": "guide", "to": [120, 96]}       walk someone (a character in the room,
+      or "player", the default) to a spot, or "by": [dx, dy] from where they are, or along
+      "path": [[x, y], ...] (up to 32 spots). At walking speed, "run": true for running
+      speed, or over "seconds"; along a "curve" (tween.py: linear, in, out, in_out, back,
+      bounce, elastic, steps); facing the way they go, then "facing" if given. "wait": true
+      waits until they're there; several can walk at once. Online, everyone in the room
+      sees a character walk; one that's walking already finishes first. A moved character
+      stays where it ended until everyone has left the room (for good: a flag and "if")
+  {"do": "camera", "to": [200, 120]}                    the camera pans to a spot, or
+      "follow": "guide" follows someone, or "back": true comes back to you; over "seconds"
+      (default 0.6), along a "curve" (default in_out); "wait": true waits for the pan. It
+      comes back by itself when the script ends. Only you see it
+  {"do": "fade",  "color": "black", "seconds": 0.5}     the screen fades to a colour and
+      stays so, until {"do": "fade", "back": true}; it waits (unless "wait": false), and
+      fades back by itself when the script ends. Colours: black, white, red, orange,
+      yellow, green, cyan, blue, purple, pink, or "#rrggbb"
+  {"do": "flash", "color": "white", "seconds": 0.3}     a flash that fades (at most 0.5
+      seconds; flashes never come quicker than half a second apart)
+  {"do": "shake", "strength": 6, "seconds": 0.4}        the screen shakes (1 to 20 pixels,
+      0.1 to 2 seconds). With Settings > Animations off, shakes are a gentle nudge and
+      flashes a soft fade
+  {"do": "transition", "name": "circle"}                play a transition without going
+      anywhere (Assets/Transitions or the world's own); the script carries on at its swap
+      moment, while the screen is covered
+  {"do": "effect", "effect": "sparkles", "on": "guide"}   one of the game's effects (sparkles,
+      dust, smoke) once, on someone ("player" too), or "at": [x, y]
+  {"do": "warp", ..., "transition": "circle"}           a warp can pick its transition
+The player can't walk while a script moves someone or the camera. Fades, flashes, shakes
+and the camera only show for the player whose script it is.
+
 A choice can say what happens next:
   {"text": "Yes", "then": [...steps...]}   run these, then carry on after the question
   {"text": "Talk", "next": "pip_chat"}      switch to another script
@@ -121,7 +152,7 @@ ACTIONS = {
     "heal": {"amount": ("count", False)},
     "equip": {"item": ("id", True)},
     "save": {},
-    "warp": {"room": ("id", True), "spawn": ("id", True)},
+    "warp": {"room": ("id", True), "spawn": ("id", True), "transition": ("id", False)},
     "sound": {"name": ("id", True)},
     "music": {"name": ("id_or_empty", True)},
     "wait": {"seconds": ("seconds", True)},
@@ -134,7 +165,36 @@ ACTIONS = {
     "battle": {"battle": ("id", False), "enemies": ("ids", False), "won": ("steps", False),
                "spared": ("steps", False), "fled": ("steps", False), "lost": ("steps", False)},
     "shop": {"shop": ("id", True), "server": ("bool", False)},   # (16d)
+    # (19e) cutscenes
+    "move": {"who": ("id", False), "to": ("point", False), "by": ("point", False), "path": ("path", False),
+             "seconds": ("move_seconds", False), "run": ("bool", False), "curve": ("curve", False),
+             "facing": ("facing", False), "wait": ("bool", False)},
+    "camera": {"to": ("point", False), "follow": ("id", False), "back": ("bool", False),
+               "seconds": ("move_seconds", False), "curve": ("curve", False), "wait": ("bool", False)},
+    "fade": {"color": ("color", False), "back": ("bool", False), "seconds": ("move_seconds", False),
+             "wait": ("bool", False)},
+    "flash": {"color": ("color", False), "seconds": ("flash_seconds", False)},
+    "shake": {"strength": ("strength", False), "seconds": ("shake_seconds", False)},
+    "transition": {"name": ("id", True)},
+    "effect": {"effect": ("effect", True), "on": ("id", False), "at": ("point", False)},
 }
+CURVES = ("linear", "in", "out", "in_out", "back", "bounce", "elastic", "steps")   # tween.CURVES
+COLORS = {"black": (0, 0, 0), "white": (255, 255, 255), "red": (255, 40, 40), "orange": (255, 160, 64),
+          "yellow": (255, 255, 0), "green": (60, 220, 90), "cyan": (60, 220, 255), "blue": (60, 110, 255),
+          "purple": (170, 80, 255), "pink": (255, 120, 200)}   # (19e) fades and flashes
+EFFECT_NAMES = ("sparkles", "dust", "smoke")   # effects.EFFECTS (kept apart: no pygame here)
+MAX_PATH = 32
+MAX_SPOT = 100000
+_HEX = re.compile(r"#[0-9a-fA-F]{6}")
+
+
+def color_rgb(value, default=(0, 0, 0)):
+    """(19e) A colour name or "#rrggbb" as (r, g, b)."""
+    if value in COLORS:
+        return COLORS[value]
+    if isinstance(value, str) and _HEX.fullmatch(value):
+        return tuple(int(value[i:i + 2], 16) for i in (1, 3, 5))
+    return default
 OUTCOMES = ("won", "spared", "fled", "lost")
 
 
@@ -276,6 +336,15 @@ class ScriptReader:
         if name == "stat" and ok and ("add" in args) == ("set" in args):
             self.problems.append(f"{at}: \"stat\" needs either \"add\" or \"set\" (one of them)")
             ok = False
+        if name == "move" and ok and sum(k in args for k in ("to", "by", "path")) != 1:   # (19e)
+            self.problems.append(f"{at}: \"move\" needs one of \"to\", \"by\" or \"path\"")
+            ok = False
+        if name == "camera" and ok and sum(k in args for k in ("to", "follow", "back")) != 1:
+            self.problems.append(f"{at}: \"camera\" needs one of \"to\", \"follow\" or \"back\"")
+            ok = False
+        if name == "effect" and ok and "on" in args and "at" in args:
+            self.problems.append(f"{at}: \"effect\" goes \"on\" someone or \"at\" a spot, not both")
+            ok = False
         return Action(name, args) if ok else None
 
     def _if(self, raw, at, face, voice, depth):
@@ -302,6 +371,21 @@ def _check_arg(kind, value):
         return None, "must be a list of 1 to 3 names"
     if kind == "facing":
         return (value, None) if value in FACINGS else (None, f"must be one of {', '.join(FACINGS)}")
+    if kind == "point":   # (19e) [x, y]
+        return _point(value)
+    if kind == "path":
+        if not isinstance(value, list) or not 1 <= len(value) <= MAX_PATH:
+            return None, f"must be a list of 1 to {MAX_PATH} spots, each [x, y]"
+        spots = [_point(v) for v in value]
+        bad = next((error for _spot, error in spots if error), None)
+        return (None, bad) if bad else ([spot for spot, _e in spots], None)
+    if kind == "curve":
+        return (value, None) if value in CURVES else (None, f"must be one of {', '.join(CURVES)}")
+    if kind == "color":
+        return (value, None) if value in COLORS or (isinstance(value, str) and _HEX.fullmatch(value)) else \
+            (None, f"must be one of {', '.join(COLORS)}, or \"#rrggbb\"")
+    if kind == "effect":
+        return (value, None) if value in EFFECT_NAMES else (None, f"must be one of {', '.join(EFFECT_NAMES)}")
     if kind == "bool":
         return (value, None) if isinstance(value, bool) else (None, "must be true or false")
     if kind == "stat":
@@ -319,7 +403,20 @@ def _check_arg(kind, value):
     if kind == "seconds":
         return (float(value), None) if 0 <= value <= MAX_WAIT else \
             (None, f"must be from 0 to {MAX_WAIT:g} seconds")
+    for name, low, high, unit in (("move_seconds", 0, 30, " seconds"), ("flash_seconds", 0.05, 0.5, " seconds"),
+                                  ("shake_seconds", 0.1, 2, " seconds"), ("strength", 1, 20, " pixels")):
+        if kind == name:   # (19e)
+            return (float(value), None) if low <= value <= high else (None, f"must be from {low:g} to {high:g}{unit}")
     return value, None  # "number"
+
+
+def _point(value):
+    """(19e) [x, y]: (the spot as a tuple of floats, None) or (None, why not)."""
+    if (isinstance(value, (list, tuple)) and len(value) == 2
+            and all(isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v)
+                    and abs(v) <= MAX_SPOT for v in value)):
+        return (float(value[0]), float(value[1])), None
+    return None, "must be a spot: [x, y]"
 
 
 def walk(steps):
@@ -353,6 +450,13 @@ class ScriptRunner:
         context.battle(args, done)         a battle; done(outcome) when it's over ("won",
                                            "spared", "fled", "lost", or None if it didn't happen)
         context.shop(args, done)           (16d) a shop; done() once you've left it
+        (19e, each optional: a context without one skips that action)
+        context.do_move(args, done)        someone walks; done() once they're there
+        context.do_camera(args, done)      the camera pans; done() once it's there
+        context.do_fade(args, done)        the screen fades; done() once it has
+        context.do_flash(args), context.do_shake(args), context.do_effect(args)
+        context.do_transition(name, done)  a transition plays; done() at its swap moment
+        context.script_over()              the script ended: the camera and fades come back
 
     on_end runs when the script is over. Call update(dt) every frame (for "wait").
     """
@@ -446,7 +550,27 @@ class ScriptRunner:
             self.waiting = args["seconds"]
             return False
         elif name == "warp":
-            context.warp(args["room"], args["spawn"], self._run)
+            if args.get("transition"):   # (19e)
+                context.warp(args["room"], args["spawn"], self._run, transition=args["transition"])
+            else:
+                context.warp(args["room"], args["spawn"], self._run)
+            return False
+        elif name in ("move", "camera", "fade"):   # (19e)
+            act = getattr(context, "do_" + name, None)
+            if act is None:
+                return True
+            waits = args.get("wait", name == "fade")
+            act(args, self._resume if waits else None)
+            return not waits
+        elif name in ("flash", "shake", "effect"):
+            act = getattr(context, "do_" + name, None)
+            if act is not None:
+                act(args)
+        elif name == "transition":
+            act = getattr(context, "do_transition", None)
+            if act is None:
+                return True
+            act(args["name"], self._resume)
             return False
         elif name in ("goto", "run"):
             target = context.script(args["script"])
@@ -469,6 +593,12 @@ class ScriptRunner:
         elif name == "end":
             self.stack = []
         return True
+
+    def _resume(self):
+        """(19e) Something the script waited for is over (a move, the camera, a fade, a
+        transition's swap): carry on, unless it ended meanwhile."""
+        if not self.finished:
+            self._run()
 
     def _after_battle(self, args, outcome):
         if self.finished:
@@ -518,5 +648,8 @@ class ScriptRunner:
             return
         self.finished = True
         self.stack = []
+        over = getattr(self.context, "script_over", None)   # (19e: the camera and fades come back)
+        if over is not None:
+            over()
         if self.on_end:
             self.on_end()

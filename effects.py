@@ -197,6 +197,23 @@ def white(image):
     return out
 
 
+GENTLE_STRENGTH, GENTLE_TIME, GENTLE_FLASH = 2, 0.15, 0.35   # (19e) Settings > Animations off
+
+
+def gentle_shake(strength, seconds):
+    """(19e) A shake as it's played: with Settings > Animations off, a short gentle nudge."""
+    import ui
+    if ui.ANIMATIONS:
+        return strength, seconds
+    return min(strength, GENTLE_STRENGTH), min(seconds, GENTLE_TIME)
+
+
+def flash_alpha(alpha):
+    """(19e) How solid a flash starts: with Animations off, a soft one."""
+    import ui
+    return alpha if ui.ANIMATIONS else round(alpha * GENTLE_FLASH)
+
+
 def shake(t, length, strength, speed=38.0, phase=0.0):
     """Side to side: how many pixels across, t seconds into a shake of that length (it dies
     down to nothing)."""

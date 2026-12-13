@@ -779,7 +779,8 @@ class DuelScreen(BattleScreen):
                 if self.time - self.box_shakes[key] >= BOX_SHAKE[0]:
                     del self.box_shakes[key]
                 else:
-                    rect.x += effects.shake(self.time - self.box_shakes[key], *BOX_SHAKE)
+                    rect.x += effects.shake(self.time - self.box_shakes[key], BOX_SHAKE[0],
+                                            effects.gentle_shake(BOX_SHAKE[1], BOX_SHAKE[0])[0])   # (19e)
             pygame.draw.rect(surface, (0, 0, 0), rect)
             pygame.draw.rect(surface, (255, 255, 0) if active else GREY, rect, width=2)
             surface.blit(self.small.render(name, True, (255, 255, 0) if active else WHITE), (rect.x + 10, rect.y + 8))

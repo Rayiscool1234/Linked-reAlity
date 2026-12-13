@@ -941,12 +941,13 @@ class BattleScreen:
             if 0 <= t < length:
                 veil = pygame.Surface(surface.get_size())
                 veil.fill(colour)
-                veil.set_alpha(round(170 * (1 - t / length)))
+                veil.set_alpha(round(effects.flash_alpha(170) * (1 - t / length)))   # (19e: soft with Animations off)
                 surface.blit(veil, (0, 0))
             elif t >= length:
                 self.screen_flash = None
         if self.screen_shake is not None:
             when, length, strength = self.screen_shake
+            strength, length = effects.gentle_shake(strength, length)   # (19e: a nudge with Animations off)
             t = now - when
             if t >= length:
                 self.screen_shake = None
@@ -1111,7 +1112,8 @@ class BattleScreen:
                                                          frame.image.get_height() * scale))
             x, y = self._foe_spot(foe)
             if foe.index in self.hurt:   # (19d: shaking side to side, dying down)
-                x += effects.shake(SHAKE_TIME - self.hurt[foe.index], SHAKE_TIME, FOE_SHAKE)
+                x += effects.shake(SHAKE_TIME - self.hurt[foe.index], SHAKE_TIME,
+                                   effects.gentle_shake(FOE_SHAKE, SHAKE_TIME)[0])
             if foe.gone:
                 image.set_alpha(round(255 * fade))
                 x += round((1 - fade) * (60 if foe.spared else 0))
@@ -1189,7 +1191,8 @@ class BattleScreen:
                 if self.time - shaking >= BOX_SHAKE[0]:
                     del self.box_shakes[id(member)]
                 else:
-                    rect.x += effects.shake(self.time - shaking, *BOX_SHAKE)
+                    rect.x += effects.shake(self.time - shaking, BOX_SHAKE[0],
+                                            effects.gentle_shake(BOX_SHAKE[1], BOX_SHAKE[0])[0])
             active = self.phase == "choose" and i == self.member
             pygame.draw.rect(surface, (0, 0, 0), rect)
             pygame.draw.rect(surface, YELLOW if active else GREY, rect, width=2)

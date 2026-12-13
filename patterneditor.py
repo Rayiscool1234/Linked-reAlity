@@ -478,7 +478,8 @@ class PatternEditor(EditorParts):
             if dt < 0:
                 continue
             if event["do"] == "shake" and dt < event["time"]:
-                shake = effects.shake2(dt, event["time"], event["strength"])
+                strength, length = effects.gentle_shake(event["strength"], event["time"])   # (19e)
+                shake = effects.shake2(dt, length, strength)
             elif event["do"] == "flash" and dt < event["time"]:
                 flash = (event["rgb"], 1 - dt / event["time"])
             elif event["do"] == "effect" and not effects.done(event["effect"], dt):
@@ -1427,7 +1428,7 @@ class PatternEditor(EditorParts):
         if flash is not None:
             veil = pygame.Surface(AREA.size)
             veil.fill(flash[0])
-            veil.set_alpha(round(170 * flash[1]))
+            veil.set_alpha(round(effects.flash_alpha(170) * flash[1]))
             surface.blit(veil, AREA.topleft)
         if shake != (0, 0):
             area = surface.subsurface(AREA).copy()
