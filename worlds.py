@@ -615,6 +615,10 @@ class World:
     def _music_exists(self, name):
         return self._audio_file(name, ("music",), MUSIC_DIR, MUSIC_EXTENSIONS) is not None
 
+    def has_music(self, name):
+        """(19e fix 1) Is there a track by this name: the world's music/, or the game's?"""
+        return self._music_exists(name)
+
     def _audio_file(self, name, folders, fallback, extensions):
         if not isinstance(name, str) or not _ID.fullmatch(name):
             return None

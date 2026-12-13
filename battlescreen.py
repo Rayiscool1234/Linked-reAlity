@@ -21,7 +21,8 @@ for a hit that isn't from a player). Anyone on your side whose HP changes gets a
 (red down, green up), and a hit flashes them and shakes their HP box; a hit on you of a
 quarter of your max HP or more shakes the screen (only yours, in co-op). HP and TP bars slide
 to their new values with a lighter strip for what was lost that catches up a moment later,
-and the numbers count along; the TP a spell would cost blinks while it's picked. The bullet
+and the numbers count along; TP gained eases in (19e fix 1), quick at first and slowing as it
+arrives, so the % counts up; the TP a spell would cost blinks while it's picked. The bullet
 box grows or shrinks to each attack's size. The picked button nudges up. An attack's own
 shakes, flashes and effects (patterns.py) play at their times. The party's boxes, the
 buttons and the bottom panel slide up from below once the intro is over (hold_ui() while a
@@ -85,6 +86,8 @@ NUDGE, NUDGE_SPEED = 6, 90          # the picked button rises this many pixels (
 UI_TIME = 0.33                      # the party's boxes and the buttons sliding up or down
 UI_DROP = 340                       # how far below they start
 TP_SLIDE = 110                      # the TP bar slides in from the left
+TP_RISE = 5.0                       # (19e fix 1) TP gained eases in: the gap closes at this rate (per second)...
+TP_RISE_MIN = 10.0                  # ...and never slower than this many % a second, so it always arrives
 HEAL = (110, 255, 110)
 PARTY_RED = (255, 80, 80)
 
@@ -495,8 +498,9 @@ class BattleScreen:
                     self.screen_shake = (self.time,) + SCREEN_SHAKE
         self.last_hp = seen
 
-    def _slide(self, key, target, top, dt):
-        """A bar's shown value and its lighter strip, moving toward `target`."""
+    def _slide(self, key, target, top, dt, ease_up=False):
+        """A bar's shown value and its lighter strip, moving toward `target`. With `ease_up` (TP), a
+        gain eases in, quick at first and slowing as it arrives, so the bar and its % count up."""
         bar = self.bars.get(key)
         if bar is None:
             bar = self.bars[key] = [float(target), float(target), 0.0]
@@ -506,7 +510,11 @@ class BattleScreen:
             shown = max(target, shown - speed * dt)
             wait = LAG_WAIT
         elif shown < target:
-            shown = min(target, shown + speed * dt)
+            if ease_up:
+                step = max((target - shown) * (1.0 - math.exp(-TP_RISE * dt)), TP_RISE_MIN * dt)
+            else:
+                step = speed * dt
+            shown = min(target, shown + step)
         if lag <= shown:
             lag = shown
         elif wait > 0:
@@ -521,7 +529,7 @@ class BattleScreen:
         self.numbers = [n for n in self.numbers if not n.over(now)]
         for member in self.fight.party:
             self._slide(id(member), max(0, member.hp), member.max_hp, dt)
-        self._slide("tp", self.fight.tp, TP_MAX, dt)
+        self._slide("tp", self.fight.tp, TP_MAX, dt, ease_up=True)   # (19e fix 1: gains count up)
         if not ui.ANIMATIONS:   # (19d fix 1) Settings > Animations off: no sliding or nudging
             self.ui = self.ui_target
             self.nudges.clear()

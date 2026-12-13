@@ -46,7 +46,7 @@ from other people are safe to play.
 | ✨ **Effects** | Sparkles, dust and smoke: placed in rooms (going on for everyone there), played in transitions, and set in bullet patterns along with screen shakes and flashes (19d). Menus slide in and fade out with a heart gliding to the button you point at, messages and speech bubbles pop in, screens fade into each other, and a bobbing Z shows what you can talk to (19d fix 1). **Settings > Animations** turns the motion off |
 | 🤝 **Together** | Co-op battles (others nearby can ask to join yours) and friendly one-on-one battles between players |
 | 🎨 **Pattern editor** | Make bullet patterns in the game: a timeline, a live preview, test them with your own heart, fairness warnings; use them as your own attacks |
-| 👾 **Enemy and battle editors** | Make a world's enemies (**Create > Enemies**): stats, looks (import a sprite sheet), attacks, words, ACTs with effects, item drops, sounds and music, balance warnings. Put them in battles (**Create > Battles**) with allies, a background, music and their own rules. Fight either straight away |
+| 👾 **Enemy and battle editors** | Make a world's enemies (**Create > Enemies**): stats, looks (import a sprite sheet), attacks, words, ACTs with effects, item drops, sounds and music, balance warnings. Put them in battles (**Create > Battles**) with allies, a background, music and their own rules. Fight either straight away. A battle with no music of its own (nor its enemies) plays the game's battle music, or the world's own `music/battle` (19e fix 1) |
 | 🏠 **Room editor** | Fill a world's rooms in the game (**Create > Maps**, then a map's rooms): people with pages, choices and effects, signs, chests, doors (locked ones too), spawn points, triggers, enemies to bump into, walls and decorations. Drag them into place, pick looks from a sprite library, change what was made in Tiled without touching the map, and walk around the room to try it |
 | 📍 **Live placing** | On a server, place things while you play: **/place** puts one in front of you, and staff can **Pause > Edit this room**. Everyone sees changes at once. **F** on a placed thing to edit, move, remove or report it, **/unstuck** if you're stuck, and each room's last 20 saves can be put back. The rules say who may place: off, staff, or everyone |
 | 🎒 **Items** | Make a world's items in the game (**Create > Items**): healing, weapons, armor and key items, what they're worth, and what using one does |
@@ -251,6 +251,8 @@ my_world/
 ├── stats.json           extra stats
 └── music/  sounds/  faces/  voices/  backgrounds/
 ```
+
+A track in the world's `music/` with the same name as one of the game's replaces it in that world: `music/battle.ogg` becomes the world's battle music (19e fix 1).
 
 Every format is explained at the top of the file that reads it:
 
@@ -555,7 +557,8 @@ Battles move: a hit enemy flashes white and shakes, and the damage pops out of i
 once, in the attacker's SOUL colour (**Settings > Coloured numbers** turns that off: white).
 Hits on your side show red numbers (heals green), flash the one hit and shake their HP box;
 a hit of a quarter of your HP or more shakes your screen. HP and TP bars slide, with a
-lighter strip showing what was just lost. The party's boxes and the buttons slide up once
+lighter strip showing what was just lost, and TP you gain eases in, so its % counts up
+smoothly (19e fix 1). The party's boxes and the buttons slide up once
 the battle's intro is over and down before it ends, the bullet box grows to each attack's
 size, and the buttons nudge up as you pick them. Outside battles, the pause menu slides in
 and text boxes grow open.

@@ -61,8 +61,9 @@ A world's files (all optional):
                    "spells": ["heal_prayer"], "rogue": false}],   up to 2 allies from the world;
                                            you pick their actions, unless "rogue" (they fight
                                            on their own, like early Susie)
-        "music": "battle",                 the world's music/<name> (or the game's); none: keep
-                                           what's playing
+        "music": "battle",                 the world's music/<name> (or the game's); none: the
+                                           first enemy's own, else the battle music (19e fix 1:
+                                           the world's music/battle, or the game's built-in one)
         "background": "cave",              backgrounds/<name>.png in the world; none: a grid
         "flee": true,                      can you run away? (default yes)
         "game_over": null,                 true / false: whether losing is a Game Over here;

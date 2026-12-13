@@ -518,7 +518,7 @@ class BattleEditor(FormEditor):
                                                         "first enemy's intro."))
         music = [(None, "Its enemies' own")] + [(n, n + ("" if w else " (game)")) for n, w in self.offer.music]
         rows.append(self._choice_row("Music", ("music",), music, "The battle's music (the world's music/, or the "
-                                                                 "game's). None: an enemy's own, or what's playing goes on."))
+                                                                 "game's). None: an enemy's own, else the game's battle music."))
         backgrounds = [(None, "None (the grid)")] + [(n, n) for n in self.offer.backgrounds]
         rows.append(self._choice_row("Background", ("background",), backgrounds,
                                      "A picture behind the battle (the world's backgrounds/), drawn 1280x380."))

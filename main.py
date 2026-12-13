@@ -826,14 +826,18 @@ def battle_scene(world, fight_def, enemies=(), music=True):
     return background
 
 
+BATTLE_MUSIC = "battle"   # (19e fix 1) every battle's music unless it has its own: Assets/Audio/Music/battle.ogg
+
+
 def battle_music(world, fight_def, enemies=()):
-    """A battle's music: the battle's, else the first enemy's own (16a), else what's playing goes on."""
-    if fight_def is not None and fight_def.music:
-        audio.play_music(world.music(fight_def.music))
-    else:
-        music = next((e.music for e in enemies if e.music), None)
-        if music:
-            audio.play_music(world.music(music))
+    """A battle's music: the battle's, else the first enemy's own (16a), else (19e fix 1) the
+    battle music: the world's own music/battle if it has one, else the game's. A track the
+    world doesn't have is passed over, so a battle is never left with the room's music."""
+    names = [fight_def.music if fight_def is not None else None] + [e.music for e in enemies] + [BATTLE_MUSIC]
+    for name in names:
+        if name and world.has_music(name):
+            audio.play_music(world.music(name))
+            return
 
 
 # --- (19b) Transitions over the whole screen: a battle starting and ending (transitions.py) ---
@@ -1224,6 +1228,7 @@ def show_duel(opponent_id, state, lead, duel=None):
                            blocked=game.duel_blocked, form_for=form_for)
     chat.enter_battle(duel_screen)
     session.send_status(True)
+    battle_music(world, None)   # (19e fix 1: friendly battles get the battle music too)
 
 
 def finish_battle(outcome, choice):
@@ -4490,8 +4495,7 @@ def fight_enemy(model, party, invincible):
     state, member = test_member(world, party)
     fight = Fight(BattleDef("test", [enemy_id]), [enemy], [member], flee=True, items=world.items(), state=state)
     fight.invincible = invincible
-    if enemy.music:
-        audio.play_music(world.music(enemy.music))
+    battle_music(world, None, [enemy])   # (its own, else the battle music: 19e fix 1)
     start_test_fight(world, fight, back_to_enemy_editor, enemy_screen.ask, invincible)
 
 

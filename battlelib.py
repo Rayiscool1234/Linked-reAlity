@@ -466,7 +466,8 @@ def _pending(place, stem, data, files, notes):
     if missing:
         notes.append(f"{place.name} has no enemy {', '.join(missing)} (enemies/): fix that before it's used.")
     if data.get("music") and not wf.has_music(root, data["music"]):
-        notes.append(f"Its music, {data['music']}, isn't in {place.name}, so what's playing goes on.")
+        notes.append(f"Its music, {data['music']}, isn't in {place.name}, so its enemies' own or the battle music "
+                     "plays instead.")
     if not (isinstance(data.get("name"), str) and data["name"].strip()):
         data["name"] = stem.replace("_", " ").title()
     data["name"] = " ".join(data["name"].split())[:MAX_NAME]
