@@ -7,8 +7,10 @@ maker's Tiles tab): what players shared through the master server.
     on_get(path, item, server): an item downloaded (its .zip at path) for the game to bring
     in the way Import does (asking which world for tilesets and rooms).
 
-Tabs for each kind (Looks, Tilesets, Stamps, Rooms, Voices, Portraits), then Mine (what you
-shared: Update, Delete, and removed ones with why) and, for the server's owners, Reports
+Tabs for each kind (Looks, Tilesets, Stamps, Rooms, Voices, Portraits, Patterns, Transitions),
+then Mine (what you shared: Update, Delete, and removed ones with why) and, for the server's
+owners, Reports. (19d fix 1) When they don't all fit beside the panel the tabs scroll sideways:
+the mouse wheel over them, or < and > at the ends
 (Remove, Put back, Stop uploading). Search finds names, tags, descriptions and authors;
 the list is newest or most downloaded first, 12 to a page. Share something picks one of
 your own things, a name, tags and a description; the first time (and when the rules
@@ -34,6 +36,10 @@ COLS, ROWS = 4, 3
 CARD_W, CARD_H = 206, 186
 LIST_ROWS = 8
 TABS = list(library.KINDS) + ["mine", "reports"]
+TAB_STRIP = pygame.Rect(10, 58, GRID.width, 30)   # (19d fix 1) the tabs scroll sideways inside this
+TAB_ARROW = 26                                     # the < and > at its ends, when they don't all fit
+TAB_GAP = 4
+TAB_SPEED = 14.0                                   # how quickly the strip glides to where it's going
 TAB_NAMES = dict(library.NAMES, mine="Mine", reports="Reports")
 NOUN = {"look": "look", "tileset": "tileset", "stamp": "stamp", "room": "room template", "voice": "voice",
         "portraits": "portrait set", "pattern": "bullet pattern", "transition": "transition"}
@@ -74,10 +80,13 @@ class LibraryScreen(EditorParts):
         self.asked = 0
         self.previews = {}
         self.list_scroll = 0
+        self.tab_scroll = self.tab_target = 0.0   # (19d fix 1) how far the tabs are scrolled, in pixels
         self.time = 0.0
         self.flash_text = None
         self.help_item, self.help_time = None, 0.0
         self.visible = True
+        self.show_tab(self.tab)   # (19d fix 1: opened on a tab further along, e.g. Transitions, it's in view)
+        self.tab_scroll = self.tab_target
         self._ask_list()
 
     def close(self):
@@ -109,7 +118,54 @@ class LibraryScreen(EditorParts):
         self._stop_typing(commit=False)
         self.tab, self.page, self.selected, self.panel = tab, 0, None, None
         self.items = []
+        self.show_tab(tab)
         self._ask_list()
+
+    # --- (19d fix 1) The tabs, scrolling sideways when they don't all fit ---
+
+    def _tabs_shown(self):
+        return [tab for tab in TABS if not (tab == "reports" and not self.owner)
+                and not (self.only and tab in library.KINDS and tab not in self.only)]
+
+    def _tab_layout(self):
+        """[(tab, x from the strip's start, width)], the room they all take, and the room there is."""
+        spots, x = [], 0
+        for tab in self._tabs_shown():
+            width = self._width(TAB_NAMES[tab]) + 22
+            spots.append((tab, x, width))
+            x += width + TAB_GAP
+        total = max(0, x - TAB_GAP)
+        room = TAB_STRIP.width if total <= TAB_STRIP.width else TAB_STRIP.width - 2 * (TAB_ARROW + TAB_GAP)
+        return spots, total, room
+
+    def _most_scroll(self):
+        _spots, total, room = self._tab_layout()
+        return max(0, total - room)
+
+    def scroll_tabs(self, pixels):
+        self.tab_target = max(0.0, min(float(self._most_scroll()), self.tab_target + pixels))
+
+    def show_tab(self, tab):
+        """Scroll so the tab is in full view (it glides there)."""
+        spots, _total, room = self._tab_layout()
+        for name, x, width in spots:
+            if name == tab:
+                if x < self.tab_target:
+                    self.tab_target = float(x)
+                elif x + width > self.tab_target + room:
+                    self.tab_target = float(x + width - room)
+        self.scroll_tabs(0)
+
+    def _tab_step(self, way):
+        """The < and > buttons: bring the next tab that's cut off into full view."""
+        spots, _total, room = self._tab_layout()
+        if way < 0:
+            hidden = [x for _t, x, _w in spots if x < self.tab_target - 0.5]
+            self.tab_target = float(hidden[-1]) if hidden else 0.0
+        else:
+            hidden = [x + w for _t, x, w in spots if x + w > self.tab_target + room + 0.5]
+            self.tab_target = float(hidden[0] - room) if hidden else float(self._most_scroll())
+        self.scroll_tabs(0)
 
     def set_page(self, page):
         self.page = max(0, min(self.pages - 1, page))
@@ -128,6 +184,9 @@ class LibraryScreen(EditorParts):
             return
         self.time += dt
         self._hover(dt)
+        self.scroll_tabs(0)   # (19d fix 1: the strip glides; Reports can come and go)
+        gap = self.tab_target - self.tab_scroll
+        self.tab_scroll = self.tab_target if abs(gap) < 0.5 else self.tab_scroll + gap * min(1.0, dt * TAB_SPEED)
         for event in self.client.poll():
             self._on(event)
 
@@ -424,6 +483,10 @@ class LibraryScreen(EditorParts):
                 item.click()
         elif evt.type == getattr(pygame, "MOUSEWHEEL", -1):
             up = int(round(getattr(evt, "precise_y", evt.y) or evt.y))
+            sideways = int(round(getattr(evt, "precise_x", getattr(evt, "x", 0)) or getattr(evt, "x", 0) or 0))
+            if TAB_STRIP.collidepoint(pygame.mouse.get_pos()):   # (19d fix 1) the tabs scroll sideways
+                self.scroll_tabs(-80 * (up or -sideways))
+                return
             if self.panel == "share" and PANEL.collidepoint(pygame.mouse.get_pos()):
                 most = max(0, len(self.share["things"]) - LIST_ROWS)
                 self.list_scroll = max(0, min(most, self.list_scroll - up))
@@ -486,17 +549,41 @@ class LibraryScreen(EditorParts):
             self._button(surface, (x, 9, width, 32), label, action, help, enabled=label == "Back" or self.welcome is not None)
 
     def _draw_tabs(self, surface):
-        x, y = 10, 58
-        for tab in TABS:
-            if tab == "reports" and not self.owner:
+        """(19d fix 1) The tabs in a strip that scrolls sideways (the mouse wheel over it, or < and >)
+        when they don't all fit beside the panel, with the picked one underlined."""
+        spots, total, room = self._tab_layout()
+        fits = total <= TAB_STRIP.width
+        inner = pygame.Rect(TAB_STRIP.x if fits else TAB_STRIP.x + TAB_ARROW + TAB_GAP, TAB_STRIP.y, room, TAB_STRIP.height)
+        scroll = 0 if fits else round(self.tab_scroll)
+        first = len(self.hot)
+        surface.set_clip(inner)
+        for tab, x, width in spots:
+            rect = pygame.Rect(inner.x + x - scroll, inner.y, width, inner.height)
+            if rect.right < inner.left or rect.left > inner.right:
                 continue
-            if self.only and tab in library.KINDS and tab not in self.only:
-                continue
-            width = self._width(TAB_NAMES[tab]) + 22
-            self._button(surface, (x, y, width, 30), TAB_NAMES[tab], lambda t=tab: self.pick_tab(t),
+            self._button(surface, rect, TAB_NAMES[tab], lambda t=tab: self.pick_tab(t),
                          {"mine": "What you've shared.", "reports": "Things players reported (only you see this)."}
                          .get(tab, f"Shared {TAB_NAMES[tab].lower()}."), active=self.tab == tab)
-            x += width + 4
+            if self.tab == tab:
+                surface.fill(YELLOW, (rect.x + 8, rect.bottom - 3, rect.width - 16, 2))
+        surface.set_clip(None)
+        for hot in self.hot[first:]:   # a tab cut off at the edge can only be clicked where it shows
+            hot.rect = hot.rect.clip(inner)
+        self.hot[first:] = [hot for hot in self.hot[first:] if hot.rect.width > 0]
+        if fits:
+            return
+        most = self._most_scroll()
+        for edge, way in ((inner.left, 1), (inner.right, -1)):   # a fade where more tabs are hidden
+            if (way > 0 and scroll > 0) or (way < 0 and scroll < most):
+                for i in range(16):
+                    shade = pygame.Surface((1, inner.height))
+                    shade.set_alpha(round(220 * (1 - i / 16)))
+                    surface.blit(shade, (edge + way * i - (1 if way < 0 else 0), inner.y))
+        self._button(surface, (TAB_STRIP.x, TAB_STRIP.y, TAB_ARROW, TAB_STRIP.height), "<", lambda: self._tab_step(-1),
+                     "More tabs this way (or the mouse wheel over the tabs).", enabled=self.tab_target > 0)
+        self._button(surface, (TAB_STRIP.right - TAB_ARROW, TAB_STRIP.y, TAB_ARROW, TAB_STRIP.height), ">",
+                     lambda: self._tab_step(1), "More tabs this way (or the mouse wheel over the tabs).",
+                     enabled=self.tab_target < most)
 
     def _draw_search(self, surface):
         y = 94

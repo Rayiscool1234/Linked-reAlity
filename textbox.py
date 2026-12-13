@@ -21,17 +21,12 @@ import random
 import pygame
 
 from textmarkup import parse
-from ui import WHITE, YELLOW, play_sound
+import ui   # (19d fix 1: ui.ANIMATIONS)
+from ui import HEART, HEART_RED, WHITE, YELLOW, play_sound   # (19d fix 1: the heart lives in ui.py now)
 
 CONFIRM_KEYS = (pygame.K_z, pygame.K_RETURN, pygame.K_KP_ENTER, pygame.K_SPACE)
 SKIP_KEYS = (pygame.K_x, pygame.K_LSHIFT, pygame.K_RSHIFT)
 
-HEART = ("XX.XX",
-         "XXXXX",
-         "XXXXX",
-         ".XXX.",
-         "..X..")
-HEART_RED = (255, 0, 0)
 
 
 class TextBox:
@@ -68,7 +63,7 @@ class TextBox:
     def say(self, text, face=None, voice=None, choices=(), on_done=None, top=False):
         """Show a page of text. face: a Surface or None; voice: a function that plays
         one blip, or None for silence; choices: up to 4 short strings."""
-        if self.grow and not self.active and self.time - self.ended_at > 0.05:
+        if self.grow and ui.ANIMATIONS and not self.active and self.time - self.ended_at > 0.05:
             self.opening = 0.0   # (19d: it wasn't showing: grow open first)
         self._reset_page()
         self.rect = self.top_rect if top else self.bottom_rect

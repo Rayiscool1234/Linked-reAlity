@@ -42,6 +42,7 @@ DEFAULTS = {
     "library_name": "",            # (18c) the name you share things in the library under
     "soul_hints": True,            # (19a) a line above the bullet box saying what a SOUL state does
     "colour_numbers": True,        # (19d) damage numbers in the attacker's SOUL colour (white when off)
+    "animations": True,            # (19d fix 1) menus slide and fade, the heart glides... (off: they just appear)
 }
 
 VOLUME_KEYS = ("master", "music", "sfx")

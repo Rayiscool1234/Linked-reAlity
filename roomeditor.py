@@ -1229,6 +1229,9 @@ class RoomEditor(TilesTab, FormEditor):
         if kind in ("person", "enemy", "spawn", "shop"):
             rows.append(self._choice_row("Facing", path + ("facing",), list(FACING_NAMES.items()),
                                          "Which way it faces.", default="down"))
+        if kind in lib.HINT_KINDS:   # (19d fix 1)
+            rows.append(self._toggle_row("Z when near", path + ("hint",), "A bobbing Z shows over it when you're "
+                                         "close. Off hides it, for a secret.", default=True))
         if kind == "person":
             rows.append(self._look_row(path + ("sprite",), "player", "Its look."))
             rows.append(self._toggle_row("Solid", path + ("solid",), "Whether you bump into it.", default=True))

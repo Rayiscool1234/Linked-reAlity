@@ -51,6 +51,8 @@ from gallery import PortraitStrip
 from paths import USER_DIR
 from portraits import load_portraits
 from textbox import TextBox
+import ui   # (19d fix 1: ui.ANIMATIONS)
+from tween import ease
 from ui import DISABLED, GREY, WHITE, YELLOW, fit_text, play_sound, wrap_text
 from versions import FEATURES, shown as shown_version
 
@@ -702,14 +704,34 @@ class Bubbles:
     STYLES = {"say": (SAY_COLOR, 2), "shout": (SHOUT_COLOR, 4), "me": (ME_COLOR, 2),
               "whisper": (WHISPER_COLOR, 1), "whispered": (WHISPER_COLOR, 1), "roll": (ROLL_COLOR, 2)}
 
+    POP_TIME = 0.16       # (19d fix 1) a new bubble pops in from smaller, a little past its size
+    FADE_TIME = 0.3       # and fades out at the end
+
     def __init__(self, small_font):
         self.small = small_font
-        self.items = {}       # speaker id -> [image, border colour, seconds left]
+        self.items = {}       # speaker id -> [image, border colour, seconds left, seconds in all]
 
     def add(self, speaker, text, style, icon=None):
         seconds = min(8.0, max(3.0, 3.0 + len(text) / 20))
         color = self.STYLES.get(style, self.STYLES["say"])[0]
-        self.items[speaker] = [self._render(text, style, icon), color, seconds]
+        self.items[speaker] = [self._render(text, style, icon), color, seconds, seconds]
+
+    def _shown(self, entry, rect):
+        """(19d fix 1) The bubble's picture and place now: popping in, or fading out."""
+        image, _color, left, total = entry
+        if not ui.ANIMATIONS:
+            return image, rect, True
+        age = total - left
+        k = min(1.0, age / self.POP_TIME)
+        if k < 1:
+            size = 0.55 + 0.45 * ease("back", k)
+            w, h = max(1, round(rect.width * size)), max(1, round(rect.height * size))
+            image = pygame.transform.scale(image, (w, h))
+            rect = image.get_rect(midbottom=rect.midbottom)
+        if left < self.FADE_TIME:
+            image = image.copy()
+            image.set_alpha(round(255 * max(0.0, left) / self.FADE_TIME))
+        return image, rect, k >= 0.6
 
     def update(self, dt):
         for speaker in list(self.items):
@@ -727,7 +749,7 @@ class Bubbles:
         placed = []
         shown = sorted((s for s in self.items if s in heads), key=lambda s: heads[s][0])  # left to right
         for speaker in shown:
-            image, color, _left = self.items[speaker]
+            image, color = self.items[speaker][:2]
             x, y = round(heads[speaker][0]), round(heads[speaker][1])
             rect = image.get_rect(midbottom=(x, y - self.TAIL))
             tags = [tag for tag in keep_clear if rect.colliderect(tag)]
@@ -743,10 +765,11 @@ class Bubbles:
             rect.y = min(max(rect.y, 4), height - 4 - rect.height)
             placed.append(rect)
             tip_x = min(max(x, rect.x + 10), rect.right - 10)
-            if rect.bottom <= y - 2:
+            image, shown_rect, tail = self._shown(self.items[speaker], rect)
+            if rect.bottom <= y - 2 and tail:
                 pygame.draw.polygon(surface, color, [(tip_x - 7, rect.bottom - 1), (tip_x + 7, rect.bottom - 1),
                                                      (x, y)])
-            surface.blit(image, rect)
+            surface.blit(image, shown_rect)
 
     def draw_battle(self, surface, heads):
         """Bubbles over people on the battle screen. heads: {speaker id: (x, y)}, the top
@@ -754,7 +777,7 @@ class Bubbles:
         for speaker, (x, y) in heads.items():
             if speaker not in self.items:
                 continue
-            image, color, _left = self.items[speaker]
+            image, color = self.items[speaker][:2]
             x, y = round(x), round(y)
             rect = image.get_rect(midbottom=(x, y - self.TAIL))
             covers = any(abs(ox - x) < rect.width / 2 + 30 and rect.top < oy + 110 and rect.bottom > oy
@@ -770,7 +793,8 @@ class Bubbles:
                 tip_y = min(max(y + 24, rect.top + 10), rect.bottom - 10)
                 pygame.draw.polygon(surface, color, [(rect.left + 1, tip_y - 7), (rect.left + 1, tip_y + 7),
                                                      (x + 26, y + 24)])
-            surface.blit(image, rect)
+            image, shown_rect, _tail = self._shown(self.items[speaker], rect)   # (19d fix 1)
+            surface.blit(image, shown_rect)
 
     def _render(self, text, style, icon):
         color, border = self.STYLES.get(style, self.STYLES["say"])

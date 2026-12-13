@@ -34,6 +34,7 @@ import pygame
 import shoplib
 from events import ScriptReader, ScriptRunner
 from textbox import HEART, HEART_RED, TextBox
+import ui   # (19d fix 1: ui.GLIDE)
 from ui import DISABLED, GREY, WHITE, YELLOW, fit_text, play_sound, wrap_text
 
 CONFIRM = (pygame.K_z, pygame.K_RETURN, pygame.K_KP_ENTER)
@@ -82,6 +83,7 @@ class ShopScreen:
         self.on_close = on_close
         self.active = True
         self.time = 0.0
+        self.money_shown = None     # (19d fix 1) the money as shown: it counts to what you have
         self.mode = "menu"
         self.index = 0              # the cursor in the current list
         self.top = 0                # the first list row shown
@@ -131,6 +133,18 @@ class ShopScreen:
         else:
             return []
         return rows + [("Exit", "", True)]
+
+    def _count_money(self, dt):
+        """(19d fix 1) Buying or selling: the money shown counts down or up to what you have
+        (in about half a second)."""
+        have = self.view.money()
+        if self.money_shown is None or not ui.ANIMATIONS:
+            self.money_shown = float(have)
+            return
+        gap = have - self.money_shown
+        if gap:
+            step = max(abs(gap) * 6.0, 40.0) * dt
+            self.money_shown = float(have) if abs(gap) <= step else self.money_shown + (step if gap > 0 else -step)
 
     def _money(self, amount):
         name = self.view.money_name
@@ -289,6 +303,7 @@ class ShopScreen:
             return
         self.time += dt
         self.box.update(dt)
+        self._count_money(dt)
         if self.runner is not None:
             self.runner.update(dt)
         view = self.view
@@ -443,7 +458,9 @@ class ShopScreen:
             self._draw_count(surface)
         else:
             self._draw_words(surface, self.right_text, self.right_color)
-        money = self.small.render("Money off" if view.money_off else self._money(view.money()), True, WHITE)
+        shown = view.money() if self.money_shown is None else round(self.money_shown)
+        money = self.small.render("Money off" if view.money_off else self._money(shown), True,
+                                  WHITE if shown == view.money() or view.money_off else YELLOW)
         surface.blit(money, (RIGHT.right - 30 - money.get_width(), RIGHT.bottom - 30 - money.get_height()))
         if self.mode in ("buy", "sell", "buy_count", "sell_count"):
             self._draw_info(surface)
@@ -476,8 +493,8 @@ class ShopScreen:
             color = YELLOW if selected else WHITE if enabled else DISABLED
             y = RIGHT.y + 26 + i * 44
             surface.blit(self.font.render(choice, True, color), (RIGHT.x + 70, y))
-            if selected:
-                _heart(surface, RIGHT.x + 34, y + 8)
+            if selected:   # (19d fix 1: it glides)
+                _heart(surface, *ui.GLIDE.at((id(self), "menu"), RIGHT.x + 34, y + 8))
 
     def _draw_words(self, surface, text, color):
         y = RIGHT.y + 24
@@ -503,7 +520,7 @@ class ShopScreen:
                 image = self.font.render(right, True, color)
                 surface.blit(image, (LEFT.right - 40 - image.get_width(), y))
             if selected:
-                _heart(surface, LEFT.x + 34, y + 8)
+                _heart(surface, *ui.GLIDE.at((id(self), "list", self.mode), LEFT.x + 34, y + 8))
         if self.top > 0:
             _arrow(surface, LEFT.centerx, LEFT.y + 14, up=True)
         if self.top + ROWS < len(rows):

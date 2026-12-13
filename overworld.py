@@ -21,6 +21,7 @@ import math
 import pygame
 
 import effects   # (19d)
+import ui   # (19d fix 1: ui.ANIMATIONS)
 from dialogue import DEFAULT_VOICE, pages_from_text
 from events import Page, ScriptRunner
 from sprites import FACINGS, load_look, load_look_file
@@ -42,6 +43,12 @@ DOWN_KEYS = (pygame.K_DOWN, pygame.K_s)
 RUN_KEYS = (pygame.K_LSHIFT, pygame.K_RSHIFT, pygame.K_x)
 TALK_KEYS = (pygame.K_z, pygame.K_RETURN, pygame.K_KP_ENTER)
 REACH = 14               # how far in front of the player you can talk to things (room px)
+HINT_REACH = 20          # (19d fix 1) how close you are for the bobbing Z to show (room px, any side)
+Z_KEY = ("XXXXX",        # the Z it shows, 5 x 5 cells
+         "...X.",
+         "..X..",
+         ".X...",
+         "XXXXX")
 TEXTBOX_TOP_BELOW = 470  # player's feet lower than this on screen -> text box goes on top
 OPPOSITE = {"down": "up", "up": "down", "left": "right", "right": "left"}
 
@@ -226,6 +233,9 @@ class Overworld:
         self.arrived = None       # (16c.5) the spawn point the player came into this room by
         self.refresh_wanted = False   # (16c.5) the room's live things changed: refresh once free
         self.carrying = None      # (16c.5) F > Move: (sheet or None, size) shown where it'll go
+        self.bursts = []          # (19d fix 1) [effect, x, y, when, "under"/"over"]: one-off effects in the room
+        self.ran = False          # (19d fix 1) you were running last step (dust when you start)
+        self.others_ran = {}      # the same for other players
         if start is None or not self._resume(start):
             self.enter(world.info.start_room, world.info.start_spawn)
         self._play(world.transition("join"), from_swap=True)   # (19b: coming in from black, as it starts)
@@ -445,6 +455,9 @@ class Overworld:
         steps = self._steps_for(obj)
         if not steps:
             return False
+        if obj.properties.get("chest") == "closed":   # (19d fix 1) sparkles as it opens
+            left, top, right, _bottom = _object_box(obj)
+            self.burst("sparkles", (left + right) / 2, top + 4, "over")
         actor = self.actors.get(id(obj))
         if actor is not None and actor.turns:
             actor.facing = OPPOSITE[self.player.facing]   # look at the player
@@ -646,6 +659,69 @@ class Overworld:
         """Other players (online) move on even while your game is paused."""
         for other in self.others.values():
             other.update(dt)
+            running = other.running and other.walking   # (19d fix 1) dust when they start running
+            if running and not self.others_ran.get(other.id):
+                self.burst("dust", other.draw_x, other.draw_y, "under")
+            self.others_ran[other.id] = running
+
+    # --- (19d fix 1) One-off effects, and the Z over what you can talk to ---
+
+    def burst(self, effect, x, y, layer="over"):
+        """An effect once, at (x, y) in the room (a chest's sparkles, dust as someone starts running)."""
+        if effects.done(effect, 0) or len(self.bursts) >= 24:
+            return
+        self.bursts.append([effect, x, y, getattr(self, "clock", 0.0), layer])
+
+    def hint_target(self):
+        """What the bobbing Z is over: something you can press Z on (a person, a sign, a chest,
+        a shopkeeper) that you're close to, unless it hides its Z ("hint": false, for secrets).
+        The one in front of you first, else the nearest close one. None while something
+        else is going on."""
+        if self.runner is not None or self.transition is not None or self.textbox is None or self.busy:
+            return None
+        facing = self.facing_object()
+        if facing is not None and self._hint_shown(facing):
+            return facing
+        left, top, right, bottom = self.player.box()
+        best = None
+        for obj in self.room.talkables:
+            if not self.present(obj) or not self._hint_shown(obj):
+                continue
+            ol, ot, orr, ob = _object_box(obj)
+            gap_x, gap_y = max(ol - right, left - orr, 0), max(ot - bottom, top - ob, 0)
+            if gap_x <= HINT_REACH and gap_y <= HINT_REACH:
+                distance = gap_x + gap_y
+                if best is None or distance < best[0]:
+                    best = (distance, obj)
+        return best[1] if best else None
+
+    def _hint_shown(self, obj):
+        return obj.properties.get("hint") is not False and self._steps_for_quietly(obj)
+
+    def _steps_for_quietly(self, obj):
+        props = obj.properties
+        return ("dialogue" in props and bool(self.world.dialogue().get(props["dialogue"]))) or \
+            isinstance(props.get("text"), str)
+
+    def _draw_hint(self, screen):
+        obj = self.hint_target()
+        if obj is None:
+            return
+        cam_x, cam_y = self.camera
+        left, top, right, bottom = _object_box(obj, point_size=0)
+        actor = self.actors.get(id(obj))
+        if actor is not None:   # over the top of its picture, not its feet
+            top = min(top, bottom - actor.frame().origin[1])
+        bob = round(3 * math.sin(getattr(self, "clock", 0.0) * 5)) if ui.ANIMATIONS else 0
+        x, y = round(((left + right) / 2 - cam_x) * ZOOM), round((top - cam_y) * ZOOM) - 8 + bob
+        box = pygame.Rect(0, 0, 27, 27)
+        box.midbottom = (x, y)
+        pygame.draw.rect(screen, (0, 0, 0), box, border_radius=4)
+        pygame.draw.rect(screen, (255, 255, 255), box, width=2, border_radius=4)
+        for row, pattern in enumerate(Z_KEY):
+            for col, cell in enumerate(pattern):
+                if cell == "X":
+                    screen.fill((255, 255, 255), (box.x + 6 + col * 3, box.y + 6 + row * 3, 3, 3))
 
     def _move(self, dt, keys):
         p = self.player
@@ -655,6 +731,9 @@ class Overworld:
 
         p.walking = bool(dx or dy)
         p.running = running
+        if running and p.walking and not self.ran:   # (19d fix 1) a puff of dust as you start running
+            self.burst("dust", p.x, p.y, "under")
+        self.ran = running and p.walking
         if not p.walking:
             p.anim = 0.0
             return
@@ -919,6 +998,7 @@ class Overworld:
         if self.name_font is not None:
             for name, x, top in tags:   # name tags, drawn at full resolution
                 self._draw_tag(screen, name, (x - cam_x) * ZOOM, (top - cam_y) * ZOOM - 4)
+        self._draw_hint(screen)   # (19d fix 1)
         if self.runner is not None and self.textbox is not None:
             self.textbox.draw(screen)
 
@@ -926,13 +1006,18 @@ class Overworld:
             self.transition.draw(screen)
 
     def _draw_effects(self, view, layer):
-        """(19d) The room's effects (placelib's "effect" things, or Tiled's), going on forever."""
+        """(19d) The room's effects (placelib's "effect" things, or Tiled's), going on forever.
+        (19d fix 1) And the one-off ones: a chest's sparkles, dust as someone starts running."""
         cam_x, cam_y = self.camera
         now = getattr(self, "clock", 0.0)
         for obj, effect, where in getattr(self.room, "effects", ()):
             if where != layer or not self.present(obj):
                 continue
             effects.draw(view, effect, obj.x - cam_x, obj.y - cam_y, now, loop=True, scale=1, seed=obj.id)
+        self.bursts = [b for b in self.bursts if not effects.done(b[0], now - b[3])]
+        for effect, x, y, when, where in self.bursts:
+            if where == layer:
+                effects.draw(view, effect, x - cam_x, y - cam_y, now - when, scale=1, seed=round(when * 1000))
 
     # --- (19b) Where things are on screen, for a battle's transition ---
 

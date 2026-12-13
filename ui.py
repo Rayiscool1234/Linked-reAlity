@@ -15,10 +15,16 @@ Column     widgets stacked, e.g. two options beside a picture
 TextField  a box to type into (names, bios)
 Cycle      a button that steps through a few options: "Voice: < low >"
 KeyRepeat  (17b fix 1) holding Backspace keeps deleting, wherever you type
+Glide      (19d fix 1) something that glides where it's put next: the SOUL heart that
+           points at buttons (in every Menu, and the shop's and battle's lists)
+
+(19d fix 1) ANIMATIONS (Settings > Animations, on to start): menus slide in and fade out,
+the heart glides, messages slide in and fade, text boxes grow. Off, they all just appear.
 
 Widgets play "hover" and "click" sounds through set_sound_player(). Until it
 is called they are silent, so this file doesn't depend on audio.py.
 """
+import math
 import time
 
 import pygame
@@ -29,6 +35,58 @@ YELLOW = (255, 255, 0)
 GREY = (170, 170, 170)
 DISABLED = (100, 100, 100)
 HOVER_BG = (70, 70, 70)
+
+ANIMATIONS = True   # (19d fix 1) Settings > Animations
+
+# The SOUL heart, 5 x 5 cells (textbox.py, the shop and battles use it too)
+HEART = ("XX.XX",
+         "XXXXX",
+         "XXXXX",
+         ".XXX.",
+         "..X..")
+HEART_RED = (255, 0, 0)
+
+
+def draw_heart(surface, x, y, size=3, color=HEART_RED):
+    """(19d fix 1) The heart with its top-left at (x, y): 5 x 5 cells of size pixels."""
+    for row, pattern in enumerate(HEART):
+        for col, cell in enumerate(pattern):
+            if cell == "X":
+                surface.fill(color, (x + col * size, y + row * size, size, size))
+
+
+class Glide:
+    """(19d fix 1) A cursor that glides to where it's put instead of jumping there.
+
+        x, y = GLIDE.at("shop", x, y)   each frame it's drawn: where to draw it now
+
+    Each key is its own cursor. One not drawn for a moment (GAP), or with ANIMATIONS off,
+    starts where it's put."""
+
+    SPEED = 22.0   # how quickly it closes the distance (per second, exponential)
+    GAP = 0.3
+
+    def __init__(self):
+        self.spots = {}
+
+    def at(self, key, x, y, now=None):
+        now = time.perf_counter() if now is None else now
+        spot = self.spots.get(key)
+        if spot is None or not ANIMATIONS or now - spot[2] > self.GAP:
+            cx, cy = float(x), float(y)
+        else:
+            k = 1 - math.exp(-self.SPEED * max(0.0, now - spot[2]))
+            cx, cy = spot[0] + (x - spot[0]) * k, spot[1] + (y - spot[1]) * k
+            if abs(cx - x) < 0.5 and abs(cy - y) < 0.5:
+                cx, cy = float(x), float(y)
+        self.spots[key] = [cx, cy, now]
+        return round(cx), round(cy)
+
+    def forget(self, key):
+        self.spots.pop(key, None)
+
+
+GLIDE = Glide()
 
 _sound_player = None
 
@@ -805,11 +863,16 @@ class Menu:
     `min_size`. Pass size=(width, height) to fix it instead; either value can be None
     to keep that one automatic.
 
-    (19d) slide_next = True: the next open() slides it down into place from above (the
-    pause menu, when the game is paused).
+    (19d) slide_next = True: the next open() slides it down into place from further above
+    (the pause menu, when the game is paused).
+    (19d fix 1) Every menu slides down into place and fades in as it opens, and fades out
+    as it closes (drawn as it was, taking no clicks); opacity() says how much of it shows,
+    for the dimming behind it. A small heart glides to the button the mouse is over.
+    With ANIMATIONS off it all just appears and goes.
     """
 
-    SLIDE_TIME, SLIDE_FROM = 0.18, 90
+    SLIDE_TIME, SLIDE_FROM, PAUSE_FROM = 0.18, 40, 90
+    FADE_OUT = 0.14
 
     def __init__(self, panel, center, size=None, min_size=(0, 0),
                  padding=(40, 32), spacing=12):
@@ -818,6 +881,8 @@ class Menu:
         self.slide_next = False
         self.slid = None          # (19d) when it started sliding in (perf_counter), while it does
         self.drop = 0             # how far above its place it is now
+        self.slide_from = 0       # (19d fix 1) how far above it started
+        self.ghost = None         # (19d fix 1) (when it closed, a picture of it, where): fading out
         self.size = size or (None, None)
         self.min_size = min_size
         self.padding = padding
@@ -861,13 +926,22 @@ class Menu:
             y += widget.rect.height + self.spacing
 
     def open(self):
-        if self.slide_next:   # (19d)
-            self.slide_next = False
-            self.slid, self.drop = time.perf_counter(), self.SLIDE_FROM
+        self.ghost = None
+        if ANIMATIONS:   # (19d; 19d fix 1: every menu)
+            self.slide_from = self.PAUSE_FROM if self.slide_next else self.SLIDE_FROM
+            self.slid, self.drop = time.perf_counter(), self.slide_from
+        else:
+            self.slid, self.drop = None, 0
+        self.slide_next = False
         self.layout()  # widget sizes may have changed since the last time
         self.visible = True
 
     def close(self):
+        if self.visible and ANIMATIONS:   # (19d fix 1) it fades out as it was
+            try:
+                self.ghost = (time.perf_counter(), self._picture(), self.rect.copy())
+            except (pygame.error, ValueError):
+                self.ghost = None
         self.visible = False
         self.slid, self.drop = None, 0
         for widget, _ in self.items:
@@ -878,12 +952,63 @@ class Menu:
         if self.slid is None:
             return
         k = min(1.0, (time.perf_counter() - self.slid) / self.SLIDE_TIME)
-        drop = round(self.SLIDE_FROM * (1 - k) ** 3)
+        drop = round(self.slide_from * (1 - k) ** 3)
         if k >= 1:
             self.slid, drop = None, 0
         if drop != self.drop:
             self.drop = drop
             self.layout()
+
+    def opacity(self):
+        """(19d fix 1) How much of it shows, 0 to 1: fading in as it opens, out as it closes."""
+        now = time.perf_counter()
+        if self.visible:
+            if self.slid is None:
+                return 1.0
+            return min(1.0, (now - self.slid) / self.SLIDE_TIME)
+        if self.ghost is not None:
+            left = 1.0 - (now - self.ghost[0]) / self.FADE_OUT
+            if left > 0:
+                return left
+            self.ghost = None
+        return 0.0
+
+    def showing(self):
+        """(19d fix 1) Open, or still fading out."""
+        return self.visible or self.opacity() > 0
+
+    def _picture(self):
+        """(19d fix 1) The menu as it's drawn now, on a see-through surface of its size."""
+        layer = pygame.Surface((self.rect.right + 1, self.rect.bottom + 1), pygame.SRCALPHA)
+        self._draw_contents(layer)
+        return layer.subsurface(self.rect.clip(layer.get_rect())).copy()
+
+    def _draw_contents(self, surface):
+        surface.blit(self.bg_surface, self.rect)
+        for widget, _ in self.items:
+            widget.draw(surface)
+
+    def _pointed(self):
+        """(19d fix 1) The button the mouse is over, if any (in rows and columns too)."""
+        stack = [widget for widget, _ in self.items]
+        while stack:
+            widget = stack.pop(0)
+            if isinstance(widget, Row):
+                stack[:0] = list(widget.widgets)
+            elif isinstance(widget, Button) and widget.hovered and widget.enabled and self._shows(widget):
+                return widget
+        return None
+
+    def _shows(self, widget):
+        return True
+
+    def _draw_heart(self, surface):
+        """(19d fix 1) A small heart beside the button the mouse is over, gliding between them."""
+        widget = self._pointed()
+        if widget is None:
+            return
+        x, y = GLIDE.at(("menu", id(self)), widget.rect.left - 14, widget.rect.centery - 7)
+        draw_heart(surface, x, y)
 
     def toggle(self):
         if self.visible:
@@ -899,11 +1024,21 @@ class Menu:
 
     def draw(self, surface):
         if not self.visible:
+            shown = self.opacity()
+            if shown > 0 and self.ghost is not None:   # (19d fix 1) fading out
+                _when, picture, where = self.ghost
+                picture.set_alpha(round(255 * shown))
+                surface.blit(picture, where.move(0, round(-12 * (1 - shown))))
             return
         self._sliding()
-        surface.blit(self.bg_surface, self.rect)
-        for widget, _ in self.items:
-            widget.draw(surface)
+        shown = self.opacity()
+        if shown >= 1:
+            self._draw_contents(surface)
+        else:   # (19d fix 1) fading in
+            picture = self._picture()
+            picture.set_alpha(round(255 * shown))
+            surface.blit(picture, self.rect)
+        self._draw_heart(surface)
 
     def handle_event(self, evt):
         if not self.visible:
@@ -936,7 +1071,7 @@ class ScrollMenu(Menu):
                      + self.spacing * max(len(widgets) - 1, 0))
         width = self.size[0] or max(max((w.rect.width for w in widgets), default=0) + 2 * pad_x, self.min_size[0])
         self.rect = pygame.Rect(0, 0, max(width, self.panel.min_size[0]), max(self.size[1], self.panel.min_size[1]))
-        self.rect.center = self.center
+        self.rect.center = (self.center[0], self.center[1] - getattr(self, "drop", 0))   # (19d fix 1: sliding in)
         if self.bg_surface is None or self.bg_surface.get_size() != self.rect.size:
             self.bg_surface = self.panel.build(self.rect.size)
         self.most = max(0, content_h - (self.rect.height - 2 * pad_y))
@@ -973,9 +1108,10 @@ class ScrollMenu(Menu):
         for widget, _ in self.items:
             widget.update(pos if self.shown(widget) else (-1, -1))
 
-    def draw(self, surface):
-        if not self.visible:
-            return
+    def _shows(self, widget):
+        return self.shown(widget)
+
+    def _draw_contents(self, surface):
         surface.blit(self.bg_surface, self.rect)
         for widget, _ in self.items:
             if self.shown(widget):
@@ -1012,6 +1148,9 @@ class Toast:
     Long messages wrap onto more lines.
     """
 
+    IN_TIME = 0.2      # (19d fix 1) it slides up and fades in, then slides down as it fades out
+    RISE = 18
+
     def __init__(self, font_obj, duration=4.0, max_width=1160):
         self.font = font_obj
         self.duration = duration
@@ -1037,13 +1176,20 @@ class Toast:
         box = pygame.Rect(0, 0, max(r.get_width() for r in rendered) + 32,
                           line_h * len(rendered) + 20)
         box.midbottom = (surface.get_width() // 2, surface.get_height() - 24 - self.lift)
+        shown = min(1.0, self.time_left / 0.5)   # fade over the last 0.5s
+        if ANIMATIONS:   # (19d fix 1) in from below, and back down as it goes
+            into = min(1.0, (self.duration - self.time_left) / self.IN_TIME)
+            shown = min(shown, into)
+            box.y += round(self.RISE * (1 - min(into, min(1.0, self.time_left / 0.5))) ** 2)
+        elif self.time_left < 0.5:
+            shown = 1.0 if self.time_left > 0 else 0.0
 
         card = pygame.Surface(box.size)
         card.fill(BLACK)
         pygame.draw.rect(card, self.color, card.get_rect(), width=2)
         for i, r in enumerate(rendered):
             card.blit(r, ((box.width - r.get_width()) // 2, 10 + i * line_h))
-        card.set_alpha(round(255 * min(1.0, self.time_left / 0.5)))  # fade over the last 0.5s
+        card.set_alpha(round(255 * shown))
         surface.blit(card, box)
 
     def _wrap(self, text):

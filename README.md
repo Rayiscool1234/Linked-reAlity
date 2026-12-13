@@ -42,7 +42,7 @@ from other people are safe to play.
 | ⚔️ **Battles** | FIGHT, ACT, MAGIC, ITEM, SPARE and DEFEND with a timing bar, TP, spells and mercy; bullet patterns as files, including blue and orange bullets. Hits flash and shake, damage pops out in the attacker's SOUL colour, HP and TP bars slide, and big hits shake the screen (19d) |
 | ❤️ **The SOUL** | Your SOUL in one of seven colours or your own (**SOUL** in the character editor). Attacks can put it in a state: blue (gravity and jumping), green (a shield), yellow (shooting), magenta (lines), orange (can't stop) or cyan (hops), shown by its outline, with platforms and switches in the box (19a) |
 | 🎬 **Transitions** | The screen changes with style: battles start the DELTARUNE way (the party jumps to its spots, the enemy you walked into slides in) or the UNDERTALE way (the heart blinks on you and flies to FIGHT), and end by jumping back. Fades, a closing circle, blinds, diamonds and pixelating for warps. Each world picks its own, a battle can pick another (19b), and you can make your own in the game (**Create > Transitions**): layers on a timeline, keys you drag, curves, pictures and sounds, played between the world's own rooms and battles as you work (19c) |
-| ✨ **Effects** | Sparkles, dust and smoke: placed in rooms (going on for everyone there), played in transitions, and set in bullet patterns along with screen shakes and flashes (19d). Menus slide in and text boxes grow open |
+| ✨ **Effects** | Sparkles, dust and smoke: placed in rooms (going on for everyone there), played in transitions, and set in bullet patterns along with screen shakes and flashes (19d). Menus slide in and fade out with a heart gliding to the button you point at, messages and speech bubbles pop in, screens fade into each other, and a bobbing Z shows what you can talk to (19d fix 1). **Settings > Animations** turns the motion off |
 | 🤝 **Together** | Co-op battles (others nearby can ask to join yours) and friendly one-on-one battles between players |
 | 🎨 **Pattern editor** | Make bullet patterns in the game: a timeline, a live preview, test them with your own heart, fairness warnings; use them as your own attacks |
 | 👾 **Enemy and battle editors** | Make a world's enemies (**Create > Enemies**): stats, looks (import a sprite sheet), attacks, words, ACTs with effects, item drops, sounds and music, balance warnings. Put them in battles (**Create > Battles**) with allies, a background, music and their own rules. Fight either straight away |
@@ -559,6 +559,21 @@ the battle's intro is over and down before it ends, the bullet box grows to each
 size, and the buttons nudge up as you pick them. Outside battles, the pause menu slides in
 and text boxes grow open.
 
+(19d fix 1) Everywhere but Create and the editors: every menu slides in and fades out, and
+a small heart glides to the button you point at (in menus, shops, trades and battles). The
+messages at the bottom of the screen slide in and fade, speech bubbles pop in, and going to
+another screen (the title to a list, a list to its editor) is a quick fade. In rooms, a
+bobbing Z shows over a person, sign, chest, door, enemy or shopkeeper you're close to; a
+chest sparkles as it opens, and dust puffs at your feet as you start running. A defeated
+enemy bursts into dust and a spared one into sparkles, then what you won counts up above the
+text box; in shops your money counts up or down as you buy and sell. The library's tabs
+scroll sideways when they don't all fit. **Settings > Animations** (on to start) turns all
+this motion off for anyone sensitive to it: menus, messages and screens just appear. A
+battle's flashes, shakes and numbers stay.
+
+To keep a secret secret, the room editor's **Z when near** switch (Off) hides the Z over a
+thing: `"hint": false` in a placed file, or a `hint` property set to false in Tiled.
+
 The game has three effects: **sparkles**, **dust** and **smoke**. They go:
 
 - **In rooms**: the room editor's **Effect** (on the bar under the room) places one that goes
@@ -613,6 +628,7 @@ The game has three effects: **sparkles**, **dust** and **smoke**. They go:
 - [x] Transitions: DELTARUNE's and UNDERTALE's battle starts, warps, and a world's own (19b)
 - [x] The transition maker: layers, keys and curves on a timeline, with a live preview (Create > Transitions, 19c)
 - [x] Effects: battles that flash, shake and slide, sparkles, dust and smoke in rooms, patterns and transitions (19d)
+- [x] Motion everywhere: menus, a gliding heart, messages, screen fades, a Z over what you can talk to, and an Animations switch (19d fix 1)
 - [ ] Cutscenes (19e)
 - [ ] Abilities and magic by race (19f), and the vessel maker (19g)
 - [ ] Parties: player parties, following, and companions (20)

@@ -77,6 +77,7 @@ from settings import load_settings, save_settings, set_setting
 from sprites import SpriteError, SpritePreview, load_look, load_look_file
 import upnp
 from textbox import TextBox
+import ui   # (19d fix 1: ui.ANIMATIONS)
 from ui import (GREY, WHITE, YELLOW, Button, Column, Cycle, KeyRepeat, Label, ListBox, Menu, Panel, Row, Slider, TextBlock,
                 TextField, Toast, Toggle, play_sound, set_sound_player, wrap_text)
 from world_library import (WorldImportError, cleanup_leftovers, content_hash, delete_world,
@@ -168,7 +169,7 @@ battle_screen = CoopBattleScreen(font, small_font, panel, audio, WINDOW_SIZE)   
 duel_screen = DuelScreen(font, small_font, panel, audio, WINDOW_SIZE)   # battles between players: duel.py
 version_label = small_font.render(f"Version {shown_version(GAME_VERSION)}", True, GREY)   # (16b.5)
 dim = pygame.Surface(WINDOW_SIZE)  # darkens the world behind the pause menu
-dim.set_alpha(140)
+dim.set_alpha(140)   # (19d fix 1: DIM_ALPHA; draw_menus fades it with the menus)
 
 
 class Game:
@@ -400,6 +401,66 @@ def open_menu(menu_to_open):
     menu_to_open.open()
 
 
+DIM_ALPHA = 140
+SCREEN_FADE = 0.17            # (19d fix 1) seconds a screen fades into the next
+OWN_TRANSITIONS = ("overworld", "battle", "shop")   # these come and go with transitions of their own (19b)
+screen_change = {"key": None, "fade": None}   # the screen shown last frame; (when, a picture of it) while fading
+
+
+def _screen_key():
+    """Which screen this is: the game's state and, for the editors, whether the editor (or
+    the list it's opened from) shows."""
+    view = {"enemies": lambda: (enemy_editor.visible, enemy_editor.importer.visible),
+            "battles": lambda: battle_editor.visible, "items": lambda: item_editor.visible,
+            "shops": lambda: shop_editor.visible, "patterns": lambda: pattern_editor.visible,
+            "rooms": lambda: room_editor.visible, "transitions": lambda: transition_editor.visible,
+            "library": lambda: library_screen.visible, "lookimport": lambda: look_importer.visible}.get(game.state)
+    try:
+        return game.state, view() if view else None
+    except AttributeError:
+        return game.state, None
+
+
+def watch_screen_change():
+    """(19d fix 1) Moving to another screen (the title to Create's lists, a list to its editor
+    and back): keep a picture of the last frame, which fades out over the new one."""
+    key = _screen_key()
+    old = screen_change["key"]
+    screen_change["key"] = key
+    if old is None or old == key or not ui.ANIMATIONS or game.transition is not None:
+        return
+    if old[0] in OWN_TRANSITIONS or key[0] in OWN_TRANSITIONS:
+        return
+    screen_change["fade"] = (time.perf_counter(), screen.copy())
+
+
+def draw_screen_fade():
+    fade = screen_change["fade"]
+    if fade is None:
+        return
+    left = 1.0 - (time.perf_counter() - fade[0]) / SCREEN_FADE
+    if left <= 0 or not ui.ANIMATIONS:
+        screen_change["fade"] = None
+        return
+    picture = fade[1]
+    picture.set_alpha(round(255 * left))
+    screen.blit(picture, (0, 0))
+
+
+def draw_menus(mouse_pos):
+    """(19d fix 1) Over a world, battle, shop or editor: the dimming and the menus, including
+    one still fading out as it closes (the dimming fades with it)."""
+    shown = max((m.opacity() if hasattr(m, "opacity") else float(m.visible) for m in submenus), default=0.0)
+    if shown <= 0:
+        return
+    dim.set_alpha(round(DIM_ALPHA * shown))
+    screen.blit(dim, (0, 0))
+    for submenu in submenus:
+        submenu.update(mouse_pos)
+    for submenu in submenus:
+        submenu.draw(screen)
+
+
 def close_menu():
     for m in submenus:
         m.close()
@@ -413,9 +474,9 @@ def watch(widget, key):
     return widget
 
 
-def volume_slider(label, key, release_sound=None):
+def volume_slider(label, key, release_sound=None, width=360):
     # Dragging changes the volume live; settings.json is written once, on release
-    return watch(Slider(label, font, settings[key],
+    return watch(Slider(label, font, settings[key], width=width,
                         on_change=lambda value: set_setting(settings, key, value, save=False),
                         on_release=lambda _value: save_settings(settings),
                         release_sound=release_sound), key)
@@ -3184,17 +3245,30 @@ def on_soul_hints_toggled(on):
 
 
 soulstates.SHOW_HINTS = settings["soul_hints"]
+
+
+def on_animations_toggled(on):
+    """(19d fix 1) Menus sliding and fading, the gliding heart, messages, screen fades, text
+    boxes growing, a battle's boxes sliding: off, they all just appear (for anyone sensitive
+    to motion). A battle's hit flashes, shakes and numbers stay."""
+    ui.ANIMATIONS = on
+    set_setting(settings, "animations", on)
+
+
+ui.ANIMATIONS = settings["animations"]
 master_field = TextField(font, 440, 120, placeholder="none (e.g. master.example.com)",
                          on_enter=keep_master_setting)
 master_field.set_text(settings["master_server"])
 settings_menu.add(Label("Settings", font))
-settings_menu.add(volume_slider("Master", "master", release_sound="click"), space_before=8)
-settings_menu.add(volume_slider("Music", "music"))
-settings_menu.add(volume_slider("Sound FX", "sfx", release_sound="click"))
+settings_menu.add(Row([volume_slider("Master", "master", release_sound="click", width=290),   # (19d fix 1: side by side,
+                       volume_slider("Music", "music", width=290),                            # so Settings fits)
+                       volume_slider("Sound FX", "sfx", release_sound="click", width=290)], spacing=36), space_before=8)
 settings_menu.add(Row([watch(Toggle("Mute", font, settings["muted"], on_mute_toggled), "muted"), fullscreen_toggle,
-                       watch(Toggle("SOUL hints", font, settings["soul_hints"], on_soul_hints_toggled), "soul_hints"),
+                       watch(Toggle("Animations", font, settings["animations"], on_animations_toggled), "animations")],
+                      spacing=40), space_before=8)   # (19d fix 1: Animations)
+settings_menu.add(Row([watch(Toggle("SOUL hints", font, settings["soul_hints"], on_soul_hints_toggled), "soul_hints"),
                        watch(Toggle("Coloured numbers", font, settings["colour_numbers"], on_colour_numbers_toggled),
-                             "colour_numbers")], spacing=32), space_before=8)   # (19d: one row, so Settings fits)
+                             "colour_numbers")], spacing=40))
 settings_menu.add(Row([Button("Chat", font, (0, 0), lambda: open_menu(chat_settings_menu)),
                        Button("Your data", font, (0, 0), lambda: open_data_menu()),   # (18a fix 1)
                        Button("Copy my player ID", font, (0, 0), copy_player_id)], spacing=40))
@@ -5882,6 +5956,7 @@ while running:
     if chat.typing and (rules_screen.visible or TextField.focused is not None):
         chat.input.close()   # no chat on the rules screen; a text field was clicked
     chat.update(dt)
+    watch_screen_change()   # (19d fix 1: a quick fade from the screen before)
     if game.state == "overworld":
         paused = any_submenu_open()
         game.play_time += dt
@@ -5900,12 +5975,7 @@ while running:
         if trade_screen.visible:   # (16e: a trade, likewise)
             trade_screen.update(dt)
             trade_screen.draw(screen)
-        if paused:
-            screen.blit(dim, (0, 0))
-            for submenu in submenus:
-                submenu.update(mouse_pos)
-            for submenu in submenus:
-                submenu.draw(screen)
+        draw_menus(mouse_pos)   # (19d fix 1: the dimming and menus, fading out too)
         chat.draw_ui(screen)   # the chat log and the box you type in, over everything
 
     elif game.state == "battle":
@@ -5921,12 +5991,7 @@ while running:
             game.overworld.animate_others(dt)
         game.view.draw(screen)
         chat.draw_battle(screen)   # bubbles, and chat boxes in place of the flavor line
-        if paused:
-            screen.blit(dim, (0, 0))
-            for submenu in submenus:
-                submenu.update(mouse_pos)
-            for submenu in submenus:
-                submenu.draw(screen)
+        draw_menus(mouse_pos)   # (19d fix 1: the dimming and menus, fading out too)
         chat.draw_ui(screen)
         if not paused and game.view is battle_screen:
             battle_screen.draw_ask(screen)   # (16b.5: someone asking to join, over the chat's hint)
@@ -5939,12 +6004,7 @@ while running:
         if game.session is not None:
             game.overworld.animate_others(dt)
         shop_screen.draw(screen)
-        if paused:
-            screen.blit(dim, (0, 0))
-            for submenu in submenus:
-                submenu.update(mouse_pos)
-            for submenu in submenus:
-                submenu.draw(screen)
+        draw_menus(mouse_pos)   # (19d fix 1: the dimming and menus, fading out too)
         chat.draw_ui(screen)
 
     elif game.state in ("patterns", "enemies", "battles", "testfight", "rooms", "liveedit", "items", "shops",
@@ -5960,12 +6020,7 @@ while running:
         if game.state == "enemies" and not (enemy_editor.visible or enemy_editor.importer.visible):
             screen.fill("black")   # (the editor is away: a pattern's "Start from" shows over nothing)
         view.draw(screen)
-        if asking:
-            screen.blit(dim, (0, 0))
-            for submenu in submenus:
-                submenu.update(mouse_pos)
-            for submenu in submenus:
-                submenu.draw(screen)
+        draw_menus(mouse_pos)   # (19d fix 1: the dimming and menus, fading out too)
 
     elif game.state == "menu":
         if any_submenu_open():
@@ -5985,6 +6040,7 @@ while running:
         for submenu in submenus:
             submenu.draw(screen)
 
+    draw_screen_fade()   # (19d fix 1)
     if game.transition is not None:
         game.transition.draw(screen)   # (19b: over everything but the toasts)
     toast.update(dt)

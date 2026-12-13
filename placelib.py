@@ -46,6 +46,9 @@ editor's list call it.
                 the players or "over" them (the default). Up to 16 a room. Tiled can make
                 them too: a point object of class "effect" with the same properties
 
+(19d fix 1) A person, sign, chest, door, enemy or shopkeeper shows a bobbing Z over it when
+you're close; "hint": false hides it (a secret). In Tiled, a "hint" property set to false.
+
 TALK is "talk": {"pages": [...]} or "script": "<one of the world's scripts>":
     a page  {"text": "* Hi!", "face": "pip_happy", "voice": "low",
              "choices": [{"text": "Yes", "go": 2}, {"text": "No"}],
@@ -78,6 +81,7 @@ from tiled import MapObject, ObjectLayer
 FORMAT = 1
 WORLD_FORMAT = 2                 # the manifest's format_version once a world has placed things
 KINDS = ("person", "sign", "chest", "door", "spawn", "trigger", "enemy", "wall", "decoration", "shop", "effect")
+HINT_KINDS = ("person", "sign", "chest", "door", "enemy", "shop")   # (19d fix 1) Z can be pressed on them
 KIND_NAMES = {"person": "Person", "sign": "Sign", "chest": "Chest", "door": "Door", "spawn": "Spawn point",
               "trigger": "Trigger", "enemy": "Enemy", "wall": "Wall", "decoration": "Decoration", "shop": "Shop",
               "effect": "Visual effect"}   # (19d: effect; not a talk's effects)
@@ -236,6 +240,8 @@ def _check_thing(raw, where, problems):
             thing["intro"] = intro[:MAX_TEXT]
     if kind == "decoration" and raw.get("layer") in LAYERS:
         thing["layer"] = raw["layer"]
+    if kind in HINT_KINDS and raw.get("hint") is False:   # (19d fix 1) no bobbing Z over it (a secret)
+        thing["hint"] = False
     if kind == "effect":   # (19d)
         if raw.get("effect") not in ROOM_EFFECTS:
             problems.append(f"{where}: \"effect\" must be one of {', '.join(ROOM_EFFECTS)}")
@@ -963,6 +969,8 @@ def _objects(world, room_id, thing, object_id, talk_for, problems, label, where,
     props = {}
     if thing.get("if"):
         props["if"] = thing["if"]
+    if thing.get("hint") is False:   # (19d fix 1)
+        props["hint"] = False
     rect = lambda cls, p: [MapObject(object_id, f"{source}-{thing['id']}", cls, "rect", x, y, thing["w"], thing["h"], 0,
                                      p, source)]
     feet = lambda oid, p: [_feet_object(oid, name, "", x, y, box, p, source)]
@@ -1064,7 +1072,9 @@ def _objects(world, room_id, thing, object_id, talk_for, problems, label, where,
         closed = {"all": [c for c in (thing.get("if"), "!" + flag) if c]}
         opened = {"all": [c for c in (thing.get("if"), flag) if c]}
         base = dict(sprite=sprite, solid=True, facing="down")
-        closed_props, open_props = dict(base, dialogue=open_script), dict(base, dialogue=empty_script)
+        if thing.get("hint") is False:   # (19d fix 1)
+            base["hint"] = False
+        closed_props, open_props = dict(base, dialogue=open_script, chest="closed"), dict(base, dialogue=empty_script)
         if refill:   # (open while it's "gone", closed once it's back: worlds.Room.active)
             closed_props["again_flag"] = open_props["again_flag"] = flag
             closed_props["again"] = open_props["again"] = refill

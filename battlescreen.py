@@ -41,6 +41,7 @@ from sprites import READY, READY_POSES, placeholder_sheet
 from textbox import HEART, HEART_RED, TextBox
 from transitions import LEFT_EDGE
 from tween import ease, lerp, lerp_colour
+import ui   # (19d fix 1: ui.ANIMATIONS, ui.GLIDE)
 from ui import DISABLED, GREY, WHITE, YELLOW, fit_text
 
 CONFIRM = (pygame.K_z, pygame.K_RETURN, pygame.K_KP_ENTER)
@@ -140,6 +141,8 @@ class BattleScreen:
         self.screen_shake = None  # (when, seconds, pixels)
         self.screen_flash = None  # (when, seconds, colour): an attack's flash
         self.spots = []           # [kind, x, y, when, scale]: an attack's effects
+        self.vanished = set()     # (19d fix 1) foes whose dust or sparkles have played
+        self.tally = None         # (19d fix 1) (when, EXP, money, its name): counting up at a win
         self.last_hp = {id(m): m.hp for m in fight.party}
         self.bars = {}            # id(member) or "tp" -> [shown, lag, wait]
         self.nudges = {}          # command index -> how far up it is
@@ -283,6 +286,7 @@ class BattleScreen:
     def _react(self, foe):
         self.flashes[("foe", foe.index)] = self.time   # (19d: a white flash)
         if foe.gone:
+            self._vanish(foe)
             self.fade.setdefault(foe.index, 1.0)
         else:
             self.hurt[foe.index] = SHAKE_TIME
@@ -392,7 +396,11 @@ class BattleScreen:
                 if outcome == "spared":
                     lines.append("* Everyone was spared.")
                 if state is not None:
+                    before = (state.stats["exp"], state.stats["money"])
                     lines += win(state, exp, money, self.rewards)
+                    got = (state.stats["exp"] - before[0], state.stats["money"] - before[1])
+                    if self.rewards and any(got):   # (19d fix 1) they count up above the box
+                        self.tally = (self.time, got[0], got[1], getattr(state.rules, "money_name", "G"))
                     if self.rewards:
                         lines += give_drops(state, fight.items, fight.drops())
                 else:
@@ -514,10 +522,13 @@ class BattleScreen:
         for member in self.fight.party:
             self._slide(id(member), max(0, member.hp), member.max_hp, dt)
         self._slide("tp", self.fight.tp, TP_MAX, dt)
+        if not ui.ANIMATIONS:   # (19d fix 1) Settings > Animations off: no sliding or nudging
+            self.ui = self.ui_target
+            self.nudges.clear()
         if self.ui != self.ui_target:
             step = dt / UI_TIME
             self.ui = min(self.ui_target, self.ui + step) if self.ui < self.ui_target else max(self.ui_target, self.ui - step)
-        if self.phase == "choose" and self.mode == "commands":
+        if self.phase == "choose" and self.mode == "commands" and ui.ANIMATIONS:
             for i in range(len(self.commands)):
                 target = -NUDGE if i == self.cursor else 0
                 at = self.nudges.get(i, 0.0)
@@ -541,6 +552,17 @@ class BattleScreen:
             elif kind == "effect":
                 self.spots.append([event.get("effect"), event.get("x", 640), event.get("y", 210), self.time,
                                    event.get("scale", effects.SCREEN)])
+
+    def _vanish(self, foe):
+        """(19d fix 1) A foe that's gone: a defeated one bursts into dust, a spared one into
+        sparkles, as it fades away."""
+        if foe.index in self.vanished:
+            return
+        self.vanished.add(foe.index)
+        x, y = self._foe_spot(foe)
+        kind = "sparkles" if foe.spared else "dust"
+        self.spots.append([kind, x, y - 30, self.time, effects.SCREEN])
+        self.spots.append([kind, x + (30 if foe.spared else -24), y - 70, self.time + 0.08, effects.SCREEN])
 
     def _box_target(self):
         """The bullet box's real place and size now, or None (no attack)."""
@@ -569,7 +591,7 @@ class BattleScreen:
         if self.box_anim is None:
             return self._box_target() or pygame.Rect(0, 0, 0, 0)
         when, start, end = self.box_anim
-        k = ease("out", (self.time - when) / BOX_TIME)
+        k = ease("out", (self.time - when) / BOX_TIME) if ui.ANIMATIONS else 1.0
         if k >= 1:
             return end
         return pygame.Rect(round(lerp(start.x, end.x, k)), round(lerp(start.y, end.y, k)),
@@ -754,6 +776,7 @@ class BattleScreen:
                 del self.hurt[index]
         for foe in self.fight.foes:
             if foe.gone:
+                self._vanish(foe)   # (19d fix 1; co-op: gone in the leader's news)
                 self.fade[foe.index] = max(0.0, self.fade.get(foe.index, 1.0) - dt * 1.2)
         phase = self.phase
         if phase == "fight":
@@ -882,10 +905,32 @@ class BattleScreen:
             surface.blit(layer, (0, dy))
         now = self.time
         for kind, x, y, when, scale in self.spots:
-            effects.draw(surface, kind, x, y, now - when, scale=scale)
+            if now >= when:
+                effects.draw(surface, kind, x, y, now - when, scale=scale)
+        if self.tally is not None and phase == "messages":
+            self._draw_tally(surface, dy)
         for number in self.numbers:
             number.draw(surface, self.font, now)
         self._draw_screen_motion(surface)
+
+    TALLY_TIME = 0.8
+
+    def _draw_tally(self, surface, dy):
+        """(19d fix 1) What you won, counting up from 0 just above the text box."""
+        when, exp, money, name = self.tally
+        k = 1.0 if not ui.ANIMATIONS else ease("out", min(1.0, max(0.0, (self.time - when) / self.TALLY_TIME)))
+        parts = [f"+{round(exp * k)} EXP"] if exp else []
+        if money:
+            parts.append(f"+{round(money * k)} {name}")
+        image = self.font.render("   ".join(parts), True, YELLOW)
+        pop = 1.0 if k >= 1 or not ui.ANIMATIONS else 0.0
+        box = self.box.rect
+        x = box.right - 20 - image.get_width()
+        y = box.top - 8 - image.get_height() + dy - round(6 * (1 - min(1.0, (self.time - when) / 0.15)))
+        backing = pygame.Rect(x - 12, y - 4, image.get_width() + 24, image.get_height() + 8)
+        surface.fill((0, 0, 0), backing)
+        pygame.draw.rect(surface, WHITE if pop else GREY, backing, width=2)
+        surface.blit(image, (x, y))
 
     def _draw_screen_motion(self, surface):
         """(19d) An attack's flash over everything, and the whole screen shaking."""
@@ -1181,8 +1226,8 @@ class BattleScreen:
             if detail:
                 d = self.small.render(detail, True, GREY if enabled else DISABLED)
                 surface.blit(d, (x + (col_w - 40 if columns == 2 else 400) - d.get_width(), y + 6))
-            if i == self.cursor:
-                _heart(surface, x - 34, y + 8)
+            if i == self.cursor:   # (19d fix 1: it glides from one to the next)
+                _heart(surface, *ui.GLIDE.at((id(self), "list", self.mode), x - 34, y + 8))
         if self.mode in ("enemy", "act_enemy", "spare_target", "spell_enemy"):
             for i, foe in enumerate(self.fight.foes_left[:len(options)]):
                 y = rect.y + 26 + i * (self.font.get_height() + 6)
@@ -1205,8 +1250,8 @@ class BattleScreen:
             pygame.draw.rect(surface, color, rect, width=3 if selected else 2)
             label = self.font.render(name, True, color)
             surface.blit(label, label.get_rect(center=(rect.centerx + (8 if selected else 0), rect.centery)))
-            if selected:
-                _heart(surface, rect.x + 10, rect.centery - 7)
+            if selected:   # (19d fix 1: it glides from button to button)
+                _heart(surface, *ui.GLIDE.at((id(self), "commands"), rect.x + 10, rect.centery - 7))
 
     def _draw_bar(self, surface):
         rect = self.box.bottom_rect
@@ -1285,7 +1330,7 @@ class BattleScreen:
                 rect = text.get_rect(center=(self.size[0] // 2 + (i * 2 - 1) * 200, 460))
                 surface.blit(text, rect)
                 if selected:
-                    _heart(surface, rect.x - 32, rect.centery - 7)
+                    _heart(surface, *ui.GLIDE.at((id(self), "gameover"), rect.x - 32, rect.centery - 7))
 
 
 def _arc(home, p):

@@ -16,6 +16,7 @@ import pygame
 
 from gamestate import MAX_ITEM_COUNT
 from shopscreen import BACK, CONFIRM, DOWN, GREEN, LEFT_KEYS, RIGHT_KEYS, UP, _arrow, _heart
+import ui   # (19d fix 1: ui.GLIDE)
 from ui import DISABLED, GREY, WHITE, YELLOW, fit_text, play_sound, wrap_text
 
 MAX_LINES = 12              # different things on each side (trades.py checks it too)
@@ -457,7 +458,7 @@ class TradeScreen:
             y = BAG.y + 66 + r * ROW_H
             surface.blit(self.font.render(fit_text(self.font, label, BAG.width - 140), True, color), (BAG.x + 70, y))
             if selected and self.mode == "bag":
-                _heart(surface, BAG.x + 34, y + 8)
+                _heart(surface, *ui.GLIDE.at((id(self), "bag"), BAG.x + 34, y + 8))
             self.hot.append((pygame.Rect(BAG.x + 30, y - 4, BAG.width - 60, ROW_H), "bag", index,
                              lambda: self._pick() if self.mode == "bag" else None))
         if self.top > 0:
@@ -494,7 +495,7 @@ class TradeScreen:
             surface.blit(self.font.render(fit_text(self.font, rows[index][1], BAG.width - 140), True,
                                           YELLOW if selected else WHITE), (BAG.x + 70, y))
             if selected:
-                _heart(surface, BAG.x + 34, y + 8)
+                _heart(surface, *ui.GLIDE.at((id(self), "bag"), BAG.x + 34, y + 8))
             self.hot.append((pygame.Rect(BAG.x + 30, y - 4, BAG.width - 60, ROW_H), "take", index,
                              lambda: self._pick() if self.mode == "take" else None))
         if self.top > 0:
@@ -510,7 +511,7 @@ class TradeScreen:
             y = MENU.y + 26 + i * 44
             surface.blit(self.font.render(self._choice_label(choice), True, color), (MENU.x + 70, y))
             if selected:
-                _heart(surface, MENU.x + 34, y + 8)
+                _heart(surface, *ui.GLIDE.at((id(self), "menu"), MENU.x + 34, y + 8))
             self.hot.append((pygame.Rect(MENU.x + 30, y - 4, MENU.width - 60, 44), "menu", i,
                              lambda i=i: self._click_menu(i)))
         money = self.small.render("Money off" if self.money_off else self._money(self.state.stat("money")), True, WHITE)
