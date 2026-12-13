@@ -772,6 +772,7 @@ class Room:
         self.spawns, self.warps, self.objects = {}, [], []
         self.talkables = []                        # objects with "text" or "dialogue"
         self.npcs = []                             # (object, sprite Surface) to draw
+        self.effects = []                          # (19d) (object, effect, layer): effects going on here
         self.triggers = []
         self.conditions = {}                       # id(object) -> its compiled "if"
         self.problems = []                         # for World.check()
@@ -841,6 +842,15 @@ class Room:
                 print(f"[world] {label}: warps need string properties 'room' and 'spawn'; skipped")
             else:
                 self.warps.append(Warp(obj.name or str(obj.id), _rect(obj), room, spawn, obj))
+        elif cls == "effect":   # (19d) one of the game's effects, at a point, while you're here
+            effect, placed = obj.properties.get("effect"), _placed()
+            if effect not in placed.ROOM_EFFECTS:
+                self.problems.append(f"{label}: \"effect\" must be one of {', '.join(placed.ROOM_EFFECTS)}")
+            elif len(self.effects) >= placed.MAX_ROOM_EFFECTS:
+                self.problems.append(f"{label}: a room has at most {placed.MAX_ROOM_EFFECTS} effects; it's left out")
+            else:
+                layer_name = "under" if obj.properties.get("layer") == "under" else "over"
+                self.effects.append((obj, effect, layer_name))
         elif cls == "trigger":
             script = obj.properties.get("script")
             if obj.shape != "rect" or obj.rotation or obj.width <= 0 or obj.height <= 0:

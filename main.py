@@ -27,6 +27,7 @@ from characters import (MAX_BIO, MAX_CHARACTERS, MAX_NAME, OWN, CharacterImportE
                         delete_character, list_characters, mark_played, new_character,
                         save_character, DEFAULT_SPRITE, DEFAULT_VOICE)
 from battle import SPELLS, BattleDef, BattleError, Fight, Member
+import battlescreen   # (19d: COLOUR_NUMBERS, a Settings switch)
 from coop import ASK_TIME as JOIN_ASK_TIME, Coop, CoopBattleScreen, joiner_stats
 from duel import Duel, DuelScreen, side_from
 from patterns import PatternBook
@@ -738,9 +739,12 @@ def battle_intro(transition, overworld, begin, walked_into=True, then=None):
     if transition is not None and transition.special:
         stage, overworld.hidden = battle_stage(battle_screen, overworld, walked_into=walked_into)
     game.battle_starting = True
+    if transition is not None:
+        battle_screen.hold_ui()   # (19d: the party's boxes and the buttons slide up once it's over)
 
     def ended():
         overworld.hidden.clear()
+        battle_screen.show_ui()
         if then is not None:
             then()
     play_transition(transition, begin, on_end=ended, stage=stage)
@@ -909,8 +913,9 @@ def ask_to_join(player_id, battle_id, name=None, asked=False):
             on_yes=lambda: ask_to_join(player_id, battle_id, name, asked=True))
         return True
     state = overworld.state
-    session.send_coop("join", **{"with": player_id, "battle": battle_id,
-                                 "me": joiner_stats(state, game.character.name, game.character.spells)})
+    me = joiner_stats(state, game.character.name, game.character.spells)
+    me["soul"] = soulstates.clean(soul_now())   # (19d: older games ignore it)
+    session.send_coop("join", **{"with": player_id, "battle": battle_id, "me": me})
     toast.show(f"Asking {name} to let you in...")
     toast.time_left = JOIN_ASK_TIME   # (their answer, or "didn't answer", replaces it)
     return True
@@ -1231,6 +1236,12 @@ def respawn():
     toast.show("Back to your last save.")
 
 
+def pause():
+    """(19d) Escape in the game: the pause menu slides in."""
+    pause_menu.slide_next = True
+    open_menu(pause_menu)
+
+
 def handle_battle_event(evt):
     if chat.handle_event(evt, can_open=TextField.focused is None and not rules_screen.visible):
         return
@@ -1238,7 +1249,7 @@ def handle_battle_event(evt):
         if any_submenu_open():
             go_back()
         else:
-            open_menu(pause_menu)
+            pause()
         play_sound("click")
         return
     if any_submenu_open():
@@ -3157,6 +3168,15 @@ def keep_master_setting():
 fullscreen_toggle = watch(Toggle("Fullscreen", font, settings["fullscreen"], on_fullscreen_toggled), "fullscreen")
 
 
+def on_colour_numbers_toggled(on):
+    """(19d) Damage numbers in the attacker's SOUL colour (white when off)."""
+    battlescreen.COLOUR_NUMBERS = on
+    set_setting(settings, "colour_numbers", on)
+
+
+battlescreen.COLOUR_NUMBERS = settings["colour_numbers"]
+
+
 def on_soul_hints_toggled(on):
     """(19a) The line above the bullet box saying what a SOUL state does."""
     soulstates.SHOW_HINTS = on
@@ -3172,8 +3192,9 @@ settings_menu.add(volume_slider("Master", "master", release_sound="click"), spac
 settings_menu.add(volume_slider("Music", "music"))
 settings_menu.add(volume_slider("Sound FX", "sfx", release_sound="click"))
 settings_menu.add(Row([watch(Toggle("Mute", font, settings["muted"], on_mute_toggled), "muted"), fullscreen_toggle,
-                       watch(Toggle("SOUL hints", font, settings["soul_hints"], on_soul_hints_toggled), "soul_hints")],
-                      spacing=40), space_before=8)
+                       watch(Toggle("SOUL hints", font, settings["soul_hints"], on_soul_hints_toggled), "soul_hints"),
+                       watch(Toggle("Coloured numbers", font, settings["colour_numbers"], on_colour_numbers_toggled),
+                             "colour_numbers")], spacing=32), space_before=8)   # (19d: one row, so Settings fits)
 settings_menu.add(Row([Button("Chat", font, (0, 0), lambda: open_menu(chat_settings_menu)),
                        Button("Your data", font, (0, 0), lambda: open_data_menu()),   # (18a fix 1)
                        Button("Copy my player ID", font, (0, 0), copy_player_id)], spacing=40))
@@ -5094,7 +5115,7 @@ def handle_shop_event(evt):
         if any_submenu_open():
             go_back()
         else:
-            open_menu(pause_menu)
+            pause()
         play_sound("click")
         return
     if any_submenu_open():
@@ -5699,7 +5720,7 @@ def handle_overworld_event(evt):
         elif game.walk_test:
             end_walk()   # (16c: back to the room editor)
         else:
-            open_menu(pause_menu)
+            pause()
         play_sound("click")
         return
 

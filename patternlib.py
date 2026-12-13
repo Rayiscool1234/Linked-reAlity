@@ -249,6 +249,28 @@ def clean(data, images=True):
             spawner[key] = value
         spawners.append(spawner)
     out["spawners"] = spawners
+    effects = clean_effects(data.get("effects"))   # (19d)
+    if effects:
+        out["effects"] = effects
+    return out
+
+
+EFFECT_KEYS = {"shake": ("strength", "time"), "flash": ("color", "time"), "effect": ("effect", "x", "y")}
+EFFECT_DEFAULTS = {"strength": 6, "time": None, "color": "white", "x": 0.5, "y": 0.5}
+
+
+def clean_effects(raw):
+    """(19d) A pattern's effects to save: in time order, only what each kind uses."""
+    out = []
+    for item in raw if isinstance(raw, list) else []:
+        if not isinstance(item, dict) or item.get("do") not in EFFECT_KEYS or not isinstance(item.get("at"), (int, float)):
+            continue
+        event = {"at": _tidy(float(item["at"])), "do": item["do"]}
+        for key in EFFECT_KEYS[item["do"]]:
+            if key in item and item[key] is not None and (key == "effect" or _tidy(item[key]) != EFFECT_DEFAULTS.get(key)):
+                event[key] = _tidy(item[key])
+        out.append(event)
+    out.sort(key=lambda e: e["at"])
     return out
 
 

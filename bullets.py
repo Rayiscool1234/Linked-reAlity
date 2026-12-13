@@ -173,6 +173,27 @@ class Wave:
         self.ghost = False  # the pattern editor's preview: bullets pass through the soul
         self.runs = [_Run(self, pattern, spawner, max(0.3, min(4.0, float(strength))), source)
                      for pattern, strength, source in attacks for spawner in pattern.spawners]
+        # (19d) the attacks' shakes, flashes and effects, in time order (take_events() hands them out)
+        self.events = sorted((dict(event) for pattern, _s, _src in attacks for event in getattr(pattern, "effects", [])),
+                             key=lambda e: e["at"])
+        for event in self.events:
+            if event["do"] == "effect":   # (where on screen: across and down the box)
+                event["x"] = left + width * event["x"]
+                event["y"] = top + height * event["y"]
+        self.told = 0
+
+    def take_events(self):
+        """(19d) The shakes, flashes and effects whose time has come since the last call."""
+        out = []
+        while self.told < len(self.events) and self.events[self.told]["at"] <= self.time + 1e-9:
+            out.append(self.events[self.told])
+            self.told += 1
+        return out
+
+    def events_at(self, t, within):
+        """(19d) The events that happened in the `within` seconds up to t (the pattern editor
+        shows them while scrubbing)."""
+        return [e for e in self.events if t - within <= e["at"] <= t + 1e-9]
 
     @property
     def done(self):

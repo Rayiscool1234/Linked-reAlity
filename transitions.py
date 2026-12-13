@@ -44,6 +44,10 @@ LAYER: {"kind": KIND, ...its own settings..., "keys": [KEY, ...]} (up to 64 keys
   "soul"     (battles only) your SOUL, in your colour: on you in the room at move 0, at its
              "to" at move 1: "fight" (the FIGHT button, the default), "box" (the middle of
              the battle box) or "center" (the middle of the screen)
+  "effect"   (19d) one of the game's effects (effects.py): "effect": "sparkles", "dust" or
+             "smoke", at x, y, "scale" times its usual size. It starts at its first key; if
+             its last key is later than one burst lasts, it keeps going until then
+The party leaves afterimages behind as it moves (19d).
 
 KEY: {"at": seconds, "ease": how it gets here from the key before (tween.CURVES; default
 "linear"), "steps": hops for "steps", and any of these values}:
@@ -72,6 +76,7 @@ from pathlib import Path
 
 import pygame
 
+import effects   # (19d)
 import tween
 from paths import ASSETS_DIR
 
@@ -80,7 +85,7 @@ FORMAT = 1
 MOMENTS = ("warp", "battle_start", "battle_end", "join")
 MOMENT_NAMES = {"warp": "Warps", "battle_start": "Battle start", "battle_end": "Battle end", "join": "Joining the world"}
 DEFAULTS = {"warp": "fade", "battle_start": "deltarune_start", "battle_end": "deltarune_end", "join": "fade"}
-KINDS = ("shape", "picture", "screen", "party", "enemies", "soul")
+KINDS = ("shape", "picture", "screen", "party", "enemies", "soul", "effect")   # (19d: effect)
 SPECIAL = ("party", "enemies", "soul")      # only drawn in a battle's transitions
 SHAPES = ("full", "rect", "circle", "stripes", "diamonds")
 DIRS = ("left", "right", "up", "down")
@@ -99,6 +104,7 @@ MAX_JSON_BYTES = 256 * 1024
 MAX_PICTURE_BYTES = 4 * 1024 * 1024
 MAX_PICTURE_SIDE = 2048
 LEFT_EDGE = -120            # where party members who aren't in the room start from
+AFTERIMAGES = ((0.12, 0.12), (0.08, 0.22), (0.04, 0.35))   # (19d) (seconds behind, how solid)
 CENTER = (640, 360)
 
 _ID = re.compile(r"[A-Za-z0-9_-]{1,64}")
@@ -123,6 +129,10 @@ class Layer:
     jump: float = 0.0
     stagger: float = 0.0
     to: str = "fight"
+    effect: str = "sparkles"            # (19d) an effect layer's effect
+    starts: float = 0.0                 # its first key and its last
+    ends: float = 0.0
+    seed: int = 0
 
     def value(self, name, t):
         """A value at t seconds (see the module's doc)."""
@@ -214,6 +224,8 @@ def parse(data, name, folder=None, builtin=False):
     layers, pictures = [], set()
     for i, raw in enumerate(raw_layers[:MAX_LAYERS]):
         layer = _layer(raw, f"{where}: layer {i + 1}", length, folder, problems)
+        if layer is not None:
+            layer.seed = i   # (19d: two effect layers don't look the same)
         if layer is None:
             continue
         if layer.kind == "picture":
@@ -273,6 +285,11 @@ def _layer(raw, where, length, folder, problems):
         layer.stagger = max(0.0, min(1.0, _number(raw.get("stagger"), 0.0)))
     elif kind == "soul":
         layer.to = raw.get("to") if raw.get("to") in TARGETS else "fight"
+    elif kind == "effect":   # (19d)
+        if raw.get("effect") not in effects.EFFECTS:
+            problems.append(f"{where}: \"effect\" must be one of {', '.join(effects.EFFECTS)}; it's left out")
+            return None
+        layer.effect = raw["effect"]
     keys = raw.get("keys", [])
     if not isinstance(keys, list):
         problems.append(f"{where}: \"keys\" must be a list")
@@ -287,6 +304,8 @@ def _layer(raw, where, length, folder, problems):
             continue
         found.append((max(0.0, min(length, at)), raw_key))
     found.sort(key=lambda k: k[0])   # (stable: keys at the same time stay in their order)
+    if found:   # (19d: an effect plays from its first key to its last)
+        layer.starts, layer.ends = found[0][0], found[-1][0]
     for at, raw_key in found:
         curve = raw_key.get("ease", "linear")
         if curve not in tween.CURVES:
@@ -622,7 +641,23 @@ class Run:
         for i, piece in enumerate(self.stage.party):
             t = self.time - i * layer.stagger
             start = piece.start if piece.start is not None else (LEFT_EDGE, piece.to[1])
-            self._piece(surface, piece, start, layer.value("move", t), layer.value("alpha", t), layer.jump)
+            move, alpha = layer.value("move", t), layer.value("alpha", t)
+            for lag, strength in AFTERIMAGES:   # (19d) where they just were, fading
+                before = layer.value("move", t - lag)
+                if abs(before - move) > 0.02:
+                    self._piece(surface, piece, start, before, alpha * strength, layer.jump)
+            self._piece(surface, piece, start, move, alpha, layer.jump)
+
+    def _draw_effect(self, surface, layer, v):
+        """(19d) One of the game's effects, from its first key (for as long as its keys go on)."""
+        t = self.time - layer.starts
+        if t < 0:
+            return
+        loop = layer.ends - layer.starts > effects.LENGTH[layer.effect]
+        if (loop and self.time > layer.ends) or (not loop and effects.done(layer.effect, t)):
+            return
+        effects.draw(surface, layer.effect, v["x"], v["y"], t, loop=loop, scale=effects.SCREEN * v["scale"],
+                     alpha=v["alpha"], seed=layer.seed)
 
     def _draw_enemies(self, surface, layer, v):
         for i, piece in enumerate(self.stage.foes):

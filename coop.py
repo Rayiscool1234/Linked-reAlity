@@ -382,7 +382,8 @@ class CoopBattleScreen(BattleScreen):
             effects = [[pid, [[kind, value] for kind, value in done]] for pid, done in self.fight.remote_effects]
             self.fight.remote_effects = []
             self._send("resolve", lines=lines, bars=bars, used=used, effects=effects,
-                       poses=self.resolved_poses)   # (17c: older games ignore it)
+                       poses=self.resolved_poses,   # (17c: older games ignore it)
+                       hits=getattr(self, "spell_hits", []))   # (19d) spells' damage, for the numbers
         super()._after_resolve(lines)
 
     # --- Leader: the FIGHT bars, then the enemies ---
@@ -661,6 +662,12 @@ class CoopBattleScreen(BattleScreen):
             if isinstance(entry, list) and len(entry) == 2 and type(entry[0]) is int \
                     and 0 <= entry[0] < len(self.fight.party) and entry[1] in RESOLVED_POSES:
                 self.set_pose(self.fight.party[entry[0]], entry[1])
+        for entry in _list(data.get("hits"))[:8]:   # (19d) spells' damage: the numbers, the flash
+            if isinstance(entry, list) and len(entry) == 3 and all(type(v) is int for v in entry) \
+                    and 0 <= entry[0] < len(self.fight.party) and 0 <= entry[1] < len(self.fight.foes) and entry[2] > 0:
+                foe = self.fight.foes[entry[1]]
+                self.number_on_foe(foe, entry[2], self.fight.party[entry[0]])
+                self._react(foe)
         for entry in _list(data.get("effects")):   # (16a) your ACT's flags and items, in your game
             if isinstance(entry, list) and len(entry) == 2 and entry[0] == self.coop.you:
                 for effect in _list(entry[1])[:4]:
@@ -698,13 +705,13 @@ class CoopBattleScreen(BattleScreen):
         if type(foe_index) is not int or not 0 <= foe_index < len(self.fight.foes):
             return
         foe = self.fight.foes[foe_index]
-        x, y = self._foe_spot(foe)
+        striker = self.fight.party[member] if type(member) is int and 0 <= member < len(self.fight.party) else None
         if type(damage) is int and damage > 0:
-            self.popups.append([str(damage), x, y - 60, (255, 70, 70), 1.0])
+            self.number_on_foe(foe, damage, striker)   # (19d: in the striker's SOUL colour)
             self._react(foe)
             self._foe_sound(foe, "defeated" if foe.defeated and foe.enemy.sounds.get("defeated") else "hurt")
         else:
-            self.popups.append(["MISS", x, y - 60, GREY, 1.0])
+            self.number_on_foe(foe, "MISS", striker)
         line = data.get("line")
         if isinstance(line, str) and line and self.phase == "wait":
             self._messages([line], self._back_to_wait)
@@ -763,6 +770,8 @@ class CoopBattleScreen(BattleScreen):
             member.spells = [s for s in _list(data.get("spells")) if s in SPELLS]
             member.defending = data.get("defending") is True
             member.left = data.get("left") is True
+            if player and isinstance(data.get("soul"), str):   # (19d) their SOUL colour: their hits' numbers
+                member.soul = soulstates.clean(data["soul"])
             party.append(member)
         self.fight.party = party
         for foe, data in zip(self.fight.foes, _list(state.get("foes"))):
@@ -861,7 +870,7 @@ class CoopBattleScreen(BattleScreen):
         if not self.active or self.role is None:
             return
         if self.phase in ("wait", "joining", "remote_bar", "wait_ready", "resolving"):
-            rect = self.box.bottom_rect
+            rect = self.box.bottom_rect.move(0, self._ui_dy())   # (19d: it slides with the rest)
             surface.blit(self.menu_back, rect)
             text = self.wait_text or "* Waiting for the others..."
             if self.phase == "wait" and self.role == "leader":
@@ -918,7 +927,7 @@ class CoopBattleScreen(BattleScreen):
         if self.wave is not None:
             super()._draw_bullets(surface, soul=False)
         elif self.box_rect is not None:
-            left, top, width, height = self.box_rect
+            left, top, width, height = self._drawn_box()   # (19d)
             pygame.draw.rect(surface, (0, 0, 0), (left, top, width, height))
             pygame.draw.rect(surface, DISABLED, (left - 4, top - 4, width + 8, height + 8), width=4)
             label = self.small.render("You're knocked down. The others are dodging.", True, GREY)
@@ -972,7 +981,8 @@ def snapshot(fight):
             "tp": fight.tp, "turn": fight.turn,
             "party": [{"pid": m.pid, "name": m.name, "hp": m.hp, "max_hp": m.max_hp, "at": m.at, "df": m.df,
                        "lv": m.lv, "spells": list(m.spells), "player": m.player, "rogue": m.rogue,
-                       "sprite": m.sprite, "defending": m.defending, "left": m.left} for m in fight.party],
+                       "sprite": m.sprite, "defending": m.defending, "left": m.left,
+                       "soul": getattr(m, "soul", None) if m.player else None} for m in fight.party],   # (19d)
             "foes": [{"hp": f.hp, "mercy": f.mercy, "spared": f.spared, "defeated": f.defeated} for f in fight.foes]}
 
 
@@ -1053,8 +1063,11 @@ def _joiner(pid, me):
     if not (0 < max_hp <= 999_999 and -999_999 <= at <= 999_999 and -999_999 <= df <= 999_999):
         return None
     spells = [s for s in _list(me.get("spells")) if s in SPELLS][:4]
-    return Member(name, max(1, min(hp, max_hp)), max_hp, at, df, spells, player=True, lv=max(1, lv),
-                  pid=pid, remote=True)
+    member = Member(name, max(1, min(hp, max_hp)), max_hp, at, df, spells, player=True, lv=max(1, lv),
+                    pid=pid, remote=True)
+    if isinstance(me.get("soul"), str):   # (19d) their SOUL colour (older games don't send it)
+        member.soul = soulstates.clean(me["soul"])
+    return member
 
 
 def _names(names):

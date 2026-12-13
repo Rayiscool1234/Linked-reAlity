@@ -14,6 +14,18 @@ back. Rogue allies act on their own. Then the actions happen: their lines, then 
 FIGHT's timing bar (press Z as the line crosses the mark). The enemies say something,
 chat shows a warning, and their attack starts: move the red soul with the arrow keys;
 passing close to bullets fills TP.
+
+(19d) Motion: a hit enemy flashes white and shakes, and its damage number pops out in the
+SOUL colour of whoever hit it (COLOUR_NUMBERS, a Settings switch: white when it's off, or
+for a hit that isn't from a player). Anyone on your side whose HP changes gets a number too
+(red down, green up), and a hit flashes them and shakes their HP box; a hit on you of a
+quarter of your max HP or more shakes the screen (only yours, in co-op). HP and TP bars slide
+to their new values with a lighter strip for what was lost that catches up a moment later,
+and the numbers count along; the TP a spell would cost blinks while it's picked. The bullet
+box grows or shrinks to each attack's size. The picked button nudges up. An attack's own
+shakes, flashes and effects (patterns.py) play at their times. The party's boxes, the
+buttons and the bottom panel slide up from below once the intro is over (hold_ui() while a
+transition plays, show_ui() after it), and down again as the battle ends.
 """
 import math
 import random
@@ -21,13 +33,14 @@ import random
 import pygame
 
 from battle import SPELLS, TP_MAX, give_drops, lose, win
+import effects   # (19d)
 import souldraw   # (19a)
 import soulstates
 from bullets import Wave
 from sprites import READY, READY_POSES, placeholder_sheet
 from textbox import HEART, HEART_RED, TextBox
 from transitions import LEFT_EDGE
-from tween import ease, lerp
+from tween import ease, lerp, lerp_colour
 from ui import DISABLED, GREY, WHITE, YELLOW, fit_text
 
 CONFIRM = (pygame.K_z, pygame.K_RETURN, pygame.K_KP_ENTER)
@@ -56,6 +69,23 @@ MIN_POSE = 0.3
 ARRIVE_TIME = 0.45                  # (19b) a player let into a co-op battle jumps in from the left
 ARRIVE_JUMP = 60
 COMMAND_W, COMMAND_GAP, COMMAND_Y = 168, 14, 442
+# (19d) Motion
+COLOUR_NUMBERS = True               # Settings: damage numbers in the attacker's SOUL colour (white when off)
+FLASH_TIME = 0.28                   # a hit flashes white this long
+SHAKE_TIME, FOE_SHAKE = 0.6, 6      # a hit enemy shakes side to side
+BOX_SHAKE = (0.3, 5)                # an HP box when its owner is hit: seconds, pixels
+BIG_HIT = 0.25                      # a hit of this much of your max HP shakes the screen
+SCREEN_SHAKE = (0.35, 8)
+LAG_WAIT = 0.35                     # the lighter strip waits this long before catching up
+LAG_COLOUR = (255, 250, 190)        # what was just lost, on the HP bar
+TP_LAG_COLOUR = (255, 220, 160)
+BOX_TIME = 0.2                      # the bullet box growing or shrinking to its size
+NUDGE, NUDGE_SPEED = 6, 90          # the picked button rises this many pixels (this fast)
+UI_TIME = 0.33                      # the party's boxes and the buttons sliding up or down
+UI_DROP = 340                       # how far below they start
+TP_SLIDE = 110                      # the TP bar slides in from the left
+HEAL = (110, 255, 110)
+PARTY_RED = (255, 80, 80)
 
 
 class BattleScreen:
@@ -64,6 +94,7 @@ class BattleScreen:
         self.audio = audio
         self.size = screen_size
         self.box = TextBox(font, panel, screen_size)      # the lines along the bottom
+        self.box.grow = False   # (19d: it's part of the battle's panel, not a box that opens)
         self.menu_back = panel.build(self.box.bottom_rect.size)
         self.active = False
         self.fight = None
@@ -89,7 +120,6 @@ class BattleScreen:
         self.background = background
         self.active = True
         self.time = 0.0
-        self.popups = []          # [text, x, y, colour, seconds left]
         self.hurt = {}            # foe index -> seconds of the hurt pose left
         self.poses = {}           # (17c) id(member) -> (battle pose, started, until or None while held)
         self.resolved_poses = []  # (17c) [[party index, pose]] the last resolve set (co-op sends them)
@@ -103,6 +133,23 @@ class BattleScreen:
         self.outcome = None
         self.arrived = {id(m) for m in fight.party}   # (19b) who has been here: anyone new jumps in
         self.arrivals = {}        # (19b) id(member) -> when they started jumping in
+        # (19d) Motion
+        self.numbers = []         # effects.Number: damage and healing popping out
+        self.flashes = {}         # ("foe", index) or ("member", id) -> when it was hit
+        self.box_shakes = {}      # id(member) -> when their HP box started shaking
+        self.screen_shake = None  # (when, seconds, pixels)
+        self.screen_flash = None  # (when, seconds, colour): an attack's flash
+        self.spots = []           # [kind, x, y, when, scale]: an attack's effects
+        self.last_hp = {id(m): m.hp for m in fight.party}
+        self.bars = {}            # id(member) or "tp" -> [shown, lag, wait]
+        self.nudges = {}          # command index -> how far up it is
+        self.box_anim = None      # (when, from rect, to rect)
+        self.last_box = None
+        self.ui, self.ui_target = 0.0, 1.0   # the party's boxes and buttons: 0 below the screen, 1 up
+        self.leaving = None       # (outcome's choice) while they slide away at the end
+        you = self._you()
+        if you is not None:
+            you.soul = self.soul_fill   # (co-op tells the others, for the colour of your hits)
         for member in fight.party:
             self.set_pose(member, "intro")
         intro = fight.battle.intro or next((f.enemy.intro for f in fight.foes if f.enemy.intro), "") \
@@ -183,6 +230,7 @@ class BattleScreen:
             lines.append("* You tried to run... but couldn't get away!")
         self.fighters = []
         self.resolved_poses = []
+        self.spell_hits = []   # (19d) [party index, foe index, damage]: co-op shows the others
         for index, member in enumerate(fight.party):
             if member.down:
                 continue
@@ -209,9 +257,13 @@ class BattleScreen:
             elif kind == "spell":
                 spell_id, target = plan[1], plan[2]
                 if fight.can_cast(member, spell_id, self.allowed) and not getattr(target, "gone", False):
+                    before = getattr(target, "hp", None)
                     lines += fight.cast(member, spell_id, target)
                     if SPELLS[spell_id].kind != "heal":
                         self._react(target)
+                        if before is not None and target.hp < before:   # (19d)
+                            self.number_on_foe(target, before - target.hp, member)
+                            self.spell_hits.append([index, target.index, before - target.hp])
                 else:
                     lines.append(f"* {member.name} couldn't cast it.")
             elif kind == "item":
@@ -229,10 +281,11 @@ class BattleScreen:
         self._messages(lines, self._start_fights)
 
     def _react(self, foe):
+        self.flashes[("foe", foe.index)] = self.time   # (19d: a white flash)
         if foe.gone:
             self.fade.setdefault(foe.index, 1.0)
         else:
-            self.hurt[foe.index] = 0.6
+            self.hurt[foe.index] = SHAKE_TIME
 
     def _start_fights(self):
         if self._check_end():
@@ -257,12 +310,11 @@ class BattleScreen:
         fight, foe = self.fight, self.target
         self.set_pose(self.striker, "fight")
         damage = fight.fight_damage(self.striker, foe, accuracy)
-        x, y = self._foe_spot(foe)
         if damage <= 0:
-            self.popups.append(["MISS", x, y - 60, GREY, 1.0])
+            self.number_on_foe(foe, "MISS", None)
             line = None
         else:
-            self.popups.append([str(damage), x, y - 60, RED, 1.0])
+            self.number_on_foe(foe, damage, self.striker)
             line = fight.strike(foe, damage)
             self._react(foe)
             self._foe_sound(foe, "defeated" if foe.defeated and foe.enemy.sounds.get("defeated") else "hurt")
@@ -353,10 +405,175 @@ class BattleScreen:
         return next((m for m in self.fight.party if m.player and not m.remote), None)
 
     def _finish(self, choice):
+        """Over: the party's boxes slide away first (19d; not after a Game Over)."""
+        if choice is None and self.ui > 0 and self.phase not in ("shatter", "gameover"):
+            self.phase = "leaving"
+            self.leaving = choice
+            self.ui_target = 0.0
+            self.box.close()
+            return
+        self._finish_now(choice)
+
+    def _finish_now(self, choice):
         self.active = False
         self.phase = "done"
         if self.on_end:
             self.on_end(self.outcome, choice)
+
+    # --- (19d) Motion ---
+
+    def hold_ui(self):
+        """Keep the party's boxes and the buttons below the screen (while the intro plays)."""
+        self.ui, self.ui_target = 0.0, 0.0
+
+    def show_ui(self, at_once=False):
+        """Slide them up (the intro is over), or put them up at once."""
+        self.ui_target = 1.0
+        if at_once:
+            self.ui = 1.0
+
+    def _ui_dy(self):
+        """How far below their places the party's boxes, buttons and bottom panel are now."""
+        if self.ui >= 1:
+            return 0
+        return round(UI_DROP * (1 - ease("out", self.ui)))
+
+    def _member_soul(self, member):
+        """The SOUL colour of someone on your side (yours, or another player's in co-op), or None."""
+        if member is None or not member.player:
+            return None
+        if member is self._you():
+            return self.soul_fill
+        return getattr(member, "soul", None)
+
+    def _hit_colour(self, member):
+        soul = self._member_soul(member)
+        if not COLOUR_NUMBERS or soul is None:
+            return WHITE
+        return lerp_colour(soulstates.rgb(soul), WHITE, 0.25)   # (a little lighter, so dark ones read on black)
+
+    def number_on_foe(self, foe, amount, attacker):
+        """A number popping out of an enemy: damage in the attacker's colour, or MISS."""
+        x, y = self._foe_spot(foe)
+        y = self._free_y(x - 30, y - 50)
+        if amount == "MISS":
+            self.numbers.append(effects.Number("MISS", GREY, x - 30, y, self.time))
+            return
+        self.numbers.append(effects.Number(str(amount), self._hit_colour(attacker), x - 30, y, self.time))
+
+    def _free_y(self, x, y):
+        """Where a new number goes: above any still showing at the same spot, not on top of them."""
+        busy = sum(1 for n in self.numbers if abs(n.x - x) < 30 and self.time - n.born < n.length - n.FADE)
+        return y - 32 * busy
+
+    def _watch_hp(self):
+        """Anyone on your side whose HP changed: a number (red down, green up); a hit also
+        flashes them and shakes their box, and a big one on you shakes the screen."""
+        seen = {}
+        for member in self.fight.party:
+            key = id(member)
+            seen[key] = member.hp
+            before = self.last_hp.get(key)
+            if before is None or before == member.hp:
+                continue
+            x, y = self._member_spot(member)
+            change = member.hp - before
+            self.numbers.append(effects.Number(str(abs(change)), HEAL if change > 0 else PARTY_RED,
+                                               x, self._free_y(x, y - 70), self.time))
+            if change < 0:
+                self.flashes[("member", key)] = self.time
+                self.box_shakes[key] = self.time
+                if member is self._you() and -change >= member.max_hp * BIG_HIT:
+                    self.screen_shake = (self.time,) + SCREEN_SHAKE
+        self.last_hp = seen
+
+    def _slide(self, key, target, top, dt):
+        """A bar's shown value and its lighter strip, moving toward `target`."""
+        bar = self.bars.get(key)
+        if bar is None:
+            bar = self.bars[key] = [float(target), float(target), 0.0]
+        shown, lag, wait = bar
+        speed = max(30.0, top * 3.0)
+        if shown > target:
+            shown = max(target, shown - speed * dt)
+            wait = LAG_WAIT
+        elif shown < target:
+            shown = min(target, shown + speed * dt)
+        if lag <= shown:
+            lag = shown
+        elif wait > 0:
+            wait -= dt
+        else:
+            lag = max(shown, lag - speed * 0.6 * dt)
+        bar[:] = [shown, lag, wait]
+
+    def _motion(self, dt):
+        self._watch_hp()
+        now = self.time
+        self.numbers = [n for n in self.numbers if not n.over(now)]
+        for member in self.fight.party:
+            self._slide(id(member), max(0, member.hp), member.max_hp, dt)
+        self._slide("tp", self.fight.tp, TP_MAX, dt)
+        if self.ui != self.ui_target:
+            step = dt / UI_TIME
+            self.ui = min(self.ui_target, self.ui + step) if self.ui < self.ui_target else max(self.ui_target, self.ui - step)
+        if self.phase == "choose" and self.mode == "commands":
+            for i in range(len(self.commands)):
+                target = -NUDGE if i == self.cursor else 0
+                at = self.nudges.get(i, 0.0)
+                move = NUDGE_SPEED * dt
+                self.nudges[i] = max(target, at - move) if at > target else min(target, at + move)
+        self.spots = [s for s in self.spots if not effects.done(s[0], now - s[3])]
+        if self.screen_shake is not None and now - self.screen_shake[0] >= self.screen_shake[1]:
+            self.screen_shake = None
+        if self.screen_flash is not None and now - self.screen_flash[0] >= self.screen_flash[1]:
+            self.screen_flash = None
+        self._grow_box()
+
+    def _attack_events(self, events):
+        """An attack's shakes, flashes and effects (bullets.Wave.take_events) as they come."""
+        for event in events:
+            kind = event.get("do")
+            if kind == "shake":
+                self.screen_shake = (self.time, event.get("time", 0.3), event.get("strength", 6))
+            elif kind == "flash":
+                self.screen_flash = (self.time, event.get("time", 0.2), event.get("rgb", (255, 255, 255)))
+            elif kind == "effect":
+                self.spots.append([event.get("effect"), event.get("x", 640), event.get("y", 210), self.time,
+                                   event.get("scale", effects.SCREEN)])
+
+    def _box_target(self):
+        """The bullet box's real place and size now, or None (no attack)."""
+        if self.wave is not None:
+            return pygame.Rect(self.wave.box)
+        box = getattr(self, "box_rect", None)   # (co-op: someone knocked down watches the box)
+        return pygame.Rect(box) if box is not None and self.phase == "bullets" else None
+
+    def _grow_box(self):
+        """(19d) A new attack's box: it grows (or shrinks) from the last one's size."""
+        target = self._box_target()
+        if target is None:
+            if self.box_anim is not None:
+                self.last_box = self.box_anim[2]
+                self.box_anim = None
+            return
+        if self.box_anim is None or tuple(self.box_anim[2]) != tuple(target):
+            start = self._drawn_box() if self.box_anim is not None else \
+                self.last_box or pygame.Rect(target.centerx - 20, target.centery - 20, 40, 40)
+            self.box_anim = (self.time, start, target)
+
+    def _drawn_box(self):
+        """(19d) The bullet box as it's drawn: growing or shrinking to the attack's size."""
+        if self.box_anim is None:
+            self._grow_box()   # (an attack that began this frame: it starts growing now, not next frame)
+        if self.box_anim is None:
+            return self._box_target() or pygame.Rect(0, 0, 0, 0)
+        when, start, end = self.box_anim
+        k = ease("out", (self.time - when) / BOX_TIME)
+        if k >= 1:
+            return end
+        return pygame.Rect(round(lerp(start.x, end.x, k)), round(lerp(start.y, end.y, k)),
+                           round(lerp(start.width, end.width, k)), round(lerp(start.height, end.height, k)))
 
     # --- Choosing ---
 
@@ -530,10 +747,7 @@ class BattleScreen:
                 self.arrived.add(id(member))
                 self.arrivals[id(member)] = self.time
                 self._sound("intro_whoosh")
-        for popup in self.popups:
-            popup[2] -= 40 * dt
-            popup[4] -= dt
-        self.popups = [p for p in self.popups if p[4] > 0]
+        self._motion(dt)
         for index in list(self.hurt):
             self.hurt[index] -= dt
             if self.hurt[index] <= 0:
@@ -557,6 +771,11 @@ class BattleScreen:
                 self._start_bullets()
         elif phase == "bullets":
             self._update_bullets(dt, keys)
+            if self.wave is not None:
+                self._attack_events(self.wave.take_events())
+        elif phase == "leaving":   # (19d) the boxes slide away, then it's over
+            if self.ui <= 0:
+                self._finish_now(self.leaving)
         elif phase == "shatter":
             self.shatter_time += dt
             if self.shatter_time >= 0.6 and not self.shards:
@@ -588,10 +807,10 @@ class BattleScreen:
             self._end_bullets()
 
     def _hurt_popups(self, hurt):
+        """Someone on your side was hit: their hurt pose and the sound (their number, flash
+        and shaking box come from their HP changing: _watch_hp)."""
         for member, damage in hurt:
             self.set_pose(member, "hurt")
-            x, y = self._member_spot(member)
-            self.popups.append([str(damage), x, y - 80, RED, 1.0])
         if hurt:
             self._sound("hurt")
 
@@ -642,21 +861,56 @@ class BattleScreen:
         self._draw_party(surface)
         self._draw_foes(surface)
         self._draw_tp(surface)
-        self._draw_status(surface)
         phase = self.phase
         if phase == "bullets":
             self._draw_bullets(surface)
         if phase == "talk":
             self._draw_bubbles(surface)
+        dy = self._ui_dy()   # (19d) the party's boxes, the buttons and the bottom panel slide
+        layer = surface
+        if dy:
+            layer = pygame.Surface(surface.get_size(), pygame.SRCALPHA)
+            layer.fill((0, 0, 0, 0))
+        self._draw_status(layer)
         if phase == "choose":
-            self._draw_menu(surface)
+            self._draw_menu(layer)
         elif phase == "fight":
-            self._draw_bar(surface)
+            self._draw_bar(layer)
         elif phase == "messages":
-            self.box.draw(surface)
-        for text, x, y, color, left in self.popups:
-            label = self.font.render(text, True, color)
-            surface.blit(label, label.get_rect(center=(round(x), round(y))))
+            self.box.draw(layer)
+        if dy and dy < surface.get_height():
+            surface.blit(layer, (0, dy))
+        now = self.time
+        for kind, x, y, when, scale in self.spots:
+            effects.draw(surface, kind, x, y, now - when, scale=scale)
+        for number in self.numbers:
+            number.draw(surface, self.font, now)
+        self._draw_screen_motion(surface)
+
+    def _draw_screen_motion(self, surface):
+        """(19d) An attack's flash over everything, and the whole screen shaking."""
+        now = self.time
+        if self.screen_flash is not None:
+            when, length, colour = self.screen_flash
+            t = now - when
+            if 0 <= t < length:
+                veil = pygame.Surface(surface.get_size())
+                veil.fill(colour)
+                veil.set_alpha(round(170 * (1 - t / length)))
+                surface.blit(veil, (0, 0))
+            elif t >= length:
+                self.screen_flash = None
+        if self.screen_shake is not None:
+            when, length, strength = self.screen_shake
+            t = now - when
+            if t >= length:
+                self.screen_shake = None
+            else:
+                dx, dy = effects.shake2(t, length, strength)
+                if dx or dy:
+                    copy = surface.copy()
+                    surface.fill((0, 0, 0))
+                    surface.blit(copy, (dx, dy))
 
     def _draw_background(self, surface):
         if self.background is not None:
@@ -778,20 +1032,24 @@ class BattleScreen:
         for member in self.fight.party:
             x, y = self._member_spot(member)
             arrived = self.arrivals.get(id(member))
+            trail = []
             if arrived is not None:   # (19b) jumping in from the left
                 p = (self.time - arrived) / ARRIVE_TIME
                 if p >= 1:
                     del self.arrivals[id(member)]
                 else:
-                    k = ease("out", max(0.0, p))
-                    x = round(lerp(LEFT_EDGE, x, k))
-                    y = round(y - ARRIVE_JUMP * 4 * k * (1 - k))
+                    home = (x, y)
+                    x, y = _arc(home, p)
+                    trail = [_arc(home, p - lag) for lag in (0.08, 0.16, 0.24) if p - lag > 0]   # (19d: afterimages)
             frame = self._member_frame(member)   # (17c: its battle pose, or standing facing right)
             image = pygame.transform.scale(frame.image, (frame.image.get_width() * 3, frame.image.get_height() * 3))
             if member.down:
                 image.set_alpha(110)
             ox, oy = frame.origin
+            if trail:
+                effects.afterimages(surface, image, [(tx - ox * 3, ty - oy * 3) for tx, ty in trail])
             surface.blit(image, (x - ox * 3, y - oy * 3))
+            self._draw_flash(surface, ("member", id(member)), image, (x - ox * 3, y - oy * 3))
 
     def _draw_foes(self, surface):
         for foe in self.fight.foes:
@@ -807,13 +1065,28 @@ class BattleScreen:
             image = pygame.transform.scale(frame.image, (frame.image.get_width() * scale,
                                                          frame.image.get_height() * scale))
             x, y = self._foe_spot(foe)
-            if foe.index in self.hurt:
-                x += round(math.sin(self.time * 60) * 4)
+            if foe.index in self.hurt:   # (19d: shaking side to side, dying down)
+                x += effects.shake(SHAKE_TIME - self.hurt[foe.index], SHAKE_TIME, FOE_SHAKE)
             if foe.gone:
                 image.set_alpha(round(255 * fade))
                 x += round((1 - fade) * (60 if foe.spared else 0))
             ox, oy = frame.origin
             surface.blit(image, (x - ox * scale, y - oy * scale))
+            if fade >= 1:
+                self._draw_flash(surface, ("foe", foe.index), image, (x - ox * scale, y - oy * scale))
+
+    def _draw_flash(self, surface, key, image, spot):
+        """(19d) Someone just hit: white all over, fading."""
+        when = self.flashes.get(key)
+        if when is None:
+            return
+        t = self.time - when
+        if t >= FLASH_TIME or t < 0:
+            del self.flashes[key]
+            return
+        glow = effects.white(image)
+        glow.set_alpha(round(230 * (1 - t / FLASH_TIME)))
+        surface.blit(glow, spot)
 
     def _foe_frame(self, foe, sheet, animation):
         if not sheet.has(animation):
@@ -829,16 +1102,36 @@ class BattleScreen:
         return foe.sheet
 
     def _draw_tp(self, surface):
-        rect = pygame.Rect(30, 70, 26, 290)
+        slide = round(TP_SLIDE * (1 - ease("out", self.ui))) if self.ui < 1 else 0   # (19d: in from the left)
+        rect = pygame.Rect(30 - slide, 70, 26, 290)
         pygame.draw.rect(surface, (0, 0, 0), rect)
         pygame.draw.rect(surface, WHITE, rect, width=2)
-        filled = round((rect.height - 4) * self.fight.tp / TP_MAX)
+        inner = rect.height - 4
+        shown, lag, _wait = self.bars.get("tp") or (self.fight.tp, self.fight.tp, 0)
+        height = lambda value: round(inner * max(0, min(TP_MAX, value)) / TP_MAX)
+        if lag > shown:   # (19d) what was just spent, catching up
+            surface.fill(TP_LAG_COLOUR, (rect.x + 2, rect.bottom - 2 - height(lag), rect.width - 4, height(lag)))
+        filled = height(shown)
         if filled:
             surface.fill(ORANGE, (rect.x + 2, rect.bottom - 2 - filled, rect.width - 4, filled))
+        cost = self._tp_cost()
+        if cost and cost <= self.fight.tp and (self.time % 0.5) < 0.25:   # (19d) what the picked spell would cost
+            top, bottom = height(self.fight.tp), height(self.fight.tp - cost)
+            surface.fill(WHITE, (rect.x + 2, rect.bottom - 2 - top, rect.width - 4, max(1, top - bottom)))
         label = self.small.render("TP", True, WHITE)
         surface.blit(label, label.get_rect(midbottom=(rect.centerx, rect.top - 4)))
-        value = self.small.render(f"{self.fight.tp}%", True, ORANGE if self.fight.tp < TP_MAX else YELLOW)
+        value = round(shown)
+        value = self.small.render(f"{value}%", True, ORANGE if value < TP_MAX else YELLOW)
         surface.blit(value, value.get_rect(midtop=(rect.centerx + 10, rect.bottom + 4)))
+
+    def _tp_cost(self):
+        """(19d) The TP of the spell being picked, or 0."""
+        if self.phase != "choose" or getattr(self, "mode", None) != "spell":
+            return 0
+        member = self.fight.party[self.member] if 0 <= getattr(self, "member", -1) < len(self.fight.party) else None
+        if member is None or not 0 <= self.cursor < len(member.spells):
+            return 0
+        return SPELLS[member.spells[self.cursor]].tp
 
     def _draw_status(self, surface):
         party = self.fight.party
@@ -846,6 +1139,12 @@ class BattleScreen:
         start = (self.size[0] - (width * len(party) + 16 * (len(party) - 1))) // 2
         for i, member in enumerate(party):
             rect = pygame.Rect(start + i * (width + 16), 386, width, 46)
+            shaking = self.box_shakes.get(id(member))   # (19d) its owner was just hit
+            if shaking is not None:
+                if self.time - shaking >= BOX_SHAKE[0]:
+                    del self.box_shakes[id(member)]
+                else:
+                    rect.x += effects.shake(self.time - shaking, *BOX_SHAKE)
             active = self.phase == "choose" and i == self.member
             pygame.draw.rect(surface, (0, 0, 0), rect)
             pygame.draw.rect(surface, YELLOW if active else GREY, rect, width=2)
@@ -853,9 +1152,12 @@ class BattleScreen:
             surface.blit(name, (rect.x + 10, rect.y + 8))
             bar = pygame.Rect(rect.x + 130, rect.y + 12, 90, 20)
             surface.fill(HP_BG, bar)
-            fill = round(bar.width * max(0, member.hp) / member.max_hp)
-            surface.fill((255, 255, 0) if not member.down else RED, (bar.x, bar.y, fill, bar.height))
-            text = "DOWN" if member.down else f"{member.hp}/{member.max_hp}"
+            shown, lag, _wait = self.bars.get(id(member)) or (max(0, member.hp), max(0, member.hp), 0)
+            width_of = lambda value: round(bar.width * max(0, min(member.max_hp, value)) / member.max_hp)
+            if lag > shown:   # (19d) what was just lost, catching up a moment later
+                surface.fill(LAG_COLOUR, (bar.x, bar.y, width_of(lag), bar.height))
+            surface.fill((255, 255, 0) if not member.down else RED, (bar.x, bar.y, width_of(shown), bar.height))
+            text = "DOWN" if member.down else f"{round(shown)}/{member.max_hp}"
             value = self.small.render(text, True, RED if member.down else WHITE)
             surface.blit(value, (bar.right + 8, rect.y + 8))
 
@@ -896,7 +1198,7 @@ class BattleScreen:
         total = len(self.commands) * width + (len(self.commands) - 1) * gap
         x = (self.size[0] - total) // 2
         for i, (name, enabled) in enumerate(self.commands):
-            rect = pygame.Rect(x + i * (width + gap), COMMAND_Y, width, 48)
+            rect = pygame.Rect(x + i * (width + gap), COMMAND_Y + round(self.nudges.get(i, 0)), width, 48)   # (19d: picked: up)
             selected = i == self.cursor
             color = ORANGE if selected and enabled else (WHITE if enabled else DISABLED)
             pygame.draw.rect(surface, (0, 0, 0), rect)
@@ -931,7 +1233,7 @@ class BattleScreen:
             surface.blit(label, label.get_rect(center=rect.center))
 
     def _draw_bullets(self, surface, soul=True):
-        left, top, width, height = self.wave.box
+        left, top, width, height = self._drawn_box()   # (19d: growing or shrinking to the attack's size)
         pygame.draw.rect(surface, (0, 0, 0), (left, top, width, height))
         pygame.draw.rect(surface, WHITE, (left - 4, top - 4, width + 8, height + 8), width=4)
         souldraw.draw_under(surface, self.wave)   # (19a)
@@ -984,6 +1286,12 @@ class BattleScreen:
                 surface.blit(text, rect)
                 if selected:
                     _heart(surface, rect.x - 32, rect.centery - 7)
+
+
+def _arc(home, p):
+    """(19b) Where someone jumping in from the left is, p (0..1) of the way."""
+    k = ease("out", max(0.0, min(1.0, p)))
+    return round(lerp(LEFT_EDGE, home[0], k)), round(home[1] - ARRIVE_JUMP * 4 * k * (1 - k))
 
 
 def _held(keys, group):

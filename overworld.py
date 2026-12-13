@@ -20,6 +20,7 @@ import math
 
 import pygame
 
+import effects   # (19d)
 from dialogue import DEFAULT_VOICE, pages_from_text
 from events import Page, ScriptRunner
 from sprites import FACINGS, load_look, load_look_file
@@ -624,6 +625,7 @@ class Overworld:
 
     def _animate(self, dt):
         """Animation clocks run even during scripts, so cutscenes can animate."""
+        self.clock = getattr(self, "clock", 0.0) + dt   # (19d: the room's effects)
         p = self.player
         if p.action:
             p.action_time += dt
@@ -870,6 +872,7 @@ class Overworld:
         view.fill(room.background, (-cam_x, -cam_y, room.width, room.height))
 
         room.draw(view, cam_x, cam_y, above=False)
+        self._draw_effects(view, "under")   # (19d)
         # Characters stand on their feet: whoever is lower on screen is drawn in front
         hidden = self.hidden
         standing = [] if "player" in hidden else [(round(p.y), round(p.y), round(p.x), p.frame())]
@@ -897,6 +900,7 @@ class Overworld:
         for _order, feet_y, feet_x, frame in sorted(standing, key=lambda s: s[0]):
             ox, oy = frame.origin
             view.blit(frame.image, (feet_x - ox - cam_x, feet_y - oy - cam_y))
+        self._draw_effects(view, "over")
         if self.carrying is not None:   # (16c.5: F > Move: where it'll go)
             sheet, size, rect = self.carrying
             x, y = self.ahead(size)
@@ -920,6 +924,15 @@ class Overworld:
 
         if self.transition is not None:
             self.transition.draw(screen)
+
+    def _draw_effects(self, view, layer):
+        """(19d) The room's effects (placelib's "effect" things, or Tiled's), going on forever."""
+        cam_x, cam_y = self.camera
+        now = getattr(self, "clock", 0.0)
+        for obj, effect, where in getattr(self.room, "effects", ()):
+            if where != layer or not self.present(obj):
+                continue
+            effects.draw(view, effect, obj.x - cam_x, obj.y - cam_y, now, loop=True, scale=1, seed=obj.id)
 
     # --- (19b) Where things are on screen, for a battle's transition ---
 

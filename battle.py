@@ -620,6 +620,7 @@ class Member:
         self.left = False         # a player who left the battle (out of it until it's tidied)
         self.form = None          # (17c) the form of their look they're in (its battle poses)
         self.defending = False
+        self.soul = None          # (19d) a player's SOUL colour: the colour of their hits' numbers
 
     @property
     def down(self):

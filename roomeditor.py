@@ -56,6 +56,7 @@ from types import SimpleNamespace
 
 import pygame
 
+import effects   # (19d)
 import maplib
 import placelib as lib
 import worldfiles as wf
@@ -84,7 +85,8 @@ ROW = 36
 ZOOMS = (1, 2, 3, 4)
 DRAFT_EVERY = 60.0
 AGAIN = (None, 1, 5, 10, 30, 60, 240)
-COLORS = {"door": (90, 150, 255), "trigger": (190, 110, 255), "wall": (255, 90, 90), "spawn": (120, 230, 140)}
+COLORS = {"door": (90, 150, 255), "trigger": (190, 110, 255), "wall": (255, 90, 90), "spawn": (120, 230, 140),
+          "effect": (255, 230, 120)}   # (19d)
 NUMBERS = {
     "count": ("How many", 1, lib.MAX_COUNT, 1, True, None, "How many of the item."),
     "money": ("Money", 1, lib.MAX_MONEY, 5, True, "none", "Money in it (none: only the item)."),
@@ -523,6 +525,9 @@ class RoomEditor(TilesTab, FormEditor):
             return
         if len(self.model["things"]) >= lib.MAX_THINGS:
             self._flash(f"A room can have up to {lib.MAX_THINGS} placed things.", RED)
+            return
+        if kind == "effect" and sum(t["kind"] == "effect" for t in self.model["things"]) >= lib.MAX_ROOM_EFFECTS:
+            self._flash(f"A room can have up to {lib.MAX_ROOM_EFFECTS} effects.", RED)   # (19d)
             return
         cx = (self.view_x + VIEW.width / 2) / self.zoom
         cy = (self.view_y + VIEW.height / 2) / self.zoom
@@ -1028,6 +1033,17 @@ class RoomEditor(TilesTab, FormEditor):
                 surface.fill(YELLOW, handle)
                 self.areas.append((handle.inflate(4, 4), sel, True))
             return
+        if kind == "effect":   # (19d) the effect itself, going on, and a box to pick it by
+            sx, sy = self._to_screen(x, y)
+            effects.draw(surface, thing.get("effect", "sparkles"), sx, sy, self.time, loop=True, scale=self.zoom,
+                         seed=sum(map(ord, thing["id"])))
+            r = max(6, 4 * self.zoom)
+            rect = pygame.Rect(round(sx - r), round(sy - r), 2 * r, 2 * r)
+            pygame.draw.rect(surface, YELLOW if picked else COLORS["effect"], rect, width=1)
+            self._text(surface, effects.NAMES.get(thing.get("effect"), "?"), (rect.right + 3, rect.y - 2),
+                       COLORS["effect"], font=self.tiny)
+            self.areas.append((rect, sel, False))
+            return
         if kind == "spawn":
             sx, sy = self._to_screen(x, y)
             r = max(5, 3 * self.zoom)
@@ -1148,7 +1164,7 @@ class RoomEditor(TilesTab, FormEditor):
         self._text(surface, "Add:", (x, y + 4), GREY)
         x += self._width("Add:") + 8
         for kind in lib.KINDS:
-            label = {"spawn": "Spawn", "decoration": "Decor"}.get(kind, lib.KIND_NAMES[kind])
+            label = {"spawn": "Spawn", "decoration": "Decor", "effect": "Effect"}.get(kind, lib.KIND_NAMES[kind])
             width = self._width(label, self.tiny) + 12
             if x + width > BAR.right - 4:
                 x, y = BAR.x + 52, y + 32
@@ -1251,6 +1267,14 @@ class RoomEditor(TilesTab, FormEditor):
                                          "Whether it's drawn behind or in front of the player."))
         elif kind == "wall":
             rows.append(self._note("You can't walk through it. Drag its corner to make it bigger."))
+        elif kind == "effect":   # (19d)
+            rows.append(self._choice_row("Effect", path + ("effect",), list(effects.NAMES.items()),
+                                         "Which effect: " + " ".join(effects.HELP.values())))
+            rows.append(self._choice_row("Drawn", path + ("layer",), [(None, "Over the players"),
+                                                                      ("under", "Under the players")],
+                                         "Whether it's drawn over or under the players."))
+            rows.append(self._note(f"It goes on for as long as you're in the room, for everyone (up to "
+                                   f"{lib.MAX_ROOM_EFFECTS} effects a room)."))
         elif kind == "shop":
             rows += self._shop_rows(path, thing)
         if kind != "spawn":

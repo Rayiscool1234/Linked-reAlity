@@ -1,0 +1,54 @@
+{
+  "format": 1,
+  "name": "DELTARUNE: the party jumps back",
+  "length": 0.75,
+  "swap": 0.22,
+  "layers": [
+    {
+      "kind": "shape",
+      "shape": "full",
+      "keys": [
+        {
+          "at": 0,
+          "alpha": 0
+        },
+        {
+          "at": 0.2,
+          "alpha": 1,
+          "ease": "out"
+        },
+        {
+          "at": 0.5,
+          "alpha": 1
+        },
+        {
+          "at": 0.75,
+          "alpha": 0,
+          "ease": "in"
+        }
+      ]
+    },
+    {
+      "kind": "party",
+      "jump": 40,
+      "stagger": 0.05,
+      "keys": [
+        {
+          "at": 0.22,
+          "move": 1
+        },
+        {
+          "at": 0.55,
+          "move": 0,
+          "ease": "out"
+        }
+      ]
+    }
+  ],
+  "sounds": [
+    {
+      "at": 0.22,
+      "sound": "intro_whoosh"
+    }
+  ]
+}

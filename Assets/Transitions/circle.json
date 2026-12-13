@@ -1,0 +1,32 @@
+{
+  "format": 1,
+  "name": "Closing circle",
+  "length": 0.9,
+  "swap": 0.45,
+  "layers": [
+    {
+      "kind": "shape",
+      "shape": "circle",
+      "hole": true,
+      "keys": [
+        {
+          "at": 0,
+          "w": 1500,
+          "h": 1500
+        },
+        {
+          "at": 0.45,
+          "w": 0,
+          "h": 0,
+          "ease": "in"
+        },
+        {
+          "at": 0.9,
+          "w": 1500,
+          "h": 1500,
+          "ease": "out"
+        }
+      ]
+    }
+  ]
+}

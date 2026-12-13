@@ -27,6 +27,7 @@ import time
 
 import pygame
 
+import effects   # (19d)
 import transitionlib as lib
 import transitions as T
 import tween
@@ -96,6 +97,7 @@ NEW_LAYERS = {   # what Add layer starts each kind with
     "party": {"kind": "party", "jump": 60, "stagger": 0.07, "keys": [{"at": 0, "move": 0}, {"at": 0.4, "move": 1, "ease": "out"}]},
     "enemies": {"kind": "enemies", "keys": [{"at": 0, "move": 0}, {"at": 0.4, "move": 1, "ease": "out"}]},
     "soul": {"kind": "soul", "keys": [{"at": 0, "move": 0}, {"at": 0.4, "move": 1, "ease": "in_out"}]},
+    "effect": {"kind": "effect", "effect": "sparkles", "keys": [{"at": 0, "x": 640, "y": 360}]},   # (19d)
 }
 SWATCHES = (("#000000", "Black"), ("#ffffff", "White"), ("#ff0000", "Red"), ("#3c3cff", "Blue"))
 
@@ -301,6 +303,8 @@ class TransitionEditor(FormEditor):
                 new[option] = layer[option]
         if kind == "picture" and "picture" not in new and self.picture_list:
             new["picture"] = self.picture_list[0]
+        if kind == "effect" and new.get("effect") not in effects.EFFECTS:
+            new["effect"] = "sparkles"
         self.model["layers"][self.layer] = new
         self.key = None
         self._changed()
@@ -852,7 +856,9 @@ class TransitionEditor(FormEditor):
                                                          "diamonds.", not full),
             ("+ Picture", lambda: self.add_layer("picture"), "One of the world's transition pictures.", not full),
             ("+ Screen", lambda: self.add_layer("screen"), "The screen it started on: slide, zoom, spin, fade or "
-                                                          "pixelate it.", not full)]))
+                                                          "pixelate it.", not full),
+            ("+ Effect", lambda: self.add_layer("effect"), "(19d) One of the game's effects: sparkles, a dust puff or "
+                                                          "smoke, from its first key.", not full)]))
         rows.append(self._buttons_row([
             ("+ Party", lambda: self.add_layer("party"), "(Battles) everyone on your side, from where they stand "
                                                         "to their battle spots.", not full),
@@ -918,6 +924,11 @@ class TransitionEditor(FormEditor):
             rows.append(self._choice_row("To", path + ("to",), [("fight", "FIGHT"), ("box", "The box"),
                                                                ("center", "The middle")],
                                          "Where it goes at move 1.", default="fight"))
+        elif kind == "effect":   # (19d)
+            rows.append(self._choice_row("Effect", path + ("effect",), list(effects.NAMES.items()),
+                                         "Which effect: " + " ".join(effects.HELP.values()), default="sparkles"))
+            rows.append(self._note("It plays from its first key. If its last key is later than one burst lasts, "
+                                   "it keeps going until then. Its keys move it, size it and fade it."))
         if kind in T.SPECIAL:
             rows.append(self._note("Shows only in a battle's transitions: as a battle starts it goes from the room "
                                    "(move 0) to the battle (move 1); as one ends, back."))

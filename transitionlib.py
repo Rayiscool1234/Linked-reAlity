@@ -49,12 +49,12 @@ _ID = wf._ID
 SFX_DIR = ASSETS_DIR / "Audio" / "SFX"
 SOUND_SUFFIXES = (".wav", ".ogg")
 KIND_NAMES = {"shape": "Colour", "picture": "Picture", "screen": "Screen", "party": "Party", "enemies": "Enemies",
-              "soul": "SOUL"}
+              "soul": "SOUL", "effect": "Effect"}   # (19d: effect)
 SHAPE_NAMES = {"full": "Full screen", "rect": "Rectangle", "circle": "Circle", "stripes": "Stripes",
                "diamonds": "Diamonds"}
 # Each layer option, saved only where it means something
 OPTIONS = {"shape": ("shape", "hole", "count", "dir", "sweep"), "picture": ("picture",), "screen": (),
-           "party": ("jump", "stagger"), "enemies": ("stagger",), "soul": ("to",)}
+           "party": ("jump", "stagger"), "enemies": ("stagger",), "soul": ("to",), "effect": ("effect",)}
 OPTION_DEFAULTS = {"shape": "full", "hole": False, "count": 8, "dir": "left", "sweep": 0, "jump": 0, "stagger": 0,
                    "to": "fight"}
 
@@ -75,6 +75,8 @@ def values_for(layer):
         return ("x", "y", "scale", "angle", "alpha")
     if kind == "screen":
         return ("x", "y", "scale", "angle", "pixel", "alpha")
+    if kind == "effect":   # (19d)
+        return ("x", "y", "scale", "alpha")
     return ("move", "alpha")
 
 

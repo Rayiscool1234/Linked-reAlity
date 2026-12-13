@@ -1,0 +1,73 @@
+{
+  "format": 1,
+  "name": "DELTARUNE: the party jumps in",
+  "length": 0.85,
+  "swap": 0.5,
+  "layers": [
+    {
+      "kind": "shape",
+      "shape": "full",
+      "keys": [
+        {
+          "at": 0,
+          "alpha": 0
+        },
+        {
+          "at": 0.12,
+          "alpha": 1,
+          "ease": "out"
+        },
+        {
+          "at": 0.62,
+          "alpha": 1
+        },
+        {
+          "at": 0.85,
+          "alpha": 0,
+          "ease": "in"
+        }
+      ]
+    },
+    {
+      "kind": "enemies",
+      "stagger": 0.06,
+      "keys": [
+        {
+          "at": 0.15,
+          "move": 0
+        },
+        {
+          "at": 0.5,
+          "move": 1,
+          "ease": "out"
+        }
+      ]
+    },
+    {
+      "kind": "party",
+      "jump": 60,
+      "stagger": 0.07,
+      "keys": [
+        {
+          "at": 0.05,
+          "move": 0
+        },
+        {
+          "at": 0.42,
+          "move": 1,
+          "ease": "out"
+        }
+      ]
+    }
+  ],
+  "sounds": [
+    {
+      "at": 0,
+      "sound": "intro_hit"
+    },
+    {
+      "at": 0.06,
+      "sound": "intro_whoosh"
+    }
+  ]
+}

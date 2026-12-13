@@ -1,0 +1,50 @@
+{
+  "format": 1,
+  "name": "Pixelate",
+  "length": 0.8,
+  "swap": 0.4,
+  "layers": [
+    {
+      "kind": "screen",
+      "keys": [
+        {
+          "at": 0,
+          "pixel": 1
+        },
+        {
+          "at": 0.4,
+          "pixel": 32,
+          "ease": "in"
+        },
+        {
+          "at": 0.4,
+          "alpha": 1
+        },
+        {
+          "at": 0.4,
+          "alpha": 0
+        }
+      ]
+    },
+    {
+      "kind": "shape",
+      "shape": "full",
+      "keys": [
+        {
+          "at": 0,
+          "alpha": 0
+        },
+        {
+          "at": 0.4,
+          "alpha": 1,
+          "ease": "in"
+        },
+        {
+          "at": 0.8,
+          "alpha": 0,
+          "ease": "out"
+        }
+      ]
+    }
+  ]
+}

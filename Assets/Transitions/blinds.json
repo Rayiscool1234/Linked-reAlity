@@ -1,0 +1,30 @@
+{
+  "format": 1,
+  "name": "Blinds",
+  "length": 0.6,
+  "swap": 0.3,
+  "layers": [
+    {
+      "kind": "shape",
+      "shape": "stripes",
+      "count": 10,
+      "dir": "down",
+      "keys": [
+        {
+          "at": 0,
+          "fill": 0
+        },
+        {
+          "at": 0.3,
+          "fill": 1,
+          "ease": "in_out"
+        },
+        {
+          "at": 0.6,
+          "fill": 0,
+          "ease": "in_out"
+        }
+      ]
+    }
+  ]
+}

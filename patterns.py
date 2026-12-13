@@ -81,6 +81,19 @@ with the same name as one of the game's replaces it in that world.
         }
     }
 
+(19d) "effects": [ ... ] (up to 32): what happens on screen at set times, each one:
+    {"at": 1.5, "do": "shake", "strength": 6, "time": 0.3}
+                            the whole screen shakes, "strength" pixels (1 to 20) for "time"
+                            seconds (0.1 to 2)
+    {"at": 2, "do": "flash", "color": "white", "time": 0.2}
+                            the screen flashes a colour (a name above, or "#rrggbb") and
+                            fades in "time" seconds (0.05 to 0.5). Two flashes are at least
+                            half a second apart (a closer one is left out), so it never strobes
+    {"at": 3, "do": "effect", "effect": "sparkles", "x": 0.5, "y": 0.5}
+                            one of the game's effects (effects.py: sparkles, dust, smoke) at
+                            x, y across and down the box (0 to 1; a little outside is fine)
+Older games leave "effects" out and play the rest, so they don't need a newer format.
+
 Platforms count only in the blue state: you land on them from above and jump up through
 them. A pattern that uses format 2's settings says "version": 2, so an older game says it
 needs a newer version instead of playing it wrong.
@@ -115,6 +128,10 @@ MAKES = ("bullet", "platform", "switch")          # (19a)
 PLATFORMS = ("green", "red", "blue", "orange", "cyan", "magenta", "yellow")
 SHAPES = ("ball", "arrow")
 MAX_HP = 20
+MAX_EFFECTS = 32          # (19d)
+EVENTS = ("shake", "flash", "effect")
+SCREEN_EFFECTS = ("sparkles", "dust", "smoke")   # (effects.EFFECTS, without needing pygame here)
+FLASH_GAP = 0.5           # (19d) flashes at least this far apart: never a strobe
 WHITE = (255, 255, 255)
 BLUE = (40, 170, 255)
 ORANGE = (255, 160, 40)
@@ -171,6 +188,7 @@ class Pattern:
     state: str = "red"        # (19a) the SOUL's state
     direction: str = "down"
     start: tuple = (0.5, 0.5)
+    effects: list = field(default_factory=list)   # (19d) [{"at", "do", ...}] in time order
 
 
 class PatternBook:
@@ -267,6 +285,8 @@ def parse_pattern(pattern_id, data, problems, where="pattern", images=None):
             pattern.start = (float(start[0]), float(start[1]))
         else:
             problems.append(f"{where}: \"start\" must be [across, down], each from 0 to 1")
+    if "effects" in data:   # (19d)
+        pattern.effects = _effects(data["effects"], problems, where)
     spawners = data.get("spawners")
     if not isinstance(spawners, list) or not spawners:
         problems.append(f"{where}: \"spawners\" must list 1 to {MAX_SPAWNERS} spawners")
@@ -389,6 +409,59 @@ def _spawner(raw, problems, where, images):
     if s.until is not None and s.until < s.start:
         problems.append(f"{where}: \"until\" comes before \"start\", so it never shoots")
     return s
+
+
+def _effects(raw, problems, where):
+    """(19d) The pattern's shakes, flashes and effects, in time order."""
+    if not isinstance(raw, list):
+        problems.append(f"{where}: \"effects\" must be a list")
+        return []
+    if len(raw) > MAX_EFFECTS:
+        problems.append(f"{where}: at most {MAX_EFFECTS} effects; the rest are left out")
+    out = []
+    for i, item in enumerate(raw[:MAX_EFFECTS], 1):
+        at = f"{where} effect {i}"
+        if not isinstance(item, dict) or item.get("do") not in EVENTS:
+            problems.append(f"{at}: needs \"do\": {', '.join(EVENTS)}")
+            continue
+        event = {"do": item["do"], "at": _number(item, "at", 0, 20, None, problems, at)}
+        if event["at"] is None:
+            problems.append(f"{at}: needs \"at\", when it happens (seconds)")
+            continue
+        if item["do"] == "shake":
+            event["strength"] = _number(item, "strength", 1, 20, 6.0, problems, at)
+            event["time"] = _number(item, "time", 0.1, 2, 0.3, problems, at)
+        elif item["do"] == "flash":
+            event["time"] = _number(item, "time", 0.05, 0.5, 0.2, problems, at)
+            color = item.get("color", "white")
+            if isinstance(color, str) and color.lower() in COLORS:
+                event["color"] = color.lower()
+                event["rgb"] = COLORS[color.lower()]
+            elif isinstance(color, str) and _HEX.fullmatch(color):
+                event["color"] = color.lower()
+                event["rgb"] = tuple(int(color[k:k + 2], 16) for k in (1, 3, 5))
+            else:
+                problems.append(f"{at}: \"color\" must be a colour's name ({', '.join(COLORS)}) or \"#rrggbb\"")
+                event["color"], event["rgb"] = "white", WHITE
+        else:
+            if item.get("effect") not in SCREEN_EFFECTS:
+                problems.append(f"{at}: \"effect\" must be one of {', '.join(SCREEN_EFFECTS)}")
+                continue
+            event["effect"] = item["effect"]
+            event["x"] = _number(item, "x", -0.5, 1.5, 0.5, problems, at)
+            event["y"] = _number(item, "y", -0.5, 1.5, 0.5, problems, at)
+        out.append(event)
+    out.sort(key=lambda e: e["at"])
+    kept, last_flash = [], None
+    for event in out:
+        if event["do"] == "flash":
+            if last_flash is not None and event["at"] - last_flash < FLASH_GAP:
+                problems.append(f"{where}: the flash at {event['at']:g}s is left out: flashes must be at least "
+                                f"{FLASH_GAP:g} seconds apart, so it never strobes")
+                continue
+            last_flash = event["at"]
+        kept.append(event)
+    return kept
 
 
 def needs_format_2(data):

@@ -19,6 +19,8 @@ KeyRepeat  (17b fix 1) holding Backspace keeps deleting, wherever you type
 Widgets play "hover" and "click" sounds through set_sound_player(). Until it
 is called they are silent, so this file doesn't depend on audio.py.
 """
+import time
+
 import pygame
 
 WHITE = (255, 255, 255)
@@ -802,12 +804,20 @@ class Menu:
     The panel sizes itself to fit its widgets plus padding, and is never smaller than
     `min_size`. Pass size=(width, height) to fix it instead; either value can be None
     to keep that one automatic.
+
+    (19d) slide_next = True: the next open() slides it down into place from above (the
+    pause menu, when the game is paused).
     """
+
+    SLIDE_TIME, SLIDE_FROM = 0.18, 90
 
     def __init__(self, panel, center, size=None, min_size=(0, 0),
                  padding=(40, 32), spacing=12):
         self.panel = panel
         self.center = center
+        self.slide_next = False
+        self.slid = None          # (19d) when it started sliding in (perf_counter), while it does
+        self.drop = 0             # how far above its place it is now
         self.size = size or (None, None)
         self.min_size = min_size
         self.padding = padding
@@ -838,7 +848,7 @@ class Menu:
         self.rect = pygame.Rect(0, 0,
                                 max(width, self.panel.min_size[0]),
                                 max(height, self.panel.min_size[1]))
-        self.rect.center = self.center
+        self.rect.center = (self.center[0], self.center[1] - self.drop)
 
         # The panel art is cached: rebuilt only when the size actually changed
         if self.bg_surface is None or self.bg_surface.get_size() != self.rect.size:
@@ -851,13 +861,29 @@ class Menu:
             y += widget.rect.height + self.spacing
 
     def open(self):
+        if self.slide_next:   # (19d)
+            self.slide_next = False
+            self.slid, self.drop = time.perf_counter(), self.SLIDE_FROM
         self.layout()  # widget sizes may have changed since the last time
         self.visible = True
 
     def close(self):
         self.visible = False
+        self.slid, self.drop = None, 0
         for widget, _ in self.items:
             widget.reset()
+
+    def _sliding(self):
+        """(19d) Move it a little further into place."""
+        if self.slid is None:
+            return
+        k = min(1.0, (time.perf_counter() - self.slid) / self.SLIDE_TIME)
+        drop = round(self.SLIDE_FROM * (1 - k) ** 3)
+        if k >= 1:
+            self.slid, drop = None, 0
+        if drop != self.drop:
+            self.drop = drop
+            self.layout()
 
     def toggle(self):
         if self.visible:
@@ -874,6 +900,7 @@ class Menu:
     def draw(self, surface):
         if not self.visible:
             return
+        self._sliding()
         surface.blit(self.bg_surface, self.rect)
         for widget, _ in self.items:
             widget.draw(surface)

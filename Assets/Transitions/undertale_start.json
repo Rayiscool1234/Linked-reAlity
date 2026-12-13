@@ -1,0 +1,106 @@
+{
+  "format": 1,
+  "name": "UNDERTALE: the heart",
+  "length": 1.2,
+  "swap": 1.2,
+  "layers": [
+    {
+      "kind": "shape",
+      "shape": "full",
+      "keys": [
+        {
+          "at": 0,
+          "alpha": 0
+        },
+        {
+          "at": 0.05,
+          "alpha": 1
+        }
+      ]
+    },
+    {
+      "kind": "party",
+      "keys": [
+        {
+          "at": 0,
+          "alpha": 1
+        },
+        {
+          "at": 0.6,
+          "alpha": 1
+        },
+        {
+          "at": 0.6,
+          "alpha": 0
+        }
+      ]
+    },
+    {
+      "kind": "soul",
+      "to": "fight",
+      "keys": [
+        {
+          "at": 0,
+          "alpha": 0
+        },
+        {
+          "at": 0.1,
+          "alpha": 1,
+          "ease": "steps",
+          "steps": 1
+        },
+        {
+          "at": 0.2,
+          "alpha": 0,
+          "ease": "steps",
+          "steps": 1
+        },
+        {
+          "at": 0.3,
+          "alpha": 1,
+          "ease": "steps",
+          "steps": 1
+        },
+        {
+          "at": 0.4,
+          "alpha": 0,
+          "ease": "steps",
+          "steps": 1
+        },
+        {
+          "at": 0.5,
+          "alpha": 1,
+          "ease": "steps",
+          "steps": 1
+        },
+        {
+          "at": 0.65,
+          "move": 0
+        },
+        {
+          "at": 1.05,
+          "move": 1,
+          "ease": "in_out"
+        }
+      ]
+    }
+  ],
+  "sounds": [
+    {
+      "at": 0.1,
+      "sound": "intro_blip"
+    },
+    {
+      "at": 0.3,
+      "sound": "intro_blip"
+    },
+    {
+      "at": 0.5,
+      "sound": "intro_blip"
+    },
+    {
+      "at": 0.65,
+      "sound": "intro_fly"
+    }
+  ]
+}

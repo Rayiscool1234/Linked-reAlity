@@ -1,0 +1,27 @@
+{
+  "format": 1,
+  "name": "Fade to white",
+  "length": 0.5,
+  "swap": 0.25,
+  "layers": [
+    {
+      "kind": "shape",
+      "shape": "full",
+      "keys": [
+        {
+          "at": 0,
+          "alpha": 0,
+          "color": "#ffffff"
+        },
+        {
+          "at": 0.25,
+          "alpha": 1
+        },
+        {
+          "at": 0.5,
+          "alpha": 0
+        }
+      ]
+    }
+  ]
+}

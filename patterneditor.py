@@ -17,6 +17,11 @@ battles). Space tests it for real, with your heart. (19a) With no spawner picked
 sets the SOUL's state, which way it pulls, and Reset puts the start back in the middle; a
 spawner can make platforms and switches instead of bullets.
 
+(19d) The Effects row, above the spawners, holds the attack's shakes, flashes and effects
+(sparkles, dust, smoke) at their times: click it to add one there (a shake; the panel
+changes what it is), drag one to move it, right-click to remove it. They show in the box as
+you scrub and test, as in a battle.
+
 Everything you change is kept in `model`, the pattern's JSON as patterns.py reads it;
 patternlib.py saves it (leaving out what's the default).
 """
@@ -28,14 +33,15 @@ import time
 import pygame
 
 from battlescreen import _fire, _heart, _move
+import effects   # (19d)
 import souldraw   # (19a)
 from bullets import EDGE_OUT, HIT_SCALE, SOUL_RADIUS, STEP, WALL, Wave
 from soulstates import DIRECTIONS, STATES, TRAITS
 from editorkit import EditorParts, Hot, clamp, held_shift, num, show, snap, tail
 from patternlib import (DEFAULTS, LATE, analyse, check_name, clean, color_value, drop_draft, save_draft,
                         save_pattern)
-from patterns import (BOX_MAX, BOX_MIN, COLORS, KINDS, MAKES, MAX_HP, MAX_NAME, MAX_SPAWNER_NAME, MAX_SPAWNERS,
-                      ORIGINS, PLATFORMS, SHAPES, parse_pattern)
+from patterns import (BOX_MAX, BOX_MIN, COLORS, FLASH_GAP, KINDS, MAKES, MAX_EFFECTS, MAX_HP, MAX_NAME,
+                      MAX_SPAWNER_NAME, MAX_SPAWNERS, ORIGINS, PLATFORMS, SHAPES, parse_pattern)
 from paths import FONTS_DIR
 from ui import GREY, HOVER_BG, WHITE, YELLOW, fit_text, play_sound, wrap_text
 
@@ -46,11 +52,12 @@ BOX_CENTER = (434, 238)
 STATUS_Y = 446
 PANEL = pygame.Rect(876, 56, 398, 412)       # the selected spawner's settings
 TIMELINE = pygame.Rect(0, 476, 1280, 244)
-LABELS = pygame.Rect(8, 506, 172, 160)       # spawner names
+LABELS = pygame.Rect(8, 532, 172, 132)       # spawner names
 TRACK = pygame.Rect(188, 480, 1076, 186)     # the ruler and the rows
 RULER_H = 24
-ROW_TOP = 506
-ROW_H = 40
+FX_TOP, FX_H = 505, 25                       # (19d) the Effects row
+ROW_TOP = 532
+ROW_H = 33
 ROWS = 4
 BAR_Y = 678                                  # the timeline's buttons
 
@@ -131,7 +138,18 @@ NUMBERS = {
     "on_until": ("On until", 0, 20, SNAP_TIME, False, "the end", False, "When the yellow platform goes off again."),
     "hp": ("Breaks after", 0, MAX_HP, 1, False, None, True,
            "Shots a yellow SOUL needs to break this bullet (0: it can't be shot)."),
+    # (19d) the picked effect's
+    "fx_at": ("At", 0, 20, SNAP_TIME, False, None, False, "When it happens, in seconds. You can also drag it on the "
+                                                          "Effects row."),
+    "fx_strength": ("Strength", 1, 20, 1, False, None, True, "How far the screen shakes, in pixels."),
+    "fx_time": ("Lasts", 0.05, 2, 0.05, False, None, False, "How long it lasts, in seconds (a flash fades in at "
+                                                            "most half a second)."),
+    "fx_x": ("Across", -0.5, 1.5, 0.05, False, None, False, "Where across the box: 0 is the left side, 1 the right."),
+    "fx_y": ("Down", -0.5, 1.5, 0.05, False, None, False, "Where down the box: 0 is the top, 1 the bottom."),
 }
+FX_KINDS = {"shake": "Shake", "flash": "Flash", "effect": "Effect"}
+FX_DEFAULTS = {"strength": 6, "time": 0.3, "color": "white", "x": 0.5, "y": 0.5, "effect": "sparkles"}
+FX_TIME = {"shake": 0.3, "flash": 0.2}
 CHOICES = {
     "from": ("From", "Where bullets appear: just outside an edge, at a point in the box, in a ring round the "
                      "heart, or anywhere in the box."),
@@ -152,6 +170,10 @@ CHOICES = {
                        "(touch or shoot them to turn the yellow platforms on and off)."),
     "platform": ("Platform", "What the platform does when you stand on it."),
     "shape": ("Shape", "A ball, or an arrow pointing the way it goes (for green's shield)."),
+    "fx_do": ("What", "A shake (the whole screen), a flash (a colour over the screen that fades) or one of the "
+                      "game's effects in the box."),
+    "fx_effect": ("Effect", "Sparkles, a dust puff or smoke."),
+    "fx_color": ("Colour", "The flash's colour."),
 }
 TOGGLES = {
     "line": ("In a line", "Spread the bullets evenly along the edge, instead of at random spots."),
@@ -188,6 +210,7 @@ class PatternEditor(EditorParts):
         self.saved = _normal(saved) if saved is not None else (copy.deepcopy(self.model) if pattern_id else None)
         self.history, self.hist_i, self.merge = [copy.deepcopy(self.model)], 0, None
         self.selected = 0 if self.model["spawners"] else None
+        self.picked_fx = None     # (19d) the picked effect (an index into model["effects"]), or None
         self.more = False
         self.panel_scroll = 0
         self.row_top = 0
@@ -310,6 +333,8 @@ class PatternEditor(EditorParts):
         self.problems = [_plain(p) for p in problems]
         if self.selected is not None and self.selected >= len(model["spawners"]):
             self.selected = len(model["spawners"]) - 1 if model["spawners"] else None
+        if self.picked_fx is not None and self.picked_fx >= len(model.get("effects") or []):
+            self.picked_fx = None   # (19d: undone)
         if self.fitted:
             self._fit()
         self.sim = None
@@ -340,6 +365,7 @@ class PatternEditor(EditorParts):
     def select(self, index):
         self._stop_typing()
         self.selected = index
+        self.picked_fx = None
         self.panel_scroll = 0
         if index is not None:
             if index < self.row_top:
@@ -404,6 +430,61 @@ class PatternEditor(EditorParts):
         self.sim = None
         self._flash("A different seed: random values come out differently.", GREY)
 
+    # --- (19d) Effects: shakes, flashes and effects at set times ---
+
+    @property
+    def fx(self):
+        effects_ = self.model.get("effects") or []
+        return effects_[self.picked_fx] if self.picked_fx is not None and self.picked_fx < len(effects_) else None
+
+    def pick_fx(self, index):
+        self._stop_typing()
+        self.picked_fx = index
+        self.selected = None
+        self.panel_scroll = 0
+
+    def add_fx(self, at):
+        effects_ = self.model.setdefault("effects", [])
+        if len(effects_) >= MAX_EFFECTS:
+            self._flash(f"A pattern can have up to {MAX_EFFECTS} effects.", RED)
+            return None
+        effects_.append({"at": round(_clamp(at, 0, self._get(("p", "duration"))), 3), "do": "shake"})
+        self.pick_fx(len(effects_) - 1)
+        self._changed()
+        return self.picked_fx
+
+    def delete_fx(self, index=None):
+        index = self.picked_fx if index is None else index
+        effects_ = self.model.get("effects") or []
+        if index is None or not 0 <= index < len(effects_):
+            return
+        effects_.pop(index)
+        if not effects_:
+            self.model.pop("effects", None)
+        self.picked_fx = None
+        self._changed()
+
+    def _fx_x(self, fx):
+        return self._x(fx.get("at", 0))
+
+    def _fx_now(self, t):
+        """What the attack's effects show at t: ((dx, dy) shaking, (colour, alpha) or None, [effects])."""
+        shake, flash, spots = (0, 0), None, []
+        if self.pattern is None:
+            return shake, flash, spots
+        box = self._box()
+        for event in self.pattern.effects:
+            dt = t - event["at"]
+            if dt < 0:
+                continue
+            if event["do"] == "shake" and dt < event["time"]:
+                shake = effects.shake2(dt, event["time"], event["strength"])
+            elif event["do"] == "flash" and dt < event["time"]:
+                flash = (event["rgb"], 1 - dt / event["time"])
+            elif event["do"] == "effect" and not effects.done(event["effect"], dt):
+                spots.append((event["effect"], box.left + box.width * event["x"], box.top + box.height * event["y"], dt))
+        return shake, flash, spots
+
     # --- Values ---
 
     def _get(self, address):
@@ -416,6 +497,14 @@ class PatternEditor(EditorParts):
             return self.model.get(key, {"duration": 6, "target": "one", "state": "red", "direction": "down"}.get(key))
         if where == "t":
             return getattr(self, key)
+        if where == "e":   # (19d) the picked effect
+            fx = self.fx
+            name = key[3:]
+            if fx is None:
+                return None
+            if name == "time":
+                return fx.get("time", FX_TIME.get(fx.get("do"), 0.3))
+            return fx.get(name, FX_DEFAULTS.get(name))
         spawner = self.spawner
         if key == "aim_mode":
             aim = spawner.get("aim")
@@ -428,6 +517,22 @@ class PatternEditor(EditorParts):
             setattr(self, key, value)
             if key == "strength" and self.testing:
                 self._start_test()
+            return
+        if where == "e":   # (19d)
+            fx = self.fx
+            if fx is not None:
+                name = key[3:]
+                if name == "do" and value != fx.get("do"):
+                    at = fx.get("at", 0)
+                    fx.clear()
+                    fx.update({"at": at, "do": value})
+                    if value == "effect":
+                        fx["effect"] = "sparkles"
+                elif value is None:
+                    fx.pop(name, None)
+                else:
+                    fx[name] = value
+            self._changed(commit)
             return
         if where == "p":
             if key in ("box_w", "box_h"):
@@ -794,7 +899,10 @@ class PatternEditor(EditorParts):
         elif ctrl and key == pygame.K_d:
             self.duplicate_spawner()
         elif key == pygame.K_DELETE:
-            self.delete_spawner()
+            if self.fx is not None:
+                self.delete_fx()
+            else:
+                self.delete_spawner()
         elif key in (pygame.K_LEFT, pygame.K_RIGHT, pygame.K_UP, pygame.K_DOWN):
             self._nudge(key, big=shift)
 
@@ -834,6 +942,11 @@ class PatternEditor(EditorParts):
             return
         if item is not None and not (AREA.collidepoint(pos) or TRACK.collidepoint(pos)):
             return   # (only explains something)
+        if button == 3 and not self.testing and TRACK.collidepoint(pos) and FX_TOP <= pos[1] < FX_TOP + FX_H:
+            near = self._fx_near(pos[0])   # (19d) right-click an effect: it's gone
+            if near is not None:
+                self.delete_fx(near)
+            return
         if button != 1:
             return
         if self.testing:
@@ -983,9 +1096,27 @@ class PatternEditor(EditorParts):
         end = shots[-1] if shots else start
         return self._x(start), self._x(end)
 
+    def _fx_near(self, mx):
+        """(19d) The effect on the Effects row nearest mx (within a few pixels), or None."""
+        best = None
+        for i, fx in enumerate(self.model.get("effects") or []):
+            d = abs(self._fx_x(fx) - mx)
+            if d <= 7 and (best is None or d < best[0]):
+                best = (d, i)
+        return best[1] if best else None
+
     def _press_track(self, pos):
         mx, my = pos
         duration = self._get(("p", "duration"))
+        if FX_TOP <= my < FX_TOP + FX_H:   # (19d) the Effects row
+            near = self._fx_near(mx)
+            if near is None:
+                near = self.add_fx(_snap(self._t(mx), SNAP_TIME))
+            else:
+                self.pick_fx(near)
+            if near is not None:
+                self._begin_drag({"what": "fx", "index": near})
+            return
         if my < ROW_TOP:   # the ruler
             if abs(mx - self._x(duration)) <= 7:
                 self._begin_drag({"what": "length"})
@@ -1029,6 +1160,13 @@ class PatternEditor(EditorParts):
         what = drag["what"]
         if what == "scrub":
             self.scrub = round(_clamp(self._t(mx), 0, self._get(("p", "duration"))), 3)
+            return
+        if what == "fx":   # (19d) an effect moved along its row
+            fx = (self.model.get("effects") or [None] * (drag["index"] + 1))[drag["index"]]
+            if fx is not None:
+                fx["at"] = round(_clamp(_snap(self._t(mx), SNAP_TIME), 0, self._get(("p", "duration"))), 3)
+                self.scrub = fx["at"]
+                self._changed(commit=False)
             return
         if what == "strength":
             spec = NUMBERS["strength"]
@@ -1281,6 +1419,22 @@ class PatternEditor(EditorParts):
     # The box
 
     def _draw_box(self, surface):
+        self._draw_box_inner(surface)
+        t = self.test["wave"].time if self.testing and self.test else self.scrub   # (19d) the attack's effects
+        shake, flash, spots = self._fx_now(t)
+        for kind, x, y, age in spots:
+            effects.draw(surface, kind, x, y, age)
+        if flash is not None:
+            veil = pygame.Surface(AREA.size)
+            veil.fill(flash[0])
+            veil.set_alpha(round(170 * flash[1]))
+            surface.blit(veil, AREA.topleft)
+        if shake != (0, 0):
+            area = surface.subsurface(AREA).copy()
+            surface.fill((0, 0, 0), AREA)
+            surface.blit(area, (AREA.x + shake[0], AREA.y + shake[1]))
+
+    def _draw_box_inner(self, surface):
         box = self._box()
         wave = self.test["wave"] if self.testing and self.test else self.sim
         pygame.draw.rect(surface, WHITE, box.inflate(8, 8), width=4)
@@ -1431,6 +1585,9 @@ class PatternEditor(EditorParts):
         if self.testing:
             self._draw_test_panel(surface, x, y)
             return
+        if self.fx is not None:   # (19d)
+            self._draw_fx_panel(surface, x, y)
+            return
         spawner = self.spawner
         if spawner is None:
             self._draw_overview(surface, x, y)
@@ -1457,6 +1614,41 @@ class PatternEditor(EditorParts):
             thumb = max(20, track * track // total)
             at = top + (track - thumb) * self.panel_scroll // most
             surface.fill(DARK, (PANEL.right - 4, at, 3, thumb))
+
+    def _draw_fx_panel(self, surface, x, y):
+        """(19d) The picked effect: what it is, when, and its settings."""
+        fx = self.fx
+        count = len(self.model.get("effects") or [])
+        self._text(surface, f"Effect {self.picked_fx + 1} of {count}", (x, y), GREY, font=self.tiny)
+        self._text(surface, FX_KINDS.get(fx.get("do"), "?"), (x, y + 20))
+        label_w = self._label_w()
+        rows = [("choice", "fx_do", list(FX_KINDS), FX_KINDS), ("number", "fx_at")]
+        if fx.get("do") == "shake":
+            rows += [("number", "fx_strength"), ("number", "fx_time")]
+        elif fx.get("do") == "flash":
+            colors = list(COLORS)
+            current = fx.get("color", "white")
+            if current not in colors:
+                colors.append(current)
+            rows += [("choice", "fx_color", colors, {c: c.title() if not c.startswith("#") else c for c in colors}),
+                     ("number", "fx_time")]
+        else:
+            rows += [("choice", "fx_effect", list(effects.NAMES), effects.NAMES), ("number", "fx_x"), ("number", "fx_y")]
+        row_y = y + 58
+        for row in rows:
+            self._draw_row(surface, x, row_y, row, label_w)
+            row_y += 34
+        notes = {"shake": "The whole screen shakes, dying down.",
+                 "flash": f"A colour over the screen that fades. Flashes are at least {FLASH_GAP:g} seconds apart, "
+                          "so it never strobes.",
+                 "effect": "Drag it in time on the Effects row; it plays where it's set in the box."}
+        lines = [notes.get(fx.get("do"), "")] + [p for p in self.problems if "flash" in p]
+        for text in lines:
+            for line in wrap_text(self.tiny, text, PANEL.width - 24):
+                self._text(surface, line, (x, row_y + 4), WARN if text in self.problems else GREY, font=self.tiny)
+                row_y += 19
+        self._button(surface, (x, PANEL.bottom - 36, 110, 30), "Remove", self.delete_fx,
+                     "Remove this effect (Delete, or right-click it on the timeline).")
 
     def _label_w(self):
         if not hasattr(self, "label_w"):
@@ -1558,7 +1750,7 @@ class PatternEditor(EditorParts):
 
     def _draw_row(self, surface, x, y, row, label_w):
         kind = row[0]
-        address = ("s", row[1]) if kind not in ("more", "text") else None
+        address = (("e" if row[1].startswith("fx_") else "s"), row[1]) if kind not in ("more", "text") else None
         if kind == "number":
             spec = NUMBERS[row[1]]
             self._text(surface, spec[0], (x, y + 2), GREY)
@@ -1568,7 +1760,7 @@ class PatternEditor(EditorParts):
             self._text(surface, CHOICES[row[1]][0], (x, y + 2), GREY)
             self.hot.append(Hot((x, y, label_w, 30), None, CHOICES[row[1]][1]))
             self._choice(surface, x + label_w, y, PANEL.right - 12 - x - label_w, address, row[2], row[3],
-                         swatch=row[1] == "color")
+                         swatch=row[1] in ("color", "fx_color"))
         elif kind == "toggle":
             self._text(surface, TOGGLES[row[1]][0], (x, y + 2), GREY)
             self.hot.append(Hot((x, y, label_w, 30), None, TOGGLES[row[1]][1]))
@@ -1711,6 +1903,7 @@ class PatternEditor(EditorParts):
             handle = pygame.Rect(round(x_end) - 6, top + 2, 12, RULER_H - 4)
             surface.fill(YELLOW if (self.drag or {}).get("what") == "length" else WHITE, handle)
             self.hot.append(Hot(handle.inflate(4, 0), None, "The end of the attack: drag it to change its length."))
+        self._draw_fx_row(surface)   # (19d)
         # rows
         for r in range(ROWS):
             index = self.row_top + r
@@ -1751,6 +1944,37 @@ class PatternEditor(EditorParts):
             self._button(surface, (x, y, width, 32), text, action, help, enabled=on)
             x += width + 6
         self._text(surface, "Timeline at strength 1", (TRACK.right, y + 8), DARK, font=self.tiny, right=True)
+
+    def _draw_fx_row(self, surface):
+        """(19d) The Effects row: a mark for each shake, flash and effect at its time."""
+        clip_l, clip_r = TRACK.left, TRACK.right
+        row = pygame.Rect(LABELS.left, FX_TOP, clip_r - LABELS.left, FX_H)
+        surface.fill((20, 20, 26), row)
+        picked_row = self.fx is not None
+        self._text(surface, "Effects", (LABELS.left + 10, FX_TOP + 3), YELLOW if picked_row else GREY, font=self.tiny)
+        self.hot.append(Hot((LABELS.left, FX_TOP, LABELS.width, FX_H), None,
+                            "Shakes, flashes and effects at set times (19d). Click the row to add one."))
+        cy = FX_TOP + FX_H // 2
+        for i, fx in enumerate(self.model.get("effects") or []):
+            x = round(self._fx_x(fx))
+            if not clip_l - 8 <= x <= clip_r + 8:
+                continue
+            colour = YELLOW if i == self.picked_fx else WHITE
+            if fx.get("do") == "shake":
+                points = [(x - 7, cy), (x - 4, cy - 6), (x - 1, cy + 6), (x + 2, cy - 6), (x + 5, cy + 6), (x + 7, cy)]
+                for a, b in zip(points, points[1:]):
+                    pygame.draw.line(surface, colour, a, b, 2)
+            elif fx.get("do") == "flash":
+                surface.fill(color_value(fx.get("color", "white")), (x - 5, cy - 5, 10, 10))
+                pygame.draw.rect(surface, colour, (x - 6, cy - 6, 12, 12), width=1)
+            else:
+                pygame.draw.line(surface, colour, (x - 6, cy), (x + 6, cy), 2)
+                pygame.draw.line(surface, colour, (x, cy - 6), (x, cy + 6), 2)
+                pygame.draw.line(surface, colour, (x - 3, cy - 3), (x + 3, cy + 3))
+                pygame.draw.line(surface, colour, (x - 3, cy + 3), (x + 3, cy - 3))
+        self.hot.append(Hot((clip_l, FX_TOP, TRACK.width, FX_H), None,
+                            "Click to add a shake here (the panel changes it to a flash or an effect); drag one to "
+                            "move it; right-click one to remove it."))
 
     def _add_from_button(self):
         start = round(_clamp(_snap(self.scrub, SNAP_TIME), 0, max(0.0, self._get(("p", "duration")) - 1)), 3)
@@ -1802,6 +2026,12 @@ def _normal(data):
         spawner["name"] = name[:MAX_SPAWNER_NAME]
         taken.add(spawner["name"])
     model["spawners"] = spawners
+    fx = [e for e in model.get("effects") or [] if isinstance(e, dict) and e.get("do") in FX_KINDS
+          and isinstance(e.get("at"), (int, float)) and not isinstance(e.get("at"), bool)]   # (19d)
+    if fx:
+        model["effects"] = fx[:MAX_EFFECTS]
+    else:
+        model.pop("effects", None)
     model.setdefault("name", "New pattern")
     model.setdefault("duration", 6)
     model.setdefault("box", [280, 200])

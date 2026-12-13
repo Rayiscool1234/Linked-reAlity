@@ -1,0 +1,26 @@
+{
+  "format": 1,
+  "name": "UNDERTALE: a quick fade",
+  "length": 0.4,
+  "swap": 0.2,
+  "layers": [
+    {
+      "kind": "shape",
+      "shape": "full",
+      "keys": [
+        {
+          "at": 0,
+          "alpha": 0
+        },
+        {
+          "at": 0.2,
+          "alpha": 1
+        },
+        {
+          "at": 0.4,
+          "alpha": 0
+        }
+      ]
+    }
+  ]
+}

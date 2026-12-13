@@ -8,7 +8,7 @@
 <p align="center">
   <img alt="Python 3.13" src="https://img.shields.io/badge/python-3.13-3776AB?logo=python&logoColor=white">
   <img alt="pygame 2.6" src="https://img.shields.io/badge/pygame-2.6-2E8B57">
-  <img alt="Progress: step 19c of 20" src="https://img.shields.io/badge/progress-step%2019c%20of%2020-FFD700">
+  <img alt="Progress: step 19d of 20" src="https://img.shields.io/badge/progress-step%2019d%20of%2020-FFD700">
   <img alt="Status: in development" src="https://img.shields.io/badge/status-in%20development-orange">
 </p>
 
@@ -39,9 +39,10 @@ from other people are safe to play.
 | ✏️ **Sprite maker** | Draw looks and tiles pixel by pixel in the game: **Draw** in the Look gallery (a look from nothing) or in the look importer (every facing of what's picked, battle poses too), and **Draw** by a tile in the map maker (or **Add tileset > Draw one**). Pencil, eraser, fill, line, rectangle, colour picker, select and move, mirror drawing, the last frame shown faintly, a picture to trace, frames to copy, zoom, undo, and the animation playing as you draw; pens of any size, square or round, with up to 8 saved; a palette saved with each look or tileset |
 | 🧍 **Characters** | Your own characters with looks, voices, portraits and a bio; progress is saved per character and per world; export a character as a `.zip` to share it. Your looks, voices and portrait sets have a place of their own in **Create** too (18c) |
 | 📚 **Library** | Share looks, tilesets, stamps, room templates, voices, portrait sets, bullet patterns and transitions with everyone on your master server, and get what others shared (**Create > Library**, or **Library** in the Look gallery, the voice list and a room's Tiles tab): search, newest or most downloaded, previews, Update when there's a newer version, credit to whoever made it, reports, and tools for the server's owner (18c) |
-| ⚔️ **Battles** | FIGHT, ACT, MAGIC, ITEM, SPARE and DEFEND with a timing bar, TP, spells and mercy; bullet patterns as files, including blue and orange bullets |
+| ⚔️ **Battles** | FIGHT, ACT, MAGIC, ITEM, SPARE and DEFEND with a timing bar, TP, spells and mercy; bullet patterns as files, including blue and orange bullets. Hits flash and shake, damage pops out in the attacker's SOUL colour, HP and TP bars slide, and big hits shake the screen (19d) |
 | ❤️ **The SOUL** | Your SOUL in one of seven colours or your own (**SOUL** in the character editor). Attacks can put it in a state: blue (gravity and jumping), green (a shield), yellow (shooting), magenta (lines), orange (can't stop) or cyan (hops), shown by its outline, with platforms and switches in the box (19a) |
 | 🎬 **Transitions** | The screen changes with style: battles start the DELTARUNE way (the party jumps to its spots, the enemy you walked into slides in) or the UNDERTALE way (the heart blinks on you and flies to FIGHT), and end by jumping back. Fades, a closing circle, blinds, diamonds and pixelating for warps. Each world picks its own, a battle can pick another (19b), and you can make your own in the game (**Create > Transitions**): layers on a timeline, keys you drag, curves, pictures and sounds, played between the world's own rooms and battles as you work (19c) |
+| ✨ **Effects** | Sparkles, dust and smoke: placed in rooms (going on for everyone there), played in transitions, and set in bullet patterns along with screen shakes and flashes (19d). Menus slide in and text boxes grow open |
 | 🤝 **Together** | Co-op battles (others nearby can ask to join yours) and friendly one-on-one battles between players |
 | 🎨 **Pattern editor** | Make bullet patterns in the game: a timeline, a live preview, test them with your own heart, fairness warnings; use them as your own attacks |
 | 👾 **Enemy and battle editors** | Make a world's enemies (**Create > Enemies**): stats, looks (import a sprite sheet), attacks, words, ACTs with effects, item drops, sounds and music, balance warnings. Put them in battles (**Create > Battles**) with allies, a background, music and their own rules. Fight either straight away |
@@ -168,9 +169,10 @@ In names, bios and chat, **Ctrl+Backspace** deletes a whole word.
 | **Space** | Test the pattern with your own heart |
 | **Ctrl+Z** / **Ctrl+Y** | Undo / redo |
 | **Ctrl+C** / **Ctrl+V** / **Ctrl+D** | Copy, paste, duplicate a spawner |
-| **Delete** | Remove a spawner |
+| **Delete** | Remove a spawner (or the picked effect) |
 | **Ctrl+S** | Save |
 | **Arrow keys** | Nudge the picked spawner |
+| **Right-click** | On the Effects row: remove a shake, flash or effect (19d) |
 
 </details>
 
@@ -270,6 +272,7 @@ Every format is explained at the top of the file that reads it:
 | Bullet patterns | [`patterns.py`](patterns.py) |
 | The SOUL's colours and states, platforms and switches | [`soulstates.py`](soulstates.py), [`bullets.py`](bullets.py) |
 | Transitions, and the curves things move along | [`transitions.py`](transitions.py), [`tween.py`](tween.py) |
+| Effects (sparkles, dust, smoke), shakes and bouncing numbers | [`effects.py`](effects.py) |
 | The transition maker (Create > Transitions) | [`transitionlib.py`](transitionlib.py), [`transitioneditor.py`](transitioneditor.py), [`transitionmenu.py`](transitionmenu.py), [`transitionpreview.py`](transitionpreview.py) |
 | Sprites and animations | [`sprites.py`](sprites.py) |
 | Character looks from pictures (the look importer) | [`lookimport.py`](lookimport.py) |
@@ -541,6 +544,45 @@ world's own sounds it plays.
 - **Space** plays it, **Try it** plays it once on the whole screen, Ctrl+Z and Ctrl+Y undo
   and redo, **Ctrl+S** saves, Escape goes back (asking if anything changed). Unsaved work
   is kept as a draft if the game closes.
+- **Effect** layers (19d) play sparkles, dust or smoke at the layer's spot, from its first
+  key: once, or over and over for as long as its keys go on. The party leaves fading
+  afterimages behind as it jumps.
+
+### Effects (19d)
+
+Battles move: a hit enemy flashes white and shakes, and the damage pops out of it, bouncing
+once, in the attacker's SOUL colour (**Settings > Coloured numbers** turns that off: white).
+Hits on your side show red numbers (heals green), flash the one hit and shake their HP box;
+a hit of a quarter of your HP or more shakes your screen. HP and TP bars slide, with a
+lighter strip showing what was just lost. The party's boxes and the buttons slide up once
+the battle's intro is over and down before it ends, the bullet box grows to each attack's
+size, and the buttons nudge up as you pick them. Outside battles, the pause menu slides in
+and text boxes grow open.
+
+The game has three effects: **sparkles**, **dust** and **smoke**. They go:
+
+- **In rooms**: the room editor's **Effect** (on the bar under the room) places one that goes
+  on for as long as you're in the room, for everyone there, over the players or under them.
+  Up to 16 a room. In a placed file it's `{"kind": "effect", "x": 120, "y": 96, "effect":
+  "sparkles", "layer": "under"}` (`layer` left out: over).
+- **In patterns**: the pattern editor's **Effects** row, above the spawners, holds the
+  attack's shakes, flashes and effects. Click the row to add one where you click, drag it
+  to move it, right-click it (or **Delete**) to remove it; the panel picks what it is. In a
+  pattern's file:
+
+```json
+"effects": [
+  {"at": 0.5, "do": "shake", "strength": 8, "time": 0.4},
+  {"at": 1.0, "do": "flash", "color": "red", "time": 0.2},
+  {"at": 2.0, "do": "effect", "effect": "dust", "x": 0.5, "y": 1}
+]
+```
+
+  A shake moves the screen (1 to 20 pixels, for 0.1 to 2 seconds). A flash covers it with a
+  colour that fades (at most half a second), and flashes at least half a second apart: a
+  closer one is left out, so nothing strobes. An effect plays across (`x`) and down (`y`) the
+  box, 0 to 1. Older versions of the game play the pattern without them.
+- **In transitions**: an **Effect** layer (above).
 
 ## ✦ Roadmap
 
@@ -570,7 +612,8 @@ world's own sounds it plays.
 - [x] The SOUL: your colour, seven states, platforms and switches, and patterns in the library (19a)
 - [x] Transitions: DELTARUNE's and UNDERTALE's battle starts, warps, and a world's own (19b)
 - [x] The transition maker: layers, keys and curves on a timeline, with a live preview (Create > Transitions, 19c)
-- [ ] Effects (19d) and cutscenes (19e)
+- [x] Effects: battles that flash, shake and slide, sparkles, dust and smoke in rooms, patterns and transitions (19d)
+- [ ] Cutscenes (19e)
 - [ ] Abilities and magic by race (19f), and the vessel maker (19g)
 - [ ] Parties: player parties, following, and companions (20)
 

@@ -41,6 +41,10 @@ editor's list call it.
     shop        (16d) a shopkeeper: "sprite", "facing", "solid" (default true), "shop" (one
                 of the world's shops; with "server": true, one of the server's own, live
                 only) and "intro": a page said before the shop opens (optional). Z opens it
+    effect      (19d) one of the game's effects (effects.py), going on while you're in the
+                room: "effect": "sparkles", "dust" or "smoke", at its x, y; "layer": "under"
+                the players or "over" them (the default). Up to 16 a room. Tiled can make
+                them too: a point object of class "effect" with the same properties
 
 TALK is "talk": {"pages": [...]} or "script": "<one of the world's scripts>":
     a page  {"text": "* Hi!", "face": "pip_happy", "voice": "low",
@@ -73,9 +77,12 @@ from tiled import MapObject, ObjectLayer
 
 FORMAT = 1
 WORLD_FORMAT = 2                 # the manifest's format_version once a world has placed things
-KINDS = ("person", "sign", "chest", "door", "spawn", "trigger", "enemy", "wall", "decoration", "shop")
+KINDS = ("person", "sign", "chest", "door", "spawn", "trigger", "enemy", "wall", "decoration", "shop", "effect")
 KIND_NAMES = {"person": "Person", "sign": "Sign", "chest": "Chest", "door": "Door", "spawn": "Spawn point",
-              "trigger": "Trigger", "enemy": "Enemy", "wall": "Wall", "decoration": "Decoration", "shop": "Shop"}
+              "trigger": "Trigger", "enemy": "Enemy", "wall": "Wall", "decoration": "Decoration", "shop": "Shop",
+              "effect": "Visual effect"}   # (19d: effect; not a talk's effects)
+ROOM_EFFECTS = ("sparkles", "dust", "smoke")   # (19d) effects.EFFECTS (the server reads these files too)
+MAX_ROOM_EFFECTS = 16
 RECT_KINDS = ("door", "trigger", "wall")
 TALKERS = ("person", "sign", "trigger")
 FACINGS = ("down", "left", "right", "up")
@@ -138,6 +145,9 @@ def check_layer(raw, where="placed"):
             continue
         if thing["id"] in seen:
             problems.append(f"{where}: two things have the id {thing['id']}; the second is left out")
+            continue
+        if thing["kind"] == "effect" and sum(t["kind"] == "effect" for t in layer["things"]) >= MAX_ROOM_EFFECTS:
+            problems.append(f"{where}: at most {MAX_ROOM_EFFECTS} effects in a room; the rest are left out")
             continue
         seen.add(thing["id"])
         layer["things"].append(thing)
@@ -226,6 +236,13 @@ def _check_thing(raw, where, problems):
             thing["intro"] = intro[:MAX_TEXT]
     if kind == "decoration" and raw.get("layer") in LAYERS:
         thing["layer"] = raw["layer"]
+    if kind == "effect":   # (19d)
+        if raw.get("effect") not in ROOM_EFFECTS:
+            problems.append(f"{where}: \"effect\" must be one of {', '.join(ROOM_EFFECTS)}")
+            return None
+        thing["effect"] = raw["effect"]
+        if raw.get("layer") == "under":
+            thing["layer"] = "under"
     if kind in TALKERS:
         talk = _check_talk({k: raw[k] for k in ("talk", "script") if k in raw}, where, problems)
         if talk:
@@ -951,6 +968,9 @@ def _objects(world, room_id, thing, object_id, talk_for, problems, label, where,
     feet = lambda oid, p: [_feet_object(oid, name, "", x, y, box, p, source)]
     if kind == "wall":
         return rect("wall", props)
+    if kind == "effect":   # (19d) a point the room draws its effect at
+        props.update(effect=thing["effect"], layer=thing.get("layer", "over"))
+        return [MapObject(object_id, name, "effect", "point", x, y, 0, 0, 0, props, source)]
     if kind == "spawn":
         return [MapObject(object_id, thing["name"], "spawn", "point", x, y, 0, 0, 0,
                           dict(props, facing=thing.get("facing", "down")), source)]
@@ -1155,4 +1175,6 @@ def new_thing(kind, layer, x, y, tile=16):
         thing["facing"] = "down"
     elif kind == "shop":   # (16d: the shop itself is picked by the editor)
         thing.update(sprite="player", facing="down")
+    elif kind == "effect":   # (19d)
+        thing["effect"] = "sparkles"
     return thing

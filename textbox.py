@@ -11,6 +11,9 @@ split across extra pages automatically. Markup (colours, pauses...) is in textma
 
 Controls, as in Deltarune: Z / Enter moves on once a page has finished typing,
 X / Shift finishes it at once, arrow keys pick a choice. The mouse works too.
+
+(19d) A box that wasn't showing grows open from its middle (OPEN_TIME) before the text
+starts; the pages after it in the same talk don't. grow = False turns that off (battles).
 """
 import math
 import random
@@ -38,6 +41,7 @@ class TextBox:
     EDGE = 20                 # gap to the top/bottom edge
     PAD_X, PAD_Y = 40, 30
     FACE_AREA = 170           # width kept for a portrait
+    OPEN_TIME = 0.12          # (19d) seconds to grow open from the middle
     BLIP_GAP = 0.05           # shortest time between two voice blips
 
     def __init__(self, font_obj, panel, screen_size=(1280, 720)):
@@ -51,6 +55,9 @@ class TextBox:
         self.background = panel.build(size)
         self.active = False
         self.time = 0.0
+        self.grow = True          # (19d)
+        self.opening = None       # seconds since it started growing open (None: open)
+        self.ended_at = -1.0      # when the last page ended (a page straight after doesn't grow)
         self.warnings = []
         self._glyphs = {}     # (char, colour) -> rendered letter
         self._widths = {}
@@ -61,6 +68,8 @@ class TextBox:
     def say(self, text, face=None, voice=None, choices=(), on_done=None, top=False):
         """Show a page of text. face: a Surface or None; voice: a function that plays
         one blip, or None for silence; choices: up to 4 short strings."""
+        if self.grow and not self.active and self.time - self.ended_at > 0.05:
+            self.opening = 0.0   # (19d: it wasn't showing: grow open first)
         self._reset_page()
         self.rect = self.top_rect if top else self.bottom_rect
         self.face = self._scale_face(face) if face is not None else None
@@ -111,11 +120,18 @@ class TextBox:
         """Take the box away without calling on_done (e.g. leaving the world)."""
         self.active = False
         self.on_done = None
+        self.opening = None
+        self.ended_at = -1.0
 
     # --- Every frame ---
 
     def update(self, dt):
         self.time += dt
+        if self.opening is not None:   # (19d) growing open: the text waits
+            self.opening += dt
+            if self.opening < self.OPEN_TIME:
+                return
+            self.opening = None
         if not self.typing:
             return
         self.timer += dt
@@ -164,6 +180,12 @@ class TextBox:
 
     def draw(self, surface):
         if not self.active:
+            return
+        if self.opening is not None:   # (19d) growing open from the middle
+            k = max(0.05, min(1.0, self.opening / self.OPEN_TIME))
+            height = max(2, round(self.rect.height * (1 - (1 - k) ** 2)))
+            grown = pygame.transform.scale(self.background, (self.rect.width, height))
+            surface.blit(grown, (self.rect.x, self.rect.centery - height // 2))
             return
         surface.blit(self.background, self.rect)
         if self.face is not None:
@@ -217,6 +239,7 @@ class TextBox:
             play_sound("click")
         callback, self.on_done = self.on_done, None
         self.active = False
+        self.ended_at = self.time
         if callback:
             callback(choice)  # may call say() again for the next page
 

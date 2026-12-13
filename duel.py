@@ -29,7 +29,8 @@ import random
 import pygame
 
 from battle import DEFEND_TP, GRAZE_TP, SPELLS, TP_MAX, BattleDef, EnemyDef, Fight, Member
-from battlescreen import BACK, BattleScreen, _fire, _heart, _move
+from battlescreen import BACK, BOX_SHAKE, LAG_COLOUR, BattleScreen, _fire, _heart, _move
+import effects   # (19d)
 import souldraw   # (19a)
 import soulstates
 from sprites import placeholder_sheet
@@ -263,6 +264,8 @@ class DuelScreen(BattleScreen):
                       spells=None if spells is None else [s for s in spells], alert=alert, lock=lock)
         self.fight = fight
         self._apply(state)
+        self.last_hp = {id(m): m.hp for m in fight.party}   # (19d: the real HP isn't a change)
+        self.bars = {}
         if not lead:
             self.box.close()
             self.queue, self.after = [], None
@@ -466,8 +469,8 @@ class DuelScreen(BattleScreen):
         self.bar_wait = 0.7
         self.defeat_line = None
         x, y = self._foe_spot(self.fight.foes[0])
-        self.popups.append(["GREAT!" if (accuracy or 0) > 0.8 else "OK" if accuracy else "MISS",
-                            x, y - 60, WHITE if accuracy else GREY, 1.0])
+        self.numbers.append(effects.Number("GREAT!" if (accuracy or 0) > 0.8 else "OK" if accuracy else "MISS",
+                                           WHITE if accuracy else GREY, x - 30, y - 50, self.time))   # (19d)
         self.my_accuracy = accuracy
 
     def _start_fights(self):   # (after the bar)
@@ -581,13 +584,10 @@ class DuelScreen(BattleScreen):
     def _hurt(self, pid, damage):
         """Show damage on whoever took it (and tell the other game)."""
         if pid == self.you:
-            x, y = self._member_spot(self.fight.party[0])
-            self.popups.append([str(damage), x, y - 80, (255, 70, 70), 1.0])
-            self.set_pose(self.fight.party[0], "hurt")   # (17c)
+            self.set_pose(self.fight.party[0], "hurt")   # (17c; 19d: your number comes from your HP changing)
         else:
-            x, y = self._foe_spot(self.fight.foes[0])
-            self.popups.append([str(damage), x, y - 60, (255, 70, 70), 1.0])
-            self.hurt[0] = 0.5
+            self.number_on_foe(self.fight.foes[0], damage, self.fight.party[0])   # (19d: in your SOUL's colour)
+            self._react(self.fight.foes[0])
         self._sound("hurt")
         if self.lead:
             self._send("hurt", pid=pid, damage=damage)
@@ -752,7 +752,7 @@ class DuelScreen(BattleScreen):
         if not self.active:
             return
         if self.phase == "wait":
-            rect = self.box.bottom_rect
+            rect = self.box.bottom_rect.move(0, self._ui_dy())   # (19d: it slides with the rest)
             surface.blit(self.menu_back, rect)
             surface.blit(self.font.render(fit_text(self.font, self.wait_text or "* ...", rect.width - 80), True, WHITE),
                          (rect.x + 40, rect.y + 30))
@@ -762,21 +762,35 @@ class DuelScreen(BattleScreen):
             elif not self.lead and self.clock_until is not None and len(self.waiting_ids) == 1:
                 draw_clock(surface, self.small, self.clock_until - self.time)
 
+    def _motion(self, dt):
+        super()._motion(dt)
+        foe = self.fight.foes[0]
+        self._slide("foe", max(0, foe.hp), foe.max_hp, dt)   # (19d: their bar slides too)
+
     def _draw_status(self, surface):
-        """Your HP and theirs."""
+        """Your HP and theirs (19d: sliding, with what was just lost catching up)."""
         me, foe = self.fight.party[0], self.fight.foes[0]
         width = 300
         start = (self.size[0] - (width * 2 + 16)) // 2
-        for i, (name, hp, max_hp, active) in enumerate(((me.name, me.hp, me.max_hp, self.phase == "choose"),
-                                                         (foe.name, foe.hp, foe.max_hp, False))):
+        for i, (key, name, hp, max_hp, active) in enumerate(((id(me), me.name, me.hp, me.max_hp, self.phase == "choose"),
+                                                              ("foe", foe.name, foe.hp, foe.max_hp, False))):
             rect = pygame.Rect(start + i * (width + 16), 386, width, 46)
+            if key in self.box_shakes:
+                if self.time - self.box_shakes[key] >= BOX_SHAKE[0]:
+                    del self.box_shakes[key]
+                else:
+                    rect.x += effects.shake(self.time - self.box_shakes[key], *BOX_SHAKE)
             pygame.draw.rect(surface, (0, 0, 0), rect)
             pygame.draw.rect(surface, (255, 255, 0) if active else GREY, rect, width=2)
             surface.blit(self.small.render(name, True, (255, 255, 0) if active else WHITE), (rect.x + 10, rect.y + 8))
             bar = pygame.Rect(rect.x + 130, rect.y + 12, 90, 20)
             surface.fill((120, 20, 20), bar)
-            surface.fill((255, 255, 0), (bar.x, bar.y, round(bar.width * max(0, hp) / max(1, max_hp)), bar.height))
-            surface.blit(self.small.render(f"{max(0, hp)}/{max_hp}", True, WHITE), (bar.right + 8, rect.y + 8))
+            shown, lag, _wait = self.bars.get(key) or (max(0, hp), max(0, hp), 0)
+            width_of = lambda value: round(bar.width * max(0, min(max_hp, value)) / max(1, max_hp))
+            if lag > shown:
+                surface.fill(LAG_COLOUR, (bar.x, bar.y, width_of(lag), bar.height))
+            surface.fill((255, 255, 0), (bar.x, bar.y, width_of(shown), bar.height))
+            surface.blit(self.small.render(f"{max(0, round(shown))}/{max_hp}", True, WHITE), (bar.right + 8, rect.y + 8))
 
     def _draw_bullets(self, surface):
         if self.wave is None:
