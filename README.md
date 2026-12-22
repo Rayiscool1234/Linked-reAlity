@@ -206,7 +206,9 @@ The game finds the master server by itself: **Settings > Master server** is on *
 so there's nothing to type (19e fix 2). When it starts, it reads the address from
 [`master.txt`](master.txt) here on GitHub, and it remembers the last one for when it can't.
 **My own** uses the address you type instead, and **Off** uses none (then nothing is looked
-up either). It works while this repository is public.
+up either). It works while this repository is public. The game brings its own list of the
+certificate authorities that https sites are checked with (`Assets/certificates.pem`), so it
+also works on a new Windows PC, which knows only a few (19e fix 3).
 
 <details>
 <summary><b>An always-online server</b></summary>

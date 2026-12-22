@@ -3274,6 +3274,9 @@ join_menu.add(Row([Button("Join", font, (0, 0), join_typed_address),
 # (19e fix 2) The master server: Automatic (its address is looked up online: masterfind.py), an
 # address of your own, or off. Automatic's address is never shown: there's nothing to do with it.
 master_finder = MasterFinder()
+WHY_NOT_FOUND = {"internet": "is the internet on?",   # (19e fix 3)
+                 "certificate": "couldn't check GitHub: is this PC's date right?",
+                 "file": "GitHub didn't have its address: try again in a bit"}
 
 
 def own_master():
@@ -3301,7 +3304,7 @@ def no_master():
         return "It's switched off in Settings."
     if master_finder.state == "none":
         return "There isn't one at the moment."
-    return "It couldn't be found (is the internet on?)."
+    return f"It couldn't be found ({WHY_NOT_FOUND.get(master_finder.why, WHY_NOT_FOUND['internet'])})."
 
 
 def refresh_master():
@@ -3359,7 +3362,7 @@ def show_master_setting(field=True):
     elif master_text():
         text = "Join codes, online games and the library: ready"
     else:
-        text = "Couldn't find the server for join codes, online games and the library"
+        text = f"Couldn't find the server: {WHY_NOT_FOUND.get(master_finder.why, WHY_NOT_FOUND['internet'])}"
     master_note.set_text(text, GREY)
 
 

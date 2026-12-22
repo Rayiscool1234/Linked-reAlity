@@ -30,6 +30,10 @@ Tcl/Tk (used for the file pickers)
   https://fontstruct.com/fontstructions/show/534034
   Because of this licence, this release may not be sold.
 
+Mozilla's list of certificate authorities (Assets/certificates.pem)
+  The Mozilla Public License 2.0, unchanged from certifi:
+  https://mozilla.org/MPL/2.0/  (source: https://github.com/certifi/python-certifi)
+
 PyInstaller
   The game was packed into this folder with PyInstaller
   (https://pyinstaller.org), whose licence lets programs made with it be

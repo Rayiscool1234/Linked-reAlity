@@ -10,6 +10,7 @@ To move the server, change that one file: every game finds the new address by it
     finder.poll()             each frame: True once, when a look-up has just ended
     finder.looking            it's still looking
     finder.state              "new", "found", "none" (the file says there's no server now) or "failed"
+    finder.why                when it failed: "internet", "certificate" or "file" (see reason)
     finder.address            what it found: "example.com" or "example.com:7780" ("" for none)
     finder.refresh()          looks again if the last answer is old or it failed a while ago
     find_now()                waits for the answer instead (server.py --master auto)
@@ -17,6 +18,11 @@ To move the server, change that one file: every game finds the new address by it
 Whoever can change that file decides which server every game talks to, so it's read over
 https only (never with the checks turned off), only the first 4 KB of it, and only
 something that is an address is used: anything else counts as not found.
+
+(19e fix 3) The game brings the list of certificate authorities that sites are checked with
+(Assets/certificates.pem) and uses it beside the computer's own. A new Windows PC knows only a
+few, and fetches one when a program that uses Windows' own https needs it; Python doesn't, so
+there GitHub couldn't be checked and Automatic never found the server.
 """
 import os
 import re
@@ -27,17 +33,35 @@ import urllib.error
 import urllib.request
 
 from netproto import MASTER_PORT, parse_address
+from paths import ASSETS_DIR
 from versions import MASTER_FILE_URL
 
 TIMEOUT = 6.0          # seconds to answer
 MAX_SIZE = 4096
 TRY_AGAIN = 20.0       # after it failed: seconds before the next try
 FRESH_FOR = 600.0      # how long an answer counts as new
-# Where systems keep the certificates https is checked with. Python knows its own place for
-# them, but a copy of the game made into a program for a Mac or Linux may not find it there
-CERTIFICATES = ("/etc/ssl/cert.pem", "/etc/ssl/certs/ca-certificates.crt", "/etc/pki/tls/certs/ca-bundle.crt",
-                "/etc/ssl/ca-bundle.pem")
+CERTIFICATES = ASSETS_DIR / "certificates.pem"   # (19e fix 3) the game's own list
+# Where Macs and Linux keep theirs. Python knows its own place for them, but a copy of the
+# game made into a program may not find it there
+SYSTEM_CERTIFICATES = ("/etc/ssl/cert.pem", "/etc/ssl/certs/ca-certificates.crt", "/etc/pki/tls/certs/ca-bundle.crt",
+                       "/etc/ssl/ca-bundle.pem")
 _HOST = re.compile(r"[0-9A-Za-z._:-]{1,253}")
+
+
+def _checks():
+    """What to check the site with, in turn: every list there is together (the computer's own
+    may have one that a company or an antivirus program added), then only the game's, in case
+    something in the others gets in the way."""
+    everything = ssl.create_default_context()
+    for path in (CERTIFICATES,) + SYSTEM_CERTIFICATES:
+        if os.path.isfile(path):
+            try:
+                everything.load_verify_locations(cafile=str(path))
+            except (ssl.SSLError, OSError) as err:
+                print(f"[master] Couldn't read the certificates in {path}: {err}")
+    yield everything
+    if os.path.isfile(CERTIFICATES):
+        yield ssl.create_default_context(cafile=str(CERTIFICATES))
 
 
 def fetch(url, timeout=TIMEOUT):
@@ -45,12 +69,9 @@ def fetch(url, timeout=TIMEOUT):
     if not url.lower().startswith("https://"):
         raise OSError("the address file must be on https")
     request = urllib.request.Request(url, headers={"User-Agent": "LinkedReality", "Cache-Control": "no-cache"})
-    problem = OSError("no certificates to check it with")
-    for certificates in (None,) + CERTIFICATES:
-        if certificates is not None and not os.path.isfile(certificates):
-            continue
+    problem = None
+    for context in _checks():
         try:
-            context = ssl.create_default_context(cafile=certificates)
             with urllib.request.urlopen(request, timeout=timeout, context=context) as answer:
                 if not answer.geturl().lower().startswith("https://"):
                     raise OSError("the address file moved off https")
@@ -58,10 +79,20 @@ def fetch(url, timeout=TIMEOUT):
         except urllib.error.URLError as err:
             if not isinstance(err.reason, ssl.SSLCertVerificationError):
                 raise
-            problem = err   # (these certificates don't know the site: maybe the next ones do)
-        except ssl.SSLError as err:   # (a certificates file that can't be read)
-            problem = err
+            problem = problem or err
     raise problem
+
+
+def reason(err):
+    """What went wrong, for the player: "certificate" (the site couldn't be checked: most often
+    the computer's date is wrong, or something on the network stands in between), "file" (GitHub
+    answered, but not with an address) or "internet" (it wasn't reached)."""
+    cause = getattr(err, "reason", None)
+    if isinstance(err, ssl.SSLCertVerificationError) or isinstance(cause, ssl.SSLCertVerificationError):
+        return "certificate"
+    if isinstance(err, (urllib.error.HTTPError, ValueError)):
+        return "file"
+    return "internet"
 
 
 def read_address(data):
@@ -86,9 +117,10 @@ class MasterFinder:
         self.state = "new"
         self.address = ""
         self.problem = None      # why it failed, for the console
+        self.why = None          # (19e fix 3) ...and in one word, for the player (reason)
         self.ended = 0.0         # when the last look-up ended (time.monotonic)
         self._thread = None
-        self._answer = None      # (state, address, problem) from the thread
+        self._answer = None      # (state, address, problem, why) from the thread
 
     @property
     def looking(self):
@@ -112,7 +144,7 @@ class MasterFinder:
         """Take in a finished look-up. True when one just ended."""
         if self._thread is None or self._answer is None:
             return False
-        self.state, self.address, self.problem = self._answer
+        self.state, self.address, self.problem, self.why = self._answer
         self._thread, self._answer = None, None
         self.ended = time.monotonic()
         return True
@@ -120,9 +152,9 @@ class MasterFinder:
     def _look(self):
         try:
             address = read_address(fetch(self.url))
-            self._answer = ("found" if address else "none", address, None)
+            self._answer = ("found" if address else "none", address, None, None)
         except Exception as err:   # (whatever went wrong out there, the game goes on without it)
-            self._answer = ("failed", "", f"{type(err).__name__}: {err}")
+            self._answer = ("failed", "", f"{type(err).__name__}: {err}", reason(err))
 
 
 def find_now(url=MASTER_FILE_URL):
