@@ -43,7 +43,7 @@ from patternlib import (DEFAULTS, LATE, analyse, check_name, clean, color_value,
 from patterns import (BOX_MAX, BOX_MIN, COLORS, FLASH_GAP, KINDS, MAKES, MAX_EFFECTS, MAX_HP, MAX_NAME,
                       MAX_SPAWNER_NAME, MAX_SPAWNERS, ORIGINS, PLATFORMS, SHAPES, parse_pattern)
 from paths import FONTS_DIR
-from ui import GREY, HOVER_BG, WHITE, YELLOW, fit_text, play_sound, wrap_text
+from ui import GREY, HOVER_BG, WHITE, YELLOW, clip_key, fit_text, play_sound, wrap_text
 
 # --- Where things are (the window is 1280x720) ---
 TOP = pygame.Rect(0, 0, 1280, 50)
@@ -702,6 +702,7 @@ class PatternEditor(EditorParts):
             limit = MAX_NAME if typing["address"] == ("p", "name") else MAX_SPAWNER_NAME if typing["kind"] == "text" else 8
             typing["text"] = (typing["text"] + allowed)[:limit]
         elif evt.type == pygame.KEYDOWN:
+            typing["text"] = clip_key(evt, typing["text"])   # (19e fix 2)
             if evt.key == pygame.K_BACKSPACE:
                 typing["text"] = typing["text"][:-1]
                 typing["fresh"] = False

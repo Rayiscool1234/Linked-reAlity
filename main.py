@@ -63,6 +63,7 @@ from identity import load_identity
 from netclient import LanFinder, NetClient
 from netproto import PROTOCOL, lan_address, normalize_code, parse_address
 from online import OnlineSession
+from masterfind import MasterFinder   # (19e fix 2)
 from rendezvous import InternetDialer, MasterQuery, master_address
 from rulesmenu import RulesScreen
 from paths import ASSETS_DIR, FONTS_DIR, USER_DIR, USER_SPRITES_DIR, USER_VOICES_DIR, WORLDS_DIR
@@ -74,12 +75,13 @@ from saves import (Progress, SaveError, load_progress, play_time_text, progress_
 from server import Server
 from serverrules import load_rules, parse_rules, save_rules
 from settings import load_settings, save_settings, set_setting
+from versions import MASTER_SERVER   # (19e fix 2)
 from sprites import SpriteError, SpritePreview, load_look, load_look_file
 import upnp
 from textbox import TextBox
 import ui   # (19d fix 1: ui.ANIMATIONS)
 from ui import (GREY, WHITE, YELLOW, Button, Column, Cycle, KeyRepeat, Label, ListBox, Menu, Panel, Row, Slider, TextBlock,
-                TextField, Toast, Toggle, play_sound, set_sound_player, wrap_text)
+                TextField, Toast, Toggle, play_sound, set_sound_player, with_paste, wrap_text)
 from world_library import (WorldImportError, cleanup_leftovers, content_hash, delete_world,
                            list_worlds, prepare_import)
 from world_library import MAX_WORLD_NAME, check_world_name, duplicate_world, export_world   # (17b)
@@ -219,6 +221,9 @@ class Game:
     master_list = None          # a MasterQuery for the public list (Join screen)
     online_games = []           # what it last returned
     master_problem = None
+    master_then = None          # (19e fix 2) (what, still wanted) waiting until the master server's address is found
+    code_master = None          # (19e fix 2) (host, port) of the master server the join code was found on
+    shown_code = None           # (19e fix 2) the join code on the pause menu's button
     listed_at = -100.0
     finding = None              # a MasterQuery looking up a join code
     finding_code = None
@@ -302,7 +307,7 @@ worlds_main_button = Button("* Worlds", font, center=worlds_menu_pos,
 create_main_button = Button("* Create", font, center=create_menu_pos,
                             callback=lambda: open_create())
 settings_main_button = Button("* Settings", font, center=settings_menu_pos,
-                              callback=lambda: open_menu(settings_menu))
+                              callback=lambda: open_settings(False))
 quit_main_button = Button("* Quit", font, center=quit_menu_pos,
                           callback=quit_game)
 main_buttons = [join_main_button, host_main_button, worlds_main_button, create_main_button,
@@ -671,7 +676,7 @@ def begin_world(world_id, character, online=None):
     elif game.server is not None and online is not None:
         if game.server.link is not None:
             toast.show(f"Hosting {game.server.name}. Join code {game.server.link.code}"
-                       + (" (listed publicly)" if game.server.listed else ""))
+                       + (" (listed publicly)" if game.server.listed else "") + ". Esc > Copy join code")
         else:
             toast.show(f"Hosting {game.server.name}. Friends join at {lan_address()}:{game.server.port}")
     elif online is not None:
@@ -1464,6 +1469,42 @@ def edit_word_list():
         toast.show(f"Your word list is {path}")
 
 
+def join_code_now():
+    """(19e fix 2) The join code of the server you're on (hosting it, or joined with it), or None."""
+    if game.session is None:
+        return None
+    if game.server is not None:
+        return game.server.link.code if game.server.link is not None else None
+    return getattr(game.session.client.dialer, "code", None)
+
+
+def show_join_code():
+    """Every frame: the pause menu has a Copy join code button while there's a code to copy."""
+    code = join_code_now()
+    if code == game.shown_code:
+        return
+    game.shown_code = code
+    items = [item for item in pause_menu.items if item[0] is not pause_code_button]
+    if code is not None:
+        pause_code_button.set_text(f"Copy join code {code}")
+        items.insert([widget for widget, _ in items].index(pause_players_button) + 1, (pause_code_button, 0))
+    pause_menu.items = items
+    pause_menu.layout()
+
+
+def copy_join_code():
+    code = join_code_now()
+    if code is None:
+        return
+    link = game.server.link if game.server is not None else None
+    if not desktop.copy_text(code):
+        toast.show(f"The join code is {code}", NOTE_COLOR)
+    elif link is not None and link.status != "online":
+        toast.show(f"Join code {code} is copied, but it works only once the master server is reached.", NOTE_COLOR)
+    else:
+        toast.show(f"Join code {code} is copied. Friends paste it on the Join screen.")
+
+
 def copy_player_id():
     """Settings > Copy my player ID: what a server's owner needs to make you staff."""
     if game.identity is None:
@@ -2031,7 +2072,7 @@ def start_joining(character):
                            "voice_fp": own_voice.fingerprint if own_voice and own_voice.usable else None,
                            "soul": character.soul}}   # (19a; older servers ignore it)
     if online.get("code"):   # across the internet, through the master server
-        master = master_address(settings["master_server"])
+        master = game.code_master
         game.joining = NetClient(master[0], master[1], "join", hello, game.identity,
                                  dialer=InternetDialer(master, online["code"]))
     else:
@@ -2804,18 +2845,25 @@ def open_host_menu(note=None):
     host_name_field.set_text(settings["host_name"] or "My server")
     host_port_field.set_text(str(settings["host_port"]))
     host_lan.set_value(settings["show_on_lan"])
-    has_master = bool(settings["master_server"].strip())
+    host_router.set_value(settings["open_router_port"])
+    refresh_master()
+    show_host_master(note)
+    open_menu(host_menu)
+
+
+def show_host_master(note=None):
+    """The Host screen's switch and line about the master server (again once it's found)."""
+    has_master = bool(master_text())
     host_public.enabled = has_master
     host_public.set_value(settings["list_publicly"] and has_master)
-    host_router.set_value(settings["open_router_port"])
     if note:
         host_error.set_lines([note])
-    elif not has_master:
-        host_error.set_lines([("No master server is set (Settings), so only your network and people "
-                               "with your address can join.", GREY)])
-    else:
+    elif has_master:
         host_error.set_lines([("You'll get a join code to give friends.", GREY)])
-    open_menu(host_menu)
+    elif master_finder.looking and settings["master_mode"] != "off":
+        host_error.set_lines([("Finding the master server...", GREY)])
+    else:
+        host_error.set_lines([(f"{no_master()} Only your network and people with your address can join.", GREY)])
 
 
 def toggle_router(value):
@@ -2845,8 +2893,11 @@ def start_hosting():
         host_error.set_lines([("The port must be a number from 1024 to 65535 (7777 is usual).",
                                ERROR_COLOR)])
         return
+    if wait_for_master(start_hosting, lambda: host_menu.visible):   # (19e fix 2)
+        host_error.set_lines([("Finding the master server, then your server starts...", GREY)])
+        return
     try:
-        master = master_address(settings["master_server"])
+        master = master_now()
     except ValueError as err:
         host_error.set_lines([(f"The master server setting isn't an address ({err}).", ERROR_COLOR)])
         return
@@ -2882,8 +2933,9 @@ def open_join_menu(note=None):
     game.lan_shown = None
     game.online_games, game.master_problem, game.listed_at = [], None, -100.0
     game.master_list = None
+    refresh_master()
     update_lan_list()
-    hint = ("Pick a game, or type an address or join code." if settings["master_server"].strip()
+    hint = ("Pick a game, or type an address or join code." if master_text() or master_finder.looking
             else "Pick a game, or type an address.")
     join_status.set_lines([note] if note else [(hint, GREY)])
     open_menu(join_menu)
@@ -2891,8 +2943,9 @@ def open_join_menu(note=None):
 
 def update_online_list():
     """Ask the master for its public list now and then while the Join screen is open."""
+    refresh_master()   # (19e fix 2: still not found, or found a good while ago)
     try:
-        master = master_address(settings["master_server"])
+        master = master_now()
     except ValueError:
         master = None
     if master is None:
@@ -2972,15 +3025,18 @@ def join_typed_address():
 
 
 def join_by_code(code):
+    if wait_for_master(lambda: join_by_code(code), lambda: join_menu.visible):   # (19e fix 2)
+        join_status.set_lines([("Finding the master server...", GREY)])
+        return
     try:
-        master = master_address(settings["master_server"])
+        master = master_now()
     except ValueError:
         master = None
     if master is None:
-        join_status.set_lines([("Join codes need a master server. Set its address in Settings.",
-                                ERROR_COLOR)])
+        join_status.set_lines([(f"Join codes need a master server. {no_master()}", ERROR_COLOR)])
         return
     set_setting(settings, "join_address", code)
+    game.code_master = master
     game.finding, game.finding_code = MasterQuery(master, {"t": "find", "code": code}), code
     join_status.set_lines([(f"Looking up {code}...", GREY)])
 
@@ -3079,7 +3135,7 @@ def start_world_download(info, world, host, port, code, then):
     hello = {"game": GAME_VERSION, "player": game.identity.public_hex,
              "world": {"id": str(world.get("id")), "hash": world.get("hash")}}
     if code:
-        master = master_address(settings["master_server"])
+        master = game.code_master
         client = NetClient(master[0], master[1], "download", hello, game.identity,
                            dialer=InternetDialer(master, code))
     else:
@@ -3215,19 +3271,132 @@ join_menu.add(Row([Button("Join", font, (0, 0), join_typed_address),
                    Button("Back", font, (0, 0), go_back)], spacing=60))
 
 # Settings menu
-def keep_master_setting():
-    """Save the Master server field (on Enter and when leaving Settings)."""
-    text = master_field.text.strip()
-    if text == settings["master_server"]:
-        return True
-    try:
-        master_address(text)
-    except ValueError as err:
-        toast.show(f"Master server: {err}", ERROR_COLOR)
-        master_field.set_text(settings["master_server"])
+# (19e fix 2) The master server: Automatic (its address is looked up online: masterfind.py), an
+# address of your own, or off. Automatic's address is never shown: there's nothing to do with it.
+master_finder = MasterFinder()
+
+
+def own_master():
+    """Is it an address you typed? (My own with nothing typed counts as Automatic.)"""
+    return settings["master_mode"] == "own" and bool(settings["master_server"].strip())
+
+
+def master_text():
+    """The address in use now, "" for none (or none found yet)."""
+    if settings["master_mode"] == "off":
+        return ""
+    if own_master():
+        return settings["master_server"].strip()
+    return settings["master_found"].strip() or MASTER_SERVER
+
+
+def master_now():
+    """The same as (host, port), or None. Raises ValueError."""
+    return master_address(master_text())
+
+
+def no_master():
+    """Why there's no master server to use, as a sentence."""
+    if settings["master_mode"] == "off":
+        return "It's switched off in Settings."
+    if master_finder.state == "none":
+        return "There isn't one at the moment."
+    return "It couldn't be found (is the internet on?)."
+
+
+def refresh_master():
+    """Look its address up, if it's Automatic and time to."""
+    if settings["master_mode"] != "off" and not own_master():
+        master_finder.refresh()
+
+
+def wait_for_master(then, still):
+    """For something that needs the master server: True if its address is being looked up and
+    none is known yet. then() runs once that's done, if still() says it's still wanted."""
+    if settings["master_mode"] == "off" or master_text():
         return False
+    refresh_master()
+    if not master_finder.looking:
+        return False   # (it was just tried: say so)
+    game.master_then = (then, still)
+    return True
+
+
+def update_master():
+    """Every frame: take in an address that was found, and go on with what waited for it."""
+    if not master_finder.poll():
+        return
+    if master_finder.state == "failed":
+        print(f"[master] Couldn't look up the master server's address ({master_finder.problem}).")
+    else:
+        if master_finder.address != settings["master_found"]:
+            game.listed_at = -100.0   # (the Join screen's online games: ask the new one)
+        set_setting(settings, "master_found", master_finder.address)
+    show_master_setting(field=False)
+    waiting, game.master_then = game.master_then, None
+    if waiting is not None and waiting[1]():
+        waiting[0]()
+    elif host_menu.visible and not (host_public.enabled and master_text()):
+        show_host_master()   # (it can be used now, or not: say so. Otherwise what's picked there stays)
+
+
+def show_master_setting(field=True):
+    """Settings' box and line for it. field=False: leave what's being typed."""
+    mode = settings["master_mode"]
+    if field:
+        master_field.set_text(settings["master_server"] if mode == "own" else "")
+    master_field.placeholder = "OFF" if mode == "off" else "AUTO"
+    if mode == "off":
+        text = "Off: no join codes, online games or library"
+    elif own_master():
+        text = "Join codes, online games and the library: your own server"
+    elif mode == "own":
+        text = "Type its address and press Enter. Left empty, it's automatic"
+    elif master_finder.looking:
+        text = "Join codes, online games and the library: finding the server..."
+    elif master_finder.state == "none":
+        text = "There's no server for join codes, online games and the library right now"
+    elif master_text():
+        text = "Join codes, online games and the library: ready"
+    else:
+        text = "Couldn't find the server for join codes, online games and the library"
+    master_note.set_text(text, GREY)
+
+
+def on_master_mode(mode):
+    """The Automatic / My own / Off switch."""
+    typed = master_field.text.strip()
+    set_setting(settings, "master_mode", mode)
+    game.master_then = None
+    refresh_master()
+    show_master_setting()
+    if mode == "own":
+        if typed:
+            master_field.set_text(typed)   # (typed before switching: it's kept once you press Enter or leave)
+        master_field.focus()
+    else:
+        master_field.blur()
+
+
+def keep_master_setting():
+    """Save the Master server box (on Enter and when leaving Settings): an address in it is
+    your own server's; My own with an empty box goes back to Automatic."""
+    text, mode = master_field.text.strip(), settings["master_mode"]
+    if (text == settings["master_server"] and mode == "own" and text) or (not text and mode != "own"):
+        return True
+    if text:
+        try:
+            master_address(text)
+        except ValueError as err:
+            toast.show(f"Master server: {err}", ERROR_COLOR)
+            show_master_setting()
+            return False
     set_setting(settings, "master_server", text)
-    toast.show(f"Master server set to {text}." if text else "No master server: join codes are off.")
+    set_setting(settings, "master_mode", "own" if text else "auto")
+    master_mode_pick.set_value(settings["master_mode"])
+    refresh_master()
+    show_master_setting()
+    toast.show(f"Master server set to {text}." if text else "Master server: automatic.")
     return True
 
 
@@ -3261,9 +3430,10 @@ def on_animations_toggled(on):
 
 
 ui.ANIMATIONS = settings["animations"]
-master_field = TextField(font, 440, 120, placeholder="none (e.g. master.example.com)",
-                         on_enter=keep_master_setting)
-master_field.set_text(settings["master_server"])
+master_field = TextField(font, 400, 120, placeholder="AUTO", on_enter=keep_master_setting)
+master_mode_pick = watch(Cycle("Master server", font, ["auto", "own", "off"], settings["master_mode"], on_master_mode,
+                               {"auto": "Automatic", "own": "My own", "off": "Off"}), "master_mode")   # (19e fix 2)
+master_note = TextBlock(small_font, 760, lines=1, align="center")
 settings_menu.add(Label("Settings", font))
 settings_menu.add(Row([volume_slider("Master", "master", release_sound="click", width=290),   # (19d fix 1: side by side,
                        volume_slider("Music", "music", width=290),                            # so Settings fits)
@@ -3277,8 +3447,10 @@ settings_menu.add(Row([watch(Toggle("SOUL hints", font, settings["soul_hints"], 
 settings_menu.add(Row([Button("Chat", font, (0, 0), lambda: open_menu(chat_settings_menu)),
                        Button("Your data", font, (0, 0), lambda: open_data_menu()),   # (18a fix 1)
                        Button("Copy my player ID", font, (0, 0), copy_player_id)], spacing=40))
-settings_menu.add(Label("Master server (join codes, online games)", small_font, color=GREY))
-settings_menu.add(master_field)
+settings_menu.add(Row([master_mode_pick, master_field], spacing=24))   # (19e fix 2)
+settings_menu.add(master_note)
+refresh_master()   # (looks the address up in the background, if it's Automatic)
+show_master_setting()
 settings_menu.add(Button("Back", font, center=(0, 0), callback=go_back), space_before=8)
 
 # Settings > Chat
@@ -3321,6 +3493,7 @@ pause_rules_button = Button("Rules", font, center=(0, 0), callback=show_session_
 pause_menu.add(pause_rules_button)
 pause_players_button = Button("Players", font, center=(0, 0), callback=lambda: show_players())
 pause_menu.add(pause_players_button)
+pause_code_button = Button("Copy join code", font, center=(0, 0), callback=lambda: copy_join_code())   # (19e fix 2; there while there's a code)
 pause_edit_button = Button("Edit this room", font, center=(0, 0), callback=lambda: ask_to_edit_room())   # (16c.5)
 pause_menu.add(pause_edit_button)
 pause_menu.add(Button("Title Screen", font, center=(0, 0), callback=leave_world_from_pause))
@@ -3490,20 +3663,26 @@ def screen_ask(question, choices):
 
 
 def open_library(tab="look", only=None, place=None, back=None):
+    here = _screen_key(), [m for m in submenus if m.visible]
+    if wait_for_master(lambda: open_library(tab, only, place, back),   # (19e fix 2)
+                       lambda: here == (_screen_key(), [m for m in submenus if m.visible])):
+        toast.show("Finding the master server, then the library opens...")
+        return
     try:
-        master = master_address(settings["master_server"])
+        master = master_now()
     except ValueError as err:
         toast.show(f"Master server: {err}", ERROR_COLOR)
         return
     if master is None:
-        toast.show("The library is on a master server: set one in Settings (Master server) first.", ERROR_COLOR)
+        toast.show(f"The library is on a master server. {no_master()}", ERROR_COLOR)
         return
     if game.identity is None:
         game.identity = load_identity()
     game.library_from = (game.state, back, place)
     close_menu()
     library_screen.open(master, game.identity, settings["library_name"], on_get=library_got, on_close=leave_library,
-                        ask=screen_ask, tab=tab, server_name=settings["master_server"].strip(), only=only,
+                        ask=screen_ask, tab=tab, only=only,
+                        server_name=settings["master_server"].strip() if own_master() else "the main server",
                         filter_text=live_text, play=lambda path: setattr(game, "sample", [path, 6, 0.0]),
                         set_name=lambda name: set_setting(settings, "library_name", name))
     game.state = "library"
@@ -5661,6 +5840,8 @@ def leave_character_menu():
 
 def open_settings(from_character_menu):
     game.settings_from_menu = from_character_menu
+    refresh_master()   # (19e fix 2)
+    show_master_setting()
     open_menu(settings_menu)
 
 
@@ -5752,7 +5933,8 @@ def reload_settings():
             widget.value = widget._snap(float(settings[key]))
         elif hasattr(widget, "set_value"):
             widget.set_value(settings[key])
-    master_field.set_text(settings["master_server"])
+    refresh_master()
+    show_master_setting()
     if bool(settings["fullscreen"]) != pygame.display.is_fullscreen():
         pygame.display.toggle_fullscreen()
         fullscreen_toggle.set_value(pygame.display.is_fullscreen())
@@ -5857,7 +6039,7 @@ while running:
             left, wait = left - 1, 0.07
         game.sample = [path, left, wait] if left > 0 else None
 
-    for event in key_repeat.feed(pygame.event.get(), dt):
+    for event in with_paste(key_repeat.feed(pygame.event.get(), dt)):   # (19e fix 2: Ctrl+V)
         if event.type == pygame.QUIT:
             running = False
             continue
@@ -5902,6 +6084,8 @@ while running:
 
     rules_screen.tick(dt)
     pause_rules_button.enabled = pause_players_button.enabled = game.session is not None
+    show_join_code()   # (19e fix 2)
+    update_master()
     pause_edit_button.enabled = live_can_edit()
     players_screen.tick()
     if game.state in ("overworld", "battle", "liveedit", "shop", "liveshop") and game.session is not None:

@@ -26,7 +26,7 @@ import pygame
 
 from editorkit import DARK, OK, RED, EditorParts, Hot, held_shift, tail
 from paths import FONTS_DIR
-from ui import GREY, WHITE, YELLOW, fit_text, wrap_text
+from ui import GREY, WHITE, YELLOW, clip_key, fit_text, wrap_text
 
 TOP = pygame.Rect(0, 0, 1280, 50)
 AREA = pygame.Rect(0, 51, 880, 669)
@@ -202,6 +202,7 @@ class SheetImporter(EditorParts):
         if not self.visible:
             return
         if self.typing is not None and evt.type in (pygame.TEXTINPUT, pygame.KEYDOWN):
+            self.typing["text"] = clip_key(evt, self.typing["text"])   # (19e fix 2)
             if evt.type == pygame.TEXTINPUT:
                 self.typing["text"] = (self.typing["text"] + evt.text)[:30]
             elif evt.key == pygame.K_BACKSPACE:

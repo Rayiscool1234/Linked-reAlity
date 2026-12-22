@@ -25,11 +25,11 @@ other versions away, serverrules.py).
 """
 import re
 
-VERSION = "19e fix 1"
+VERSION = "19e fix 2"
 OLD = "0.10"            # what every copy up to 16b called itself
 HISTORY = (OLD, "16b.5", "16c", "16c.5", "16d", "16e", "17a", "17b", "17b fix 1", "17c",
            "17c fix 1", "18a", "18a fix 1", "18b", "18c", "19a",
-           "19b", "19c", "19d", "19d fix 1", "19e", "19e fix 1")   # every version so far, oldest first (each delivery adds its own)
+           "19b", "19c", "19d", "19d fix 1", "19e", "19e fix 1", "19e fix 2")   # every version so far, oldest first (each delivery adds its own)
 
 # Things a server (or another player's game) needs for a feature, with the first version
 # that has it. Screens grey out what the other side's version doesn't have, saying why.
@@ -122,7 +122,10 @@ def has(label, feature):
     return order is not None and order >= 0
 
 
-# (18c) The master server a new copy of the game starts with (Settings > Master server), so
-# players find join codes, the game list and the library without typing it. They can change
-# it or clear it; copies that have settings already keep theirs.
+# (19e fix 2) Settings > Master server > Automatic: the file that says where the master server
+# is (masterfind.py), so players find join codes, the game list and the library without
+# typing anything. It's master.txt in the game's repository; its address here is the one that
+# serves the file itself, not GitHub's page about it.
+MASTER_FILE_URL = "https://raw.githubusercontent.com/Rayiscool1234/Linked-reAlity/master/master.txt"
+# (18c; 19e fix 2) What Automatic uses while that file has never been read ("" = nothing)
 MASTER_SERVER = ""

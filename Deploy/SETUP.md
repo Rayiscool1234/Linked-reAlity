@@ -7,8 +7,7 @@ extra packages, and they can run on any Linux machine that people can reach from
 internet. A cloud VM is the usual choice.
 
 The game works without them: players can still join on their own network or by typing an
-address. Until a master server is set in the game's Settings, join codes and the online
-list stay hidden.
+address.
 
 ## What you need
 
@@ -110,9 +109,18 @@ sudo -u linkedreality python3 /opt/linked-reality/relay.py --status --config /op
 
 ## 6. Point the game at it
 
-In the game, open **Settings → Master server** and type the VM's address, such as
-`203.0.113.7` or `master.example.com`. Add `:port` only if you changed it from 7780.
-Everyone who wants to use join codes needs the same setting.
+**For everyone at once (19e fix 2):** put the VM's address in `master.txt`, in the game's
+repository on GitHub, then commit and push it. Every game with **Settings → Master server**
+on Automatic (as it is to start with) reads that file when it starts, so players type
+nothing. If the server moves, change that one line: games find it the next time they start,
+and ones already open within about 10 minutes. The repository has to be public for this,
+and the address is public too, so use a server's address, never your home's. Where the file
+is read from is `MASTER_FILE_URL` in `versions.py` (change it if you rename the repository
+or its branch).
+
+**For one copy:** in the game, pick **Settings → Master server → My own** and type the
+address, such as `203.0.113.7` or `master.example.com`. Add `:port` only if you changed it
+from 7780. Everyone who plays together through join codes needs the same server.
 
 ## 7. The shared library (18c)
 

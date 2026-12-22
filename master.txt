@@ -1,0 +1,9 @@
+# Where Linked Reality's master server is (join codes, the online list and the library).
+# Every copy of the game with Settings > Master server on Automatic reads this file.
+#
+# To move the server, change the address below, then commit and push. Games find the new
+# address the next time they start, and ones already open within about 10 minutes.
+# An IP address or a name like master.example.com; add :port if it isn't 7780.
+# No address at all means there's no master server right now.
+
+77.216.218.24

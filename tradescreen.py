@@ -209,6 +209,11 @@ class TradeScreen:
         if evt.type == pygame.MOUSEBUTTONDOWN and evt.button == 3:
             self._back()
             return True
+        if evt.type == pygame.TEXTINPUT and self.mode == "money" and getattr(evt, "pasted", False):   # (19e fix 2)
+            digits = "".join(ch for ch in evt.text if ch in "0123456789")[:12]
+            if digits:
+                self.typed = str(min(self._money_most(), int(digits))).lstrip("0")
+            return True
         if evt.type != pygame.KEYDOWN:
             return False
         key = evt.key

@@ -160,7 +160,8 @@ repo is public. Try a new one (or have someone try it) before sharing it.
 | **Esc** | Pause | Pause |
 
 Typing anywhere (names, bios, chat, the editors): hold **Backspace** to keep deleting.
-In names, bios and chat, **Ctrl+Backspace** deletes a whole word.
+In names, bios and chat, **Ctrl+Backspace** deletes a whole word. **Ctrl+V** pastes, **Ctrl+C**
+copies what's in the box and **Ctrl+X** takes it out (19e fix 2).
 
 <details>
 <summary><b>Pattern editor keys</b></summary>
@@ -195,11 +196,17 @@ Drag a PNG onto the window: in the enemy editor it becomes a look; in the battle
 ## ✦ Playing together
 
 **Host** from the title screen: friends on the same network see your game in their list.
-With a master server set in **Settings**, you also get a join code to share, and can
-choose to be on the public list.
+Through the master server you also get a join code to share (**Esc > Copy join code**), and
+can choose to be on the public list.
 
 **Join** from the title screen: pick a game on your network, type a join code, or type an
 address like `192.168.1.20:7777`.
+
+The game finds the master server by itself: **Settings > Master server** is on **Automatic**,
+so there's nothing to type (19e fix 2). When it starts, it reads the address from
+[`master.txt`](master.txt) here on GitHub, and it remembers the last one for when it can't.
+**My own** uses the address you type instead, and **Off** uses none (then nothing is looked
+up either). It works while this repository is public.
 
 <details>
 <summary><b>An always-online server</b></summary>
@@ -214,7 +221,7 @@ python server.py --world sandbox --name "My server" --data server_data
 |---|---|
 | `--port 7777` | The port to listen on |
 | `--max 16` | Most players at once |
-| `--master <address>` | A master server, to get a join code |
+| `--master <address>` | A master server, to get a join code (`auto`: the one the game finds by itself) |
 | `--listed` | Appear on the master's public list |
 | `--upnp` | Ask the router to open the port |
 | `--owner <player id>` | Who owns it (**Settings > Copy my player ID**) |
@@ -281,6 +288,7 @@ Every format is explained at the top of the file that reads it:
 | Character looks from pictures (the look importer) | [`lookimport.py`](lookimport.py) |
 | Sharing finished looks (Import, Export) | [`lookshare.py`](lookshare.py) |
 | Portrait sets | [`portraitsets.py`](portraitsets.py) |
+| Finding the master server by itself | [`masterfind.py`](masterfind.py), [`master.txt`](master.txt) |
 | The library on the master server | [`library.py`](library.py), [`libraryscreen.py`](libraryscreen.py) |
 | Server rules | [`serverrules.py`](serverrules.py) |
 
@@ -415,7 +423,7 @@ A master server can keep a library of what players share: looks, tilesets, stamp
 templates, voices and portrait sets (not whole worlds or characters). Open it from
 **Create > Library**, or **Library** in the Look gallery, the voice list, Create >
 Portraits and a room's **Tiles** tab (which shows only tilesets and stamps, and puts what
-you get straight into that map). It uses the master server set in **Settings**.
+you get straight into that map). It uses the same master server as join codes (**Settings**).
 
 - **Finding things:** a tab for each kind, a search over names, tags and who made it, and
   **Newest** or **Most downloaded**. Previews are made by the uploader's game; voices play
@@ -675,6 +683,7 @@ Fade, Flash, Shake, Transition, Sparkles etc. and Wait, played in turn after the
 - [x] Effects: battles that flash, shake and slide, sparkles, dust and smoke in rooms, patterns and transitions (19d)
 - [x] Motion everywhere: menus, a gliding heart, messages, screen fades, a Z over what you can talk to, and an Animations switch (19d fix 1)
 - [x] Cutscenes: people walking, the camera, fades, flashes, shakes, transitions on warps, all in scripts and pages (19e)
+- [x] The master server found by itself, copy and paste wherever you type, and a Copy join code button (19e fix 2)
 - [ ] Abilities and magic by race (19f), and the vessel maker (19g)
 - [ ] Parties: player parties, following, and companions (20)
 

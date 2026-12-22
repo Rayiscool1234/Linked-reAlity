@@ -15,6 +15,7 @@ Column     widgets stacked, e.g. two options beside a picture
 TextField  a box to type into (names, bios)
 Cycle      a button that steps through a few options: "Voice: < low >"
 KeyRepeat  (17b fix 1) holding Backspace keeps deleting, wherever you type
+with_paste, clip_key  (19e fix 2) Ctrl+V, Ctrl+C and Ctrl+X, wherever you type
 Glide      (19d fix 1) something that glides where it's put next: the SOUL heart that
            points at buttons (in every Menu, and the shop's and battle's lists)
 
@@ -28,6 +29,8 @@ import math
 import time
 
 import pygame
+
+import desktop
 
 WHITE = (255, 255, 255)
 BLACK = (0, 0, 0)
@@ -615,6 +618,7 @@ class TextField(Widget):
     """A box to type into. Click it, or call focus(), then type; Backspace deletes
     (Ctrl+Backspace a whole word) and Enter or Tab calls on_enter. Only one field
     takes typing at a time. With lines > 1 the text wraps, like a bio.
+    (19e fix 2) Ctrl+V pastes, Ctrl+C copies what's in the box and Ctrl+X takes it out.
 
     Characters the font can't draw are left out, so nothing shows up as empty boxes.
     """
@@ -671,6 +675,7 @@ class TextField(Widget):
             self.text = (self.text + added)[:self.max_chars]
             self.frames = 0
         elif evt.type == pygame.KEYDOWN:
+            self.text = clip_key(evt, self.text)   # (19e fix 2)
             if evt.key == pygame.K_BACKSPACE and self.text:
                 if pygame.key.get_mods() & (pygame.KMOD_CTRL | getattr(pygame, "KMOD_META", 0)):   # (18a fix 1: Cmd on a Mac)
                     trimmed = self.text.rstrip()
@@ -1194,6 +1199,48 @@ class Toast:
 
     def _wrap(self, text):
         return wrap_text(self.font, text, self.max_width)[:6]  # longer belongs in the console
+
+
+MAX_PASTE = 20000   # (letters: each box keeps only what fits in it anyway)
+
+
+def _with_ctrl(evt):
+    """Ctrl (Cmd on a Mac) held for this key press. Not with Alt: AltGr is Ctrl+Alt, and types letters."""
+    mods = getattr(evt, "mod", None)
+    if mods is None:
+        mods = pygame.key.get_mods()
+    return bool(mods & (pygame.KMOD_CTRL | getattr(pygame, "KMOD_META", 0))) and not mods & getattr(pygame, "KMOD_ALT", 0)
+
+
+def with_paste(events):
+    """(19e fix 2) Ctrl+V pastes, wherever you type: right after the key press, the clipboard's
+    text comes in as if it had been typed. Every box takes typing already, with its own limits
+    and letters, so they all get it from this one place. A box is one line, so line breaks
+    become spaces; evt.lines still has them, for the texts that can have more lines.
+
+        for event in with_paste(repeat.feed(pygame.event.get(), dt)): ...
+    """
+    out = []
+    for evt in events:
+        out.append(evt)
+        if evt.type != pygame.KEYDOWN or getattr(evt, "key", None) != pygame.K_v or not _with_ctrl(evt):
+            continue
+        text = desktop.paste_text()[:MAX_PASTE].replace("\r\n", "\n").replace("\r", "\n").strip("\n")
+        text = "".join(ch for ch in text.replace("\t", " ") if ch == "\n" or ch.isprintable())
+        if text:
+            out.append(pygame.event.Event(pygame.TEXTINPUT, text=" ".join(text.split("\n")), lines=text, pasted=True))
+    return out
+
+
+def clip_key(evt, text):
+    """(19e fix 2) For a key press in a box you're typing into: Ctrl+C copies the box's text and
+    Ctrl+X takes it out (and copies it). Returns what the box holds after it."""
+    if evt.type != pygame.KEYDOWN or evt.key not in (pygame.K_c, pygame.K_x) or not text or not _with_ctrl(evt):
+        return text
+    if not desktop.copy_text(text):   # (then nothing is taken out: it would be lost)
+        return text
+    play_sound("hover")
+    return "" if evt.key == pygame.K_x else text
 
 
 class KeyRepeat:

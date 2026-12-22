@@ -13,7 +13,6 @@ import math
 import os
 
 from paths import SETTINGS_FILE, ensure_user_dirs
-from versions import MASTER_SERVER
 
 SETTINGS_VERSION = 1
 
@@ -30,7 +29,9 @@ DEFAULTS = {
     "host_port": 7777,
     "show_on_lan": True,
     "join_address": "",    # the Join screen's last typed address
-    "master_server": MASTER_SERVER,   # a master server's address (join codes, the online list, the library)
+    "master_mode": "auto",     # (19e fix 2) the master server: "auto" (found by itself: masterfind.py), "own" or "off"
+    "master_server": "",       # your own master server's address (join codes, the online list, the library)
+    "master_found": "",        # (19e fix 2) the last address Automatic found, for when it can't look
     "list_publicly": False,
     "open_router_port": False,   # UPnP while hosting (turned on after a warning)
     "chat_boxes": False,   # show every IC chat line as a Deltarune-style box, not a bubble
@@ -142,6 +143,9 @@ def _clean(loaded):
     cleaned = dict(loaded)
     for key, default in DEFAULTS.items():
         cleaned[key] = _coerce(key, loaded.get(key, default))
+    # (19e fix 2) From before Automatic: an address that was typed in stays in use
+    if "master_mode" not in loaded and cleaned["master_server"].strip():
+        cleaned["master_mode"] = "own"
     # Future format changes: upgrade old files here, based on loaded.get("version")
     cleaned["version"] = SETTINGS_VERSION
     return cleaned
@@ -156,6 +160,8 @@ def _coerce(key, value):
 
     if key == "trade_requests":
         return value if value in ("everyone", "nobody") else default
+    if key == "master_mode":
+        return value if value in ("auto", "own", "off") else default
     if key == "pens":   # (18b: a new list each time, so DEFAULTS' own is never changed)
         from pixellib import clean_pens
         return clean_pens(value)

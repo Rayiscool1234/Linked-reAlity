@@ -126,10 +126,10 @@ def open_master(address, reuse=False):
         else:
             sock = socket.create_connection((host, port), timeout=MASTER_TIMEOUT)
     except socket.gaierror:
-        raise ConnectError(f"Couldn't find the master server {host}. Check the address in "
-                           "Settings.") from None
+        raise ConnectError("Couldn't find the master server (no internet, or a wrong address "
+                           "in Settings).") from None
     except OSError:
-        raise ConnectError(f"Couldn't reach the master server ({host}:{port}). It may be down; "
+        raise ConnectError("Couldn't reach the master server. It may be down; "
                            "you can still join by address.") from None
     return Line(sock, address)
 

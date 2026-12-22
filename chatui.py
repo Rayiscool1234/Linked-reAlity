@@ -53,7 +53,7 @@ from portraits import load_portraits
 from textbox import TextBox
 import ui   # (19d fix 1: ui.ANIMATIONS)
 from tween import ease
-from ui import DISABLED, GREY, WHITE, YELLOW, fit_text, play_sound, wrap_text
+from ui import DISABLED, GREY, WHITE, YELLOW, clip_key, fit_text, play_sound, wrap_text
 from versions import FEATURES, shown as shown_version
 
 SAY_COLOR = WHITE
@@ -191,7 +191,7 @@ class Chat:
                 self.log.toggle()
                 play_sound("click")
                 return True
-        elif evt.type == pygame.TEXTINPUT and evt.text == "/":   # "/" on any keyboard layout
+        elif evt.type == pygame.TEXTINPUT and evt.text == "/" and not getattr(evt, "pasted", False):   # "/" on any keyboard layout
             self.open_input("/")
             return True
         return False
@@ -588,6 +588,9 @@ class ChatInput:
         if evt.type == pygame.KEYDOWN:
             if evt.key in (pygame.K_PAGEUP, pygame.K_PAGEDOWN):
                 return False   # (they scroll the log)
+            text, self.text = self.text, clip_key(evt, self.text)   # (19e fix 2: Ctrl+C, Ctrl+X)
+            if self.text != text:
+                self.recall, self.frames = None, 0
             self._key(evt.key)
             return True   # while it's open, every other key is for the box
         if evt.type == pygame.MOUSEBUTTONDOWN and evt.button == 1:

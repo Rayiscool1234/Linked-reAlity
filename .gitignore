@@ -6,3 +6,6 @@ release/*.zip.part
 
 # (18a fix 1) Your own saves and your private player key (identity.json): never in git
 UserData/
+
+# Files Claude leaves for you to look at or move, and PyCharm's inspection export (over 700 MB): not part of the game
+Claude outputs/

@@ -6,6 +6,7 @@ The pickers block the game until the player chooses, which is fine in a menu.
 """
 import importlib.util
 import os
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -65,8 +66,66 @@ def open_file(path):
     return True
 
 
+def _clipboard_tools():
+    """(19e fix 2) (the program that copies, the one that pastes) where the system has them.
+    A Mac's own two; on Linux whichever is installed, because there text copied with tkinter
+    is gone as soon as its window is. None: tkinter does it (always so on Windows)."""
+    if sys.platform == "darwin":
+        return ["pbcopy"], ["pbpaste"]
+    if sys.platform.startswith("linux"):
+        if os.environ.get("WAYLAND_DISPLAY") and shutil.which("wl-copy") and shutil.which("wl-paste"):
+            return ["wl-copy"], ["wl-paste", "--no-newline"]
+        if os.environ.get("DISPLAY") and shutil.which("xclip"):
+            return ["xclip", "-selection", "clipboard"], ["xclip", "-selection", "clipboard", "-o"]
+    return None
+
+
+def _run_tool(command, text=None):
+    """Run one of them: its output as text ("" when copying), or None if it didn't work."""
+    env = dict(os.environ, LC_CTYPE="UTF-8") if sys.platform == "darwin" else None   # (or a Mac turns é into ?)
+    try:
+        done = subprocess.run(command, input=None if text is None else text.encode("utf-8"), env=env, timeout=2,
+                              stdout=subprocess.PIPE if text is None else subprocess.DEVNULL,
+                              stderr=subprocess.DEVNULL)
+    except (OSError, subprocess.SubprocessError) as err:
+        print(f"[desktop] {command[0]}: {err}")
+        return None
+    if done.returncode != 0:   # (also: nothing copied yet)
+        return None
+    return done.stdout.decode("utf-8", errors="replace") if text is None else ""
+
+
+def paste_text():
+    """(19e fix 2) The text on the clipboard, or "" when there's none (or it can't be read)."""
+    tools = _clipboard_tools()
+    if tools is not None:
+        text = _run_tool(tools[1])
+        if text is not None:
+            return text
+    try:
+        import tkinter
+    except ImportError:
+        return ""
+    try:
+        root = tkinter.Tk()
+    except tkinter.TclError as err:
+        print(f"[desktop] Clipboard unavailable: {err}")
+        return ""
+    try:
+        root.withdraw()
+        root.update()   # (or what this game copied last is still there after another program copied)
+        return str(root.clipboard_get())
+    except tkinter.TclError:   # (it's empty, or holds a picture or files)
+        return ""
+    finally:
+        root.destroy()
+
+
 def copy_text(text):
     """Put text on the clipboard. Returns False if that isn't possible here."""
+    tools = _clipboard_tools()   # (19e fix 2)
+    if tools is not None and _run_tool(tools[0], text) is not None:
+        return True
     try:
         import tkinter
     except ImportError:

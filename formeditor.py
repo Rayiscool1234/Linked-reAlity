@@ -21,7 +21,7 @@ import time
 import pygame
 
 from editorkit import DARK, OK, RED, WARN, EditorParts, Hot, held_shift, tail
-from ui import GREY, WHITE, YELLOW, fit_text, play_sound, wrap_text
+from ui import GREY, WHITE, YELLOW, clip_key, fit_text, play_sound, wrap_text
 
 _FLAG = re.compile(r"[A-Za-z0-9_-]")
 
@@ -284,6 +284,8 @@ class FormEditor(EditorParts):
         typing = self.typing
         if evt.type == pygame.TEXTINPUT:
             text = evt.text
+            if typing["kind"] == "text" and typing["path"] != ("name",):
+                text = getattr(evt, "lines", text)   # (19e fix 2: pasted, with its line breaks)
             if typing["kind"] == "number":
                 text = "".join(c for c in text if c in "0123456789.-")
                 if typing["fresh"]:
@@ -293,6 +295,7 @@ class FormEditor(EditorParts):
             typing["fresh"] = False
             typing["text"] = (typing["text"] + text)[:typing["limit"]]
         elif evt.type == pygame.KEYDOWN:
+            typing["text"] = clip_key(evt, typing["text"])   # (19e fix 2)
             if evt.key == pygame.K_BACKSPACE:
                 typing["text"] = typing["text"][:-1]
                 typing["fresh"] = False

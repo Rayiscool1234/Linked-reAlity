@@ -1229,13 +1229,23 @@ def main(argv=None):
     parser.add_argument("--max", type=int, default=DEFAULT_MAX_PLAYERS, dest="max_players")
     parser.add_argument("--data", default="server_data", help="where progress is kept")
     parser.add_argument("--no-lan", action="store_true", help="don't answer LAN discovery")
-    parser.add_argument("--master", default="", help="a master server's address, to get a join code")
+    parser.add_argument("--master", default="", help="a master server's address, to get a join code "
+                        "(auto: the one the game uses by itself)")
     parser.add_argument("--listed", action="store_true", help="appear on the master's public list")
     parser.add_argument("--upnp", action="store_true",
                         help="ask the router to open the port (anyone can then try to connect)")
     parser.add_argument("--owner", default=None,
                         help="the owner's player id (Settings > Copy my player ID); staff.json can list more")
     args = parser.parse_args(argv)
+    if args.master.strip().lower() == "auto":   # (19e fix 2)
+        from masterfind import find_now
+        try:
+            args.master = find_now()
+        except (OSError, ValueError) as err:
+            print(f"Can't start: --master auto couldn't look the address up ({err})")
+            return 1
+        if not args.master:
+            print("--master auto: there's no master server right now, so there's no join code.")
     try:
         master = master_address(args.master)
     except ValueError as err:

@@ -28,7 +28,7 @@ import pygame
 import pixellib as P
 from editorkit import DARK, OK, RED, EditorParts, Hot, held_ctrl, held_shift
 from paths import FONTS_DIR
-from ui import GREY, HOVER_BG, WHITE, YELLOW, fit_text
+from ui import GREY, HOVER_BG, WHITE, YELLOW, clip_key, fit_text
 
 TOP = pygame.Rect(0, 0, 1280, 50)
 TOOLBAR = pygame.Rect(0, 51, 172, 669)
@@ -839,6 +839,7 @@ class PixelEditor(EditorParts):
 
     def _type_event(self, evt):
         typing = self.typing
+        typing["text"] = clip_key(evt, typing["text"])   # (19e fix 2)
         if evt.type == pygame.TEXTINPUT:
             allowed = "0123456789abcdefABCDEF#" if typing["what"] == "hex" else "0123456789"
             typing["text"] = (typing["text"] + "".join(c for c in evt.text if c in allowed))[:7 if typing["what"] == "hex" else 2]

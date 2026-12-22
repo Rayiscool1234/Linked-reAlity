@@ -27,7 +27,7 @@ import libitems
 from editorkit import DARK, OK, RED, WARN, EditorParts, Hot, tail
 from libraryclient import LibraryClient
 from paths import FONTS_DIR
-from ui import GREY, WHITE, YELLOW, fit_text, wrap_text
+from ui import GREY, WHITE, YELLOW, clip_key, fit_text, wrap_text
 
 TOP = pygame.Rect(0, 0, 1280, 50)
 GRID = pygame.Rect(10, 130, 860, 580)
@@ -444,6 +444,7 @@ class LibraryScreen(EditorParts):
 
     def _type(self, evt):
         typing = self.typing
+        typing["text"] = clip_key(evt, typing["text"])   # (19e fix 2)
         if evt.type == pygame.TEXTINPUT:
             typing["text"] = (typing["text"] + evt.text)[:self.LIMITS[typing["field"]]]
         elif evt.key == pygame.K_BACKSPACE:
