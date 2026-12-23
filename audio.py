@@ -9,13 +9,17 @@
 Volumes come straight from the settings dict, so moving a slider is heard on
 the next frame. A missing audio device, file or codec never crashes the game:
 it prints one warning and that sound stays silent.
+
+(19f.1.6) Your own music: a file in UserData/music with the name of one of the game's own
+tracks (menu.ogg, battle.ogg) plays instead of it, on your computer only. One that can't be
+played is passed over for the game's. Worlds' own tracks aren't touched.
 """
 import os
 from pathlib import Path
 
 import pygame
 
-from paths import MUSIC_DIR, SFX_DIR
+from paths import MUSIC_DIR, SFX_DIR, USER_MUSIC_DIR
 
 AUDIO_EXTENSIONS = (".ogg", ".wav", ".mp3")
 
@@ -27,10 +31,12 @@ MUSIC_FADE = 0.6  # seconds to fade a track out or in
 
 
 class AudioManager:
-    def __init__(self, settings, music_dir=MUSIC_DIR, sfx_dir=SFX_DIR):
+    def __init__(self, settings, music_dir=MUSIC_DIR, sfx_dir=SFX_DIR, own_music_dir=USER_MUSIC_DIR):
         self.settings = settings
         self.music_dir = Path(music_dir)
         self.sfx_dir = Path(sfx_dir)
+        self.own_music_dir = Path(own_music_dir)
+        self._bad_own = set()   # your own tracks that wouldn't play
 
         self._sounds = {}       # name -> pygame Sound, or None if it couldn't load
         self._warned = set()    # names already reported, so warnings print once
@@ -165,7 +171,15 @@ class AudioManager:
                 return path
             self._warn(f"music:{name}", f"Music file not found: {path}")
             return None
-        return self._find(self.music_dir, name, "music")
+        return self._own_music(name) or self._find(self.music_dir, name, "music")
+
+    def _own_music(self, name):
+        """Your own file for one of the game's tracks, or None."""
+        for ext in AUDIO_EXTENSIONS:
+            path = self.own_music_dir / f"{name}{ext}"
+            if path not in self._bad_own and path.is_file():
+                return path
+        return None
 
     def _start_next(self):
         name, path = self._next
@@ -176,7 +190,13 @@ class AudioManager:
             pygame.mixer.music.set_volume(0.0)
             pygame.mixer.music.play(loops=-1)
         except (pygame.error, OSError) as err:
-            self._warn(f"music:{name}", f"Could not play music {path.name}: {err}")
+            self._warn(f"music:{path}", f"Could not play music {path.name}: {err}")
+            if path.parent == self.own_music_dir:   # your own one: the game's plays instead
+                self._bad_own.add(path)
+                path = self._resolve_music(name)
+                if path is not None:
+                    self._next = (name, path)
+                    return self._start_next()
             self._loaded = None
             self._fade_dir = 0
             return

@@ -89,11 +89,12 @@ SAVES_DIR = USER_DIR / "saves"      # player progress, per character and world
 CHARACTERS_DIR = USER_DIR / "characters"  # who you play as
 USER_SPRITES_DIR = USER_DIR / "sprites"    # your own looks (a .png + .json each)
 USER_VOICES_DIR = USER_DIR / "voices"      # your own voices (.wav or .ogg)
+USER_MUSIC_DIR = USER_DIR / "music"        # (19f.1.6) your own menu.ogg, battle.ogg... instead of the game's
 WORLDS_DIR = USER_DIR / "worlds"    # imported community worlds
 
 
 def ensure_user_dirs():
     """Create UserData/ and its subfolders if they are missing."""
     for folder in (USER_DIR, SAVES_DIR, WORLDS_DIR, CHARACTERS_DIR, USER_SPRITES_DIR,
-                   USER_VOICES_DIR):
+                   USER_VOICES_DIR, USER_MUSIC_DIR):
         folder.mkdir(parents=True, exist_ok=True)

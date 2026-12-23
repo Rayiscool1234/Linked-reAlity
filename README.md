@@ -265,6 +265,11 @@ my_world/
 
 A track in the world's `music/` with the same name as one of the game's replaces it in that world: `music/battle.ogg` becomes the world's battle music (19e fix 1).
 
+**Your own music (19f.1.6):** put a `menu.ogg` (the title screen) or a `battle.ogg` (every battle
+without music of its own) in `UserData/music/` and it plays instead of the game's, on your computer
+only. Nobody else hears it, and it never goes into Git or a release. `.wav` and `.mp3` work too;
+take the file out and the game's own is back the next time you start it.
+
 Every format is explained at the top of the file that reads it:
 
 | To learn about | Read |
