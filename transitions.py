@@ -432,6 +432,7 @@ class Stage:
     party: list = field(default_factory=list)       # Piece, in the battle's order
     foes: list = field(default_factory=list)        # Piece
     soul_colour: object = "red"
+    soul_flip: bool = False                         # (19f.1) a monster's SOUL is upside down
     soul_start: tuple = None                        # your middle in the room (None: your battle spot)
     soul_targets: dict = field(default_factory=dict)   # "fight", "box", "center" -> (x, y)
 
@@ -446,7 +447,7 @@ def make_stage(view, room, actor=None, room_zoom=3, size=(1280, 720)):
     its button."""
     middle = (size[0] // 2, size[1] // 2)
     from bullets import CENTER as BOX_CENTER
-    stage = Stage(soul_colour=view.soul_fill, soul_start=room.player_middle(),
+    stage = Stage(soul_colour=view.soul_fill, soul_flip=getattr(view, "soul_flip", False), soul_start=room.player_middle(),
                   soul_targets={"fight": view.fight_heart_spot(), "box": BOX_CENTER, "center": middle})
     hidden = {"player"}
     for member in view.fight.party:
@@ -696,10 +697,10 @@ class Run:
         x, y = tween.lerp(start[0], end[0], move), tween.lerp(start[1], end[1], move)
         import souldraw   # (here: souldraw needs the bullets, which nothing else here does)
         if alpha >= 0.998:
-            souldraw.draw_soul(surface, x, y, stage.soul_colour)
+            souldraw.draw_soul(surface, x, y, stage.soul_colour, flip=stage.soul_flip)
             return
         canvas = pygame.Surface((24, 24), pygame.SRCALPHA)
-        souldraw.draw_soul(canvas, 12, 12, stage.soul_colour)
+        souldraw.draw_soul(canvas, 12, 12, stage.soul_colour, flip=stage.soul_flip)
         _blit_alpha(surface, canvas, (round(x) - 12, round(y) - 12), alpha)
 
 

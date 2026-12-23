@@ -139,6 +139,7 @@ class Soul:
         self.hop = None         # cyan: (dx, dy, seconds left) of a hop
         self.jumping = False    # blue: rising from a jump with the key held
         self.cool = 0.0         # yellow: until the next shot
+        self.quick = 1.0        # (19f.1) how much faster it moves than usual (Grace)
         self.touching = ()      # switches it's on (so each touch counts once)
 
 
@@ -345,8 +346,8 @@ class Wave:
         press = (dx if dx and dx != pdx else 0, dy if dy and dy != pdy else 0)   # keys just pressed
         if state in ("red", "yellow"):
             mx, my = (dx * 0.7071, dy * 0.7071) if dx and dy else (dx, dy)
-            soul.x += mx * SOUL_SPEED * STEP
-            soul.y += my * SOUL_SPEED * STEP
+            soul.x += mx * SOUL_SPEED * soul.quick * STEP
+            soul.y += my * SOUL_SPEED * soul.quick * STEP
             self._clamp(soul)
             if state == "yellow":
                 self._shoot(fire)
@@ -361,9 +362,9 @@ class Wave:
                 soul.line += switch
                 self._snap_to_line()
             if across:
-                soul.x += along * SOUL_SPEED * STEP
+                soul.x += along * SOUL_SPEED * soul.quick * STEP
             else:
-                soul.y += along * SOUL_SPEED * STEP
+                soul.y += along * SOUL_SPEED * soul.quick * STEP
             self._clamp(soul)
         elif state == "orange":
             if dx or dy:
@@ -371,7 +372,7 @@ class Wave:
             if soul.go:
                 gx, gy = soul.go
                 left, top, width, height = self.box
-                nx, ny = soul.x + gx * SOUL_SPEED * STEP, soul.y + gy * SOUL_SPEED * STEP
+                nx, ny = soul.x + gx * SOUL_SPEED * soul.quick * STEP, soul.y + gy * SOUL_SPEED * soul.quick * STEP
                 if not left + WALL <= nx <= left + width - WALL:
                     gx = -gx   # it never stops: it bounces off the walls
                 if not top + WALL <= ny <= top + height - WALL:
@@ -417,9 +418,9 @@ class Wave:
             soul.x += on.dx * on.speed * STEP
             soul.y += on.dy * on.speed * STEP
         if vertical:
-            soul.x = min(max(soul.x + along_in * SOUL_SPEED * STEP, left + WALL), left + width - WALL)
+            soul.x = min(max(soul.x + along_in * SOUL_SPEED * soul.quick * STEP, left + WALL), left + width - WALL)
         else:
-            soul.y = min(max(soul.y + along_in * SOUL_SPEED * STEP, top + WALL), top + height - WALL)
+            soul.y = min(max(soul.y + along_in * SOUL_SPEED * soul.quick * STEP, top + WALL), top + height - WALL)
         if on is not None:
             if self._holds(on, soul):
                 self._stand_on(on)

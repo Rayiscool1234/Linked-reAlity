@@ -1,5 +1,6 @@
 """Battles (step 13): what a world's enemies and battles are, the spells, and the rules of
 a fight. The battle screen (battlescreen.py) shows it; bullets.py does the dodging.
+What players can do besides fighting (SOUL abilities, magic) is in abilities.py (19f.1).
 
 A world's files (all optional):
 
@@ -32,10 +33,16 @@ A world's files (all optional):
                                    {"flag": "x"} sets a flag (true), {"give": "item"} and
                                    {"take": "item"} give or take one of the world's items,
                                    {"heal": 10} heals whoever ACTed, {"mercy": 20} adds
-                                   mercy to every enemy in the battle (-100 to 100)
+                                   mercy to every enemy in the battle (-100 to 100).
+                                   "tired": 30 (19f.1, -100 to 100) makes the enemy that much
+                                   more TIRED
         "spared": "* The slime bounces away happily.",
         "defeated": "* The slime melted.",
         "spareable": true,         false: SPARE and Pacify never work on it (default true)
+        "weak": ["fire"],          (19f.1) elements that do 1.5 times the damage to it, and
+        "resists": ["ice"],        ones that do half (abilities.DAMAGE_ELEMENTS); default none
+        "dark": false,             true: made of darkness, so Unleash does 1.5 times the damage
+        "tires": true,             false: it never gets TIRED (Ramble gives mercy instead)
         "low_hp": {"below": 30, "lines": ["Blub..."], "flavor": ["* The slime is wobbly."]},
                                    at or under that % of its HP, these take the place of
                                    "lines" and "flavor" (either can be left out)
@@ -81,6 +88,13 @@ A world's files (all optional):
         respawn     "save": Respawn goes back to your last save. "revive": you get up
                     where you were, and revive_text says why
 
+        old_spells  (19f.1) true: players can use the spells from before SOUL abilities too
+                    (Characters > Spells: up to 4 of battle.SPELLS). Off by default
+
+TIRED (19f.1): each enemy has a meter from 0 to 100% that Ramble and some ACTs fill; at a
+quarter of its HP or less it's full at once. A TIRED enemy's attacks are weaker (slower,
+fewer bullets), and Pacify spares it.
+
 A server's rules come first (serverrules.py "battles"): they can turn battles off, decide
 Game Over, turn rewards off and limit spells. Stats (and whether EXP and LV change) follow
 the stat rules as everywhere else. Item drops are rewards too (none when rewards are off),
@@ -89,11 +103,11 @@ and what drops or an ACT gives goes through GameState, so a server's item rules 
 Enemies and battles are made in the game's editors (Create > Enemies, step 16a, enemylib.py;
 Create > Battles, step 16b, battlelib.py), which write this format.
 
-Revisit later: ACTs that need a party member (X-Actions), ACTs with conditions, a "tired"
-state for Pacify, enemies that change in other ways between turns (phases), and scripts
-that run on winning or sparing. (Attacks were revisited in step 14a: patterns, strength,
-order and HP. Step 16a added ACT effects, new lines at low HP, item drops, enemies that
-can't be spared, and an enemy's own sounds and music.)
+Revisit later: ACTs that need a party member (X-Actions), ACTs with conditions, enemies that
+change in other ways between turns (phases), and scripts that run on winning or sparing.
+(Attacks were revisited in step 14a: patterns, strength, order and HP. Step 16a added ACT
+effects, new lines at low HP, item drops, enemies that can't be spared, and an enemy's own
+sounds and music. 19f.1 added elements, DARK enemies and TIRED.)
 """
 import json
 import math
@@ -102,6 +116,8 @@ import re
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from abilities import (ABILITIES, BOOSTS, CHARGE_POWER, DAMAGE_ELEMENTS, DEFAULT_ELEMENTS, ELEMENT_NAMES, GENTLER,
+                       RAMBLE_MERCY, RAMBLE_TIRED, RESIST, TIRED_MAX, WEAK, WEAKENED, Buffed, abilities_of)
 from patterns import PatternBook
 
 MAX_FILE_BYTES = 64 * 1024
@@ -120,6 +136,7 @@ TP_MAX = 100
 DEFEND_TP = 16
 GRAZE_TP = 4
 FIGHT_TEXT_LIMIT = 30
+LOW_TIRED = 0.25      # (19f.1) at this much of its HP or less, an enemy is TIRED
 _ID = re.compile(r"[A-Za-z0-9_-]{1,64}")
 
 
@@ -154,6 +171,7 @@ class Act:
     text: str
     mercy: int = 0
     effects: list = field(default_factory=list)   # [(kind, value)]: ("flag", "x"), ("heal", 10)...
+    tired: int = 0                                # (19f.1) how much more TIRED it makes the enemy
 
 
 @dataclass
@@ -195,6 +213,10 @@ class EnemyDef:
     drops: list = field(default_factory=list)     # Drop
     sounds: dict = field(default_factory=dict)    # "hurt" / "defeated" / "voice" -> name
     music: str = None
+    weak: tuple = ()          # (19f.1) elements that do more to it...
+    resists: tuple = ()       # ...and less
+    dark: bool = False        # Unleash does more to it
+    tires: bool = True        # False: it never gets TIRED
 
     def low(self, hp, max_hp):
         """Whether its low-HP lines and flavor are in use at this HP."""
@@ -239,6 +261,7 @@ class WorldBattles:
     """A world's battle settings (manifest.json "battles")."""
     game_over: bool = False
     respawn: str = "save"
+    old_spells: bool = False       # (19f.1) players' spells from before SOUL abilities work here
     revive_text: str = "* Usually that would have been the end of you. Here, you just get back up."
 
 
@@ -338,6 +361,11 @@ class BattleBook:
                 settings.respawn = raw["respawn"]
             else:
                 self.problems.append("manifest.json: battles \"respawn\" must be \"save\" or \"revive\"")
+        if "old_spells" in raw:   # (19f.1)
+            if isinstance(raw["old_spells"], bool):
+                settings.old_spells = raw["old_spells"]
+            else:
+                self.problems.append("manifest.json: battles \"old_spells\" must be true or false")
         if isinstance(raw.get("revive_text"), str) and raw["revive_text"].strip():
             settings.revive_text = raw["revive_text"][:MAX_TEXT]
         return settings
@@ -397,18 +425,36 @@ class BattleBook:
             if type(mercy) is not int or not -100 <= mercy <= 100:
                 self.problems.append(f"{where}: act \"{raw['name']}\" \"mercy\" must be from -100 to 100")
                 mercy = 0
+            tired = raw.get("tired", 0)   # (19f.1)
+            if type(tired) is not int or not -100 <= tired <= 100:
+                self.problems.append(f"{where}: act \"{raw['name']}\" \"tired\" must be from -100 to 100")
+                tired = 0
             if _text(raw["name"], 20).lower() != "check":
                 effects = self._effects(raw.get("effects"), where, _text(raw["name"], 20))
-                enemy.acts.append(Act(_text(raw["name"], 20), raw["text"][:MAX_TEXT], mercy, effects))
+                enemy.acts.append(Act(_text(raw["name"], 20), raw["text"][:MAX_TEXT], mercy, effects, tired))
         if len(acts) > MAX_ACTS:
             self.problems.append(f"{where}: at most {MAX_ACTS} acts; the rest are ignored")
         if not enemy.check:
             enemy.check = f"* {enemy.name.upper()} - AT {enemy.attack} DF {enemy.defense}"
-        if "spareable" in data:
-            if isinstance(data["spareable"], bool):
-                enemy.spareable = data["spareable"]
-            else:
-                self.problems.append(f"{where}: \"spareable\" must be true or false")
+        for key in ("spareable", "dark", "tires"):   # (19f.1: dark, tires)
+            if key in data:
+                if isinstance(data[key], bool):
+                    setattr(enemy, key, data[key])
+                else:
+                    self.problems.append(f"{where}: \"{key}\" must be true or false")
+        for key in ("weak", "resists"):   # (19f.1)
+            if data.get(key) is None:
+                continue
+            values = data[key] if isinstance(data[key], list) else [data[key]]
+            for value in values:
+                if value not in DAMAGE_ELEMENTS:
+                    self.problems.append(f"{where}: \"{key}\" has {str(value)[:20]!r}, which isn't an element "
+                                         f"({', '.join(DAMAGE_ELEMENTS)})")
+            setattr(enemy, key, tuple(e for e in DAMAGE_ELEMENTS if e in values))
+        both = [e for e in enemy.weak if e in enemy.resists]
+        if both:
+            self.problems.append(f"{where}: it can't be weak to {both[0]} and resist it too (it's weak to it)")
+            enemy.resists = tuple(e for e in enemy.resists if e not in both)
         if data.get("low_hp") is not None:
             enemy.low_hp = self._low_hp(data["low_hp"], where)
         if "drops" in data:
@@ -602,11 +648,13 @@ class BattleBook:
 
 # --- A fight in progress ---
 
-class Member:
-    """Someone on your side: you (the player) or an ally from the world."""
+class Member(Buffed):
+    """Someone on your side: you (the player) or an ally from the world. A player has a kind
+    ("human" or "monster", 19f.1) and with it their abilities; one without (a world's ally, or a
+    player on an older version) has the old spells."""
 
     def __init__(self, name, hp, max_hp, at, df, spells=(), sheet=None, player=False, rogue=False, lv=1,
-                 pid=None, remote=False, sprite=None):
+                 pid=None, remote=False, sprite=None, kind=None, elements=DEFAULT_ELEMENTS):
         """pid: the player's id on the server (co-op); remote: another player's character,
         chosen for and dodged for on their own computer; sprite: an ally's look name."""
         self.name, self.hp, self.max_hp, self.at, self.df = name, hp, max(1, max_hp), at, df
@@ -622,6 +670,11 @@ class Member:
         self.form = None          # (17c) the form of their look they're in (its battle poses)
         self.defending = False
         self.soul = None          # (19d) a player's SOUL colour: the colour of their hits' numbers
+        self.kind = kind          # (19f.1) "human", "monster" or None (the old spells)
+        self.elements = tuple(elements)   # a monster's two
+        self.buffs = {}           # what lasts a while on them: abilities.BUFF_TURNS
+        self.drawing = None       # Draw: the index of the only enemy that attacks (and only them)
+        self.charging = None      # Charge: the index of the enemy they hit after its turn
 
     @property
     def down(self):
@@ -640,6 +693,7 @@ class Foe:
         self.spared = False
         self.defeated = False
         self.attacks_used = 0     # (for "attack_order": "order")
+        self.tiredness = 0        # (19f.1) 0 to TIRED_MAX
 
     @property
     def gone(self):
@@ -653,6 +707,22 @@ class Foe:
     def low(self):
         """Whether its low-HP lines and flavor are in use."""
         return self.enemy.low(self.hp, self.max_hp)
+
+    @property
+    def tired(self):
+        return self.tiredness >= TIRED_MAX
+
+    def tire(self, amount):
+        """(19f.1) More (or less) TIRED. True if that made it TIRED."""
+        if not self.enemy.tires:
+            return False
+        was = self.tired
+        self.tiredness = max(0, min(TIRED_MAX, self.tiredness + amount))
+        return self.tired and not was
+
+    def tire_if_low(self):
+        if self.hp <= self.max_hp * LOW_TIRED:
+            self.tire(TIRED_MAX)
 
 
 class Fight:
@@ -673,6 +743,10 @@ class Fight:
         self.turn = 0
         self.invincible = False     # the enemy editor's test battle: hits do no damage
         self.remote_effects = []    # co-op leader: [(player id, [(kind, value)])] for others' games
+        self.old_spells = False     # (19f.1) players' old spells work too (the world's or server's say)
+        self.off = frozenset()      # abilities and elements a server turned off
+        self.pops = []              # [(foe, "weak" / "resist" / "tired" / "mercy", amount)]: words to pop up
+        self.parried = []           # [(member, foe, damage, line or None)]: hits that went back
 
     # --- Who's still in it ---
 
@@ -698,12 +772,13 @@ class Fight:
         """Damage for a FIGHT with the timing bar's accuracy (0 to 1; None = missed)."""
         if accuracy is None:
             return 0
-        base = max(1, member.at - foe.enemy.defense)
+        base = max(1, member.power - foe.enemy.defense)
         return max(1, round(base * (0.5 + 1.7 * max(0.0, min(1.0, accuracy))) + self.rng.randint(0, 2)))
 
     def strike(self, foe, damage):
         """Hurt an enemy. Returns the line to show if it's defeated, else None."""
         foe.hp = max(0, foe.hp - damage)
+        foe.tire_if_low()   # (19f.1)
         if foe.hp == 0 and not foe.gone:
             foe.defeated = True
             return foe.enemy.defeated or f"* {foe.name} was defeated."
@@ -712,11 +787,12 @@ class Fight:
     def act(self, member, foe, act):
         """ACT on an enemy: its text, mercy, and its effects."""
         if act is None:   # Check
-            return [foe.enemy.check]
+            return [foe.enemy.check] + weakness_lines(foe.enemy)
         was = foe.sparable
         foe.mercy = max(0, min(100, foe.mercy + act.mercy))
         lines = [act.text]
         lines += self.effects(member, act.effects)
+        lines += self._tire(foe, act.tired)
         if foe.sparable and not was:
             lines.append(f"* {foe.name} looks like it doesn't want to fight any more.")
         return lines
@@ -751,15 +827,43 @@ class Fight:
             return [f"* {member.name} spared {foe.name}.", f"* But {foe.name} can't be spared."]
         return [f"* {member.name} spared {foe.name}.", "* But its name wasn't [yellow]YELLOW[/yellow]..."]
 
-    def can_cast(self, member, spell_id, allowed=None):
-        spell = SPELLS.get(spell_id)
-        return (spell is not None and spell_id in member.spells and self.tp >= spell.tp
-                and (allowed is None or spell_id in allowed))
+    # --- Spells and abilities ---
 
-    def cast(self, member, spell_id, target):
-        """target: a Member (heal) or a Foe (damage, mercy)."""
-        spell = SPELLS[spell_id]
+    def own_abilities(self, member):
+        """(19f.1) The ids of a player's SOUL ability and Unleash, or a monster's magic, less what
+        the server turned off."""
+        if not member.player:
+            return []
+        return [a for a in abilities_of(member.kind, member.soul or "red", member.elements)
+                if a not in self.off and ABILITIES[a].element not in self.off]
+
+    def old_ones(self, member, allowed=None):
+        """The ids of the old spells someone can use: a world's ally, a player on an older
+        version, or anyone where the world or server lets players use them. allowed: the
+        server's list of them (None: any)."""
+        if member.kind is not None and not self.old_spells:
+            return []
+        own = self.own_abilities(member)
+        return [s for s in member.spells if s not in own and (allowed is None or s in allowed)]
+
+    def spell(self, member, spell_id):
+        """The Ability or Spell this member knows by that id, or None."""
+        if spell_id in self.own_abilities(member):
+            return ABILITIES[spell_id]
+        return SPELLS.get(spell_id) if spell_id in self.old_ones(member) else None
+
+    def can_cast(self, member, spell_id, allowed=None):
+        spell = self.spell(member, spell_id)
+        return (spell is not None and self.tp >= spell.tp
+                and (allowed is None or spell_id in allowed or spell_id in self.own_abilities(member)))
+
+    def cast(self, member, spell_id, target, extra=None):
+        """target: a Member (for allies), a Foe, or None (for nobody in particular). extra: which
+        stat Boost raises (abilities.BOOSTS)."""
+        spell = self.spell(member, spell_id) or ABILITIES.get(spell_id) or SPELLS[spell_id]
         self.tp = max(0, self.tp - spell.tp)
+        if spell.id in ABILITIES and spell is ABILITIES[spell.id]:
+            return self._ability(member, spell, target, extra)
         lines = [f"* {member.name} cast {spell.name.upper()}!"]
         if spell.kind == "heal":
             amount = max(1, target.max_hp // 2)
@@ -768,20 +872,114 @@ class Fight:
             lines.append(f"* {target.name} recovered {target.hp - max(before, 0)} HP.")
         elif spell.kind == "damage":
             power = 2.6 if spell_id == "rude_buster" else 1.3
-            damage = max(1, round(member.at * power + 4 - target.enemy.defense))
+            damage = max(1, round(member.power * power + 4 - target.enemy.defense))
             lines.append(f"* {target.name} took {damage} damage.")
             defeated = self.strike(target, damage)
             if defeated:
                 lines.append(defeated)
         elif spell.kind == "mercy":
-            if not target.enemy.spareable:
-                lines.append(f"* But {target.name} can't be spared.")
-            elif target.sparable or target.mercy >= 50 or target.hp <= target.max_hp // 4:
-                target.spared = True
-                lines.append(f"* {target.name} fell asleep, and was spared.")
-            else:
-                lines.append(f"* But {target.name} wasn't sleepy enough...")
+            lines.append(self._asleep(target, target.tired or target.mercy >= 50 or target.hp <= target.max_hp // 4))
         return lines
+
+    @staticmethod
+    def _asleep(target, sleepy):
+        """Pacify: spares an enemy that's sleepy enough (or sparable anyway). Its line."""
+        if not target.enemy.spareable:
+            return f"* But {target.name} can't be spared."
+        if target.sparable or sleepy:
+            target.spared = True
+            return f"* {target.name} fell asleep, and was spared."
+        return f"* But {target.name} wasn't sleepy enough..."
+
+    def _tire(self, foe, amount):
+        """(19f.1) Someone made an enemy more (or less) TIRED: the lines to show."""
+        if not amount or foe.gone or not foe.enemy.tires or (foe.tired and amount > 0):
+            return []
+        self.pops.append((foe, "tired", amount))
+        if foe.tire(amount):
+            return [f"* {foe.name} became [blue]TIRED[/blue]!"]
+        return []
+
+    def element_damage(self, foe, element, damage):
+        """(19f.1) What an element's damage becomes against an enemy: more if it's weak to it,
+        less if it resists it (a word pops up)."""
+        if element in foe.enemy.weak or (element == "unleash" and foe.enemy.dark):
+            self.pops.append((foe, "weak", 0))
+            return max(1, round(damage * WEAK))
+        if element in foe.enemy.resists:
+            self.pops.append((foe, "resist", 0))
+            return max(1, round(damage * RESIST))
+        return damage
+
+    def _ability(self, member, ability, target, extra):
+        """(19f.1) A SOUL ability, Unleash or a monster's magic: the lines to show."""
+        name, kind = member.name, ability.kind
+        if kind in ("damage", "unleash"):
+            lines = [f"* {name} cast {ability.name.upper()}!"] if kind == "damage" else \
+                [f"* {name}'s SOUL shone its power on {target.name}!"]
+            defense = target.enemy.defense if kind == "damage" else 0
+            damage = max(1, round(member.power * ability.power + 4 - defense))
+            damage = self.element_damage(target, ability.element or kind, damage)
+            lines.append(f"* {target.name} took {damage} damage.")
+            defeated = self.strike(target, damage)
+            return lines + ([defeated] if defeated else [])
+        if kind == "heal":
+            before = max(target.hp, 0)
+            target.hp = min(target.max_hp, before + max(1, target.max_hp // 2))
+            return [f"* {name} cast {ability.name.upper()}!", f"* {target.name} recovered {target.hp - before} HP."]
+        if kind == "sleep":
+            return [f"* {name} cast {ability.name.upper()}!", self._asleep(target, target.tired)]
+        if kind == "courage":
+            for other in self.standing:
+                other.give("courage")
+            return [f"* {name}'s Courage reached everyone! They take less damage for 3 turns."]
+        if kind == "parry":
+            member.give("parry")
+            return [f"* {name} is ready to parry the next bullet."]
+        if kind == "grace":
+            member.give("grace")
+            return [f"* {name}'s SOUL feels light. It's faster for 3 turns."]
+        if kind == "charge":
+            member.charging = target.index
+            return [f"* {name} is holding back, waiting for {target.name} to finish..."]
+        if kind == "draw":
+            member.drawing = target.index
+            if len(self.foes_left) == 1:
+                return [f"* {name} drew {target.name}'s attention. Its attack will be gentler."]
+            return [f"* {name} drew everyone's attention! Only {target.name} attacks, and only {name}."]
+        if kind == "boost":
+            stat = extra if extra in dict(BOOSTS) else "attack"
+            target.give(stat)
+            whose = "their own" if target is member else f"{target.name}'s"
+            return [f"* {name} raised {whose} {dict(BOOSTS)[stat].lower()} until the end of their next turn."]
+        if kind == "ramble":
+            lines = [f"* {name} rambled on and on at {target.name}."]
+            if target.enemy.tires:
+                return lines + (self._tire(target, RAMBLE_TIRED) or
+                                ([] if target.tired else [f"* {target.name} is starting to look sleepy."]))
+            was = target.sparable
+            target.mercy = max(0, min(100, target.mercy + RAMBLE_MERCY))
+            self.pops.append((target, "mercy", RAMBLE_MERCY))
+            lines.append(f"* {target.name} never gets tired, but it enjoyed the chat.")
+            if target.sparable and not was:
+                lines.append(f"* {target.name} looks like it doesn't want to fight any more.")
+            return lines
+        return []
+
+    def release_charges(self):
+        """(19f.1) After the enemies' turn: everyone who used Charge hits. Returns
+        [(member, foe, damage, [lines])]."""
+        out = []
+        for member in self.party:
+            index, member.charging = member.charging, None
+            if index is None or member.down or not self.foes_left:
+                continue
+            foe = self.foes[index] if not self.foes[index].gone else self.foes_left[0]
+            damage = max(1, round(member.power * CHARGE_POWER + 4 - foe.enemy.defense))
+            defeated = self.strike(foe, damage)
+            out.append((member, foe, damage, [f"* {member.name} struck back! {foe.name} took {damage} damage."]
+                        + ([defeated] if defeated else [])))
+        return out
 
     def usable_items(self):
         """[(item id, Item, count)] that can be used in a battle (consumables that heal)."""
@@ -844,13 +1042,30 @@ class Fight:
         (bullets.Wave plays them together)."""
         out = []
         crowd = max(1, len(self.foes_left)) ** 0.5   # (several at once: each a little gentler)
+        drawn = {m.drawing for m in self.standing if m.drawing is not None}   # (19f.1) Draw: only these attack
         for foe in self.foes_left:
+            if drawn and foe.index not in drawn:
+                continue
             attack = self.choose_attack(foe)
             if attack is None:
                 continue
             strength = attack.strength if attack.strength is not None else 0.6 + foe.enemy.attack / 8
+            if foe.tired:   # (19f.1)
+                strength *= WEAKENED
+            if drawn and len(self.foes_left) == 1:
+                strength *= GENTLER
             out.append((attack.pattern, strength / crowd, foe))
         return out
+
+    def faces(self, group, attacks):
+        """(19f.1) Which of this turn's attacks the box of these members has: all of them, unless
+        someone used Draw: then the one they drew is theirs alone."""
+        drawing = {m.drawing for m in group if m.drawing is not None and not m.down}
+        if drawing:
+            return [a for a in attacks if a[2].index in drawing]
+        if any(m.drawing is not None for m in self.standing):
+            return []
+        return attacks
 
     def choose_attack(self, foe):
         """The EnemyAttack a foe uses this turn, by its "attack_order"."""
@@ -872,18 +1087,28 @@ class Fight:
         """A bullet hit. source: the Foe whose attack it was (its attack sets the damage;
         None: the strongest one here); target: "one" (a random member standing) or "all".
         among: who the soul that was hit dodges for (co-op: each player for themselves;
-        None: everyone). Returns [(member, damage)]."""
+        None: everyone). Returns [(member, damage)]; a parried hit (19f.1) hurts nobody here: it's
+        in `parried`."""
         standing = [m for m in (self.party if among is None else among) if not m.down]
-        if not standing:
+        if not standing or (source is not None and source.gone):
+            return []
+        drawing = [m for m in standing if m.drawing is not None]   # (19f.1) Draw: only them
+        if not drawing and any(m.drawing is not None for m in self.standing):
+            return []
+        standing = drawing or standing
+        parrying = next((m for m in standing if m.has("parry")), None)
+        if parrying is not None and self.foes_left:
+            parrying.drop("parry")
+            foe = source or max(self.foes_left, key=lambda f: f.enemy.attack)
+            damage = max(1, round(parrying.power * 1.2) + foe.enemy.attack)
+            self.parried.append((parrying, foe, damage, self.strike(foe, damage)))
             return []
         members = standing if target == "all" else [self.rng.choice(standing)]
         power = source.enemy.attack if source is not None else \
             max((f.enemy.attack for f in self.foes_left), default=1)
         out = []
         for member in members:
-            damage = max(1, power - member.df // 5)
-            if member.defending:
-                damage = max(1, damage // 2)
+            damage = member.taken(max(1, power - member.df // 5))   # (19f.1: DEFEND, Courage, Boost)
             if self.invincible:
                 damage = 0
             member.hp -= damage
@@ -898,6 +1123,8 @@ class Fight:
         self.turn += 1
         for member in self.party:
             member.defending = False
+            member.tick()   # (19f.1)
+            member.drawing = member.charging = None
             if member.down:
                 member.hp = min(member.max_hp, member.hp + max(1, member.max_hp // 8))
                 if member.hp > 0:
@@ -926,6 +1153,23 @@ class Fight:
         exp = sum(f.enemy.exp for f in self.foes if f.defeated)
         money = sum(f.enemy.money for f in self.foes if f.gone)
         return exp, money
+
+
+def weakness_lines(enemy):
+    """(19f.1) What Check adds about an enemy's elements."""
+    parts = []
+    if enemy.weak:
+        parts.append(f"Weak to {_and([ELEMENT_NAMES[e] for e in enemy.weak])}.")
+    if enemy.resists:
+        parts.append(f"Resists {_and([ELEMENT_NAMES[e] for e in enemy.resists])}.")
+    lines = [f"* {' '.join(parts)}"] if parts else []
+    if enemy.dark:
+        lines.append("* It's made of darkness. A SOUL's light hurts it more.")
+    return lines
+
+
+def _and(names):
+    return names[0] if len(names) == 1 else ", ".join(names[:-1]) + " and " + names[-1]
 
 
 # --- After a battle: what it does to your stats ---

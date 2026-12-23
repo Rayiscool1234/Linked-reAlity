@@ -2,9 +2,9 @@
 
 A character's SOUL colour is one of the seven ("red", "orange", "yellow", "green", "cyan",
 "blue", "magenta") or a custom "#rrggbb". The colour is who you are (what your SOUL is filled
-with); it changes nothing in the bullet box. Only an attack does that: a pattern can put the
-SOUL in one of the seven states for the whole attack, and the outline shows which (red while
-it's free):
+with, and a human's ability: abilities.py); it changes nothing in the bullet box. Only an
+attack does that: a pattern can put the SOUL in one of the seven states for the whole attack,
+and the outline shows which (red while it's free):
 
     red      free: move any way
     blue     gravity: falls (down, up, left or right, as the pattern says); jump away from it
@@ -14,8 +14,7 @@ it's free):
     orange   bravery: never stops; it keeps going the last way pressed, bouncing off walls
     cyan     patience: moves one short hop per key press
 
-UNDERTALE's five plus orange and cyan. Monsters' SOULs (white, upside down) come with races
-in 19b; until then every character counts as human.
+UNDERTALE's five plus orange and cyan. A monster's SOUL is white and upside down (19f.1).
 """
 import re
 

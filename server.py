@@ -77,6 +77,7 @@ os.environ.setdefault("PYGAME_HIDE_SUPPORT_PROMPT", "1")   # no pygame greeting 
 
 import identity
 import soulstates   # (19a)
+from abilities import clean_elements, clean_kind   # (19f.1)
 from battlerelay import BattleRelay
 from chat import ChatService
 from moderation import Moderation
@@ -182,6 +183,7 @@ class Player:
         self.download = None       # (17a) worldshare.Download
         self.version = None        # their game's version, as their hello said (16b.5)
         self.soul = "red"          # (19a) their SOUL colour (kept by the server when its rules lock it)
+        self.kind = None           # (19f.1) {"kind", "elements"}: what their character is (likewise)
 
     def snapshot(self):
         return {"id": self.id, "name": self.name, "look": self.look, "voice": self.voice,
@@ -252,6 +254,11 @@ class Server:
         except (OSError, ValueError):
             souls = None
         self.souls = {k: soulstates.clean(v) for k, v in souls.items()} if isinstance(souls, dict) else {}
+        try:   # (19f.1) what players are, when the rules lock it
+            kinds = read_json(self.data_dir / "kinds.json", 4 * 1024 * 1024)
+        except (OSError, ValueError):
+            kinds = None
+        self.kinds = {k: _kind_of(v) for k, v in kinds.items()} if isinstance(kinds, dict) else {}
         self.content = ContentStore(self.data_dir / "content", 100 * 1024 * 1024)
         self.waiting = {}          # (kind, fp) -> players waiting for that content
         self.common = {a.fingerprint for a in list_looks() + list_voices() if a.source == "builtin"}
@@ -850,6 +857,7 @@ class Server:
         player.own = {"look_fp": fp, "voice_fp": voice_fp, "look": look_name, "voice": player.voice,
                       "portraits": portraits}
         player.soul = soulstates.clean(character.get("soul"))   # (19a)
+        player.kind = _kind_of(character)   # (19f.1)
         status, reasons, wear = self._judge(player.own)
         if status == "blocked":
             return self._refuse(player, " ".join(reasons))
@@ -875,6 +883,20 @@ class Server:
                 self.log(f"[server] couldn't keep {player.name}'s SOUL colour: {err}")
         player.soul = self.souls[player.player_id]
         return player.soul
+
+    def _kept_kind(self, player):
+        """(19f.1) With "kind_lock" on: what the player first joined as, human or a monster with its
+        elements (kept in kinds.json), else None."""
+        if not self.rules.kind_lock:
+            return None
+        if player.player_id not in self.kinds:
+            self.kinds[player.player_id] = player.kind or _kind_of({})
+            try:
+                write_json_atomic(self.data_dir / "kinds.json", self.kinds)
+            except OSError as err:
+                self.log(f"[server] couldn't keep what {player.name} is: {err}")
+        player.kind = self.kinds[player.player_id]
+        return player.kind
 
     def _check_hello(self, message):
         if message.get("protocol") != PROTOCOL:
@@ -958,9 +980,10 @@ class Server:
         player.seen = time.monotonic()
         player.agreed = self.rules.empty or self.agreed.get(player.player_id) == self.rules_version
         progress = self._load_progress(player)
-        kept = self._kept_soul(player)   # (19a)
+        kept, kind = self._kept_soul(player), self._kept_kind(player)   # (19a, 19f.1)
         player.conn.send({"t": "welcome", "you": player.id, "server": self.info(),
                           **({"soul": kept} if kept else {}),
+                          **({"kind": kind} if kind else {}),   # (19f.1)
                           "player_id": player.player_id, "progress": progress,
                           "players": self._roster(), "rules": self.rules.to_dict(),
                           "version": self.rules_version, "agreed": player.agreed,
@@ -1213,6 +1236,12 @@ class Server:
         except (OSError, ValueError) as err:
             self.log(f"[server] {player.name}'s progress couldn't be read ({err}); starting fresh")
             return None
+
+
+def _kind_of(data):
+    """(19f.1) {"kind", "elements"} as a player's game (or kinds.json) said, checked."""
+    data = data if isinstance(data, dict) else {}
+    return {"kind": clean_kind(data.get("kind")), "elements": list(clean_elements(data.get("elements")))}
 
 
 def _number(value):

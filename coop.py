@@ -23,8 +23,8 @@ allies. Grazes from everyone fill the shared TP. Players at 0 HP are knocked dow
 battle is lost when everyone is.
 
 Leader messages to members (data "k"): joining, choose, waiting, resolve, strike, talk,
-hurt, end; each with "state" (snapshot()). Members to the leader: plan, bar, ready, hit,
-graze, done. Shared with everyone in it: soul (where your heart is).
+hurt, parry, charge (19f.1), end; each with "state" (snapshot()). Members to the leader: plan,
+bar, ready, hit, graze, done. Shared with everyone in it: soul (where your heart is).
 
 Asking to join (16b.5): the leader is asked about everyone who wants to join, in a small
 box in the battle's top-right corner (one at a time, oldest first): click, or Y to let
@@ -40,9 +40,10 @@ from collections import namedtuple
 
 import pygame
 
+from abilities import BOOSTS, KINDS, clean_buffs, clean_elements
 from battle import SPELLS, BattleDef, BattleError, Fight, Member, apply_effect
 from battlerelay import LEFT_REASON, MAX_PLAYERS
-from battlescreen import BACK, RESOLVED_POSES, TALK_TIME, BattleScreen, _fire, _heart, _move
+from battlescreen import BACK, PARRY_COLOUR, RESOLVED_POSES, TALK_TIME, BattleScreen, _fire, _heart, _move
 import souldraw   # (19a)
 import soulstates
 from bullets import Wave
@@ -123,6 +124,7 @@ class CoopBattleScreen(BattleScreen):
         self.graze_timer = self.soul_timer = 0.0
         self.ghosts = {}           # player id -> (x, y, when): the others' hearts
         self.box_rect = None
+        self.safe_text = ""        # (19f.1) why this attack isn't yours to dodge (someone used Draw)
         self.wait_text = ""
         self.ended = False
         self.asks = []             # leader: who's asking to join, oldest first (16b.5):
@@ -191,7 +193,8 @@ class CoopBattleScreen(BattleScreen):
 
     def _ghost(self, pid, data):
         if data.get("k") == "soul" and _number(data.get("x")) is not None and _number(data.get("y")) is not None:
-            self.ghosts[pid] = (data["x"], data["y"], self.time, soulstates.clean(data.get("c")))   # (19a: their colour)
+            self.ghosts[pid] = (data["x"], data["y"], self.time, soulstates.clean(data.get("c")),   # (19a: their colour)
+                                data.get("f") == 1)   # (19f.1: a monster's is upside down)
         else:
             self.ghosts.pop(pid, None)
 
@@ -383,7 +386,8 @@ class CoopBattleScreen(BattleScreen):
             self.fight.remote_effects = []
             self._send("resolve", lines=lines, bars=bars, used=used, effects=effects,
                        poses=self.resolved_poses,   # (17c: older games ignore it)
-                       hits=getattr(self, "spell_hits", []))   # (19d) spells' damage, for the numbers
+                       hits=getattr(self, "spell_hits", []),   # (19d) spells' damage, for the numbers
+                       pops=getattr(self, "spell_pops", []))   # (19f.1) WEAK!, RESIST, TIRED
         super()._after_resolve(lines)
 
     # --- Leader: the FIGHT bars, then the enemies ---
@@ -454,6 +458,18 @@ class CoopBattleScreen(BattleScreen):
         you = self._you()
         dodging = (any(not m.remote and not m.down for m in self.fight.party) if self.role == "leader"
                    else you is not None and not you.down)
+        self.safe_text = ""
+        if dodging:   # (19f.1) Draw: only the one who drew it dodges
+            group = [m for m in self.fight.party if not m.remote] if self.role == "leader" else [you]
+            mine = self.fight.faces(group, self.next_attacks)
+            if self.next_attacks and not mine:
+                dodging = False
+                names = [m.name for m in self.fight.standing if m.drawing is not None]
+                self.safe_text = f"{_names(names)} {'is' if len(names) == 1 else 'are'} drawing the attacks. You're safe."
+            elif len(mine) != len(self.next_attacks):
+                wave = Wave(mine, seed=self.next_seed)
+                self.box_rect = wave.box
+            self._ready_soul(wave)
         self.wave = wave if dodging else None
         if dodging:
             self.lock(True)
@@ -476,6 +492,9 @@ class CoopBattleScreen(BattleScreen):
                 group = [m for m in self.fight.party if not m.remote]
                 for hit in hits:
                     hurt = self.fight.hit(hit.source, hit.target, among=group)
+                    if self._parries():   # (19f.1)
+                        self._end_bullets()
+                        return
                     self._hurt(hurt)
                     if self.fight.outcome() == "lost":
                         self._end("lost")
@@ -512,7 +531,23 @@ class CoopBattleScreen(BattleScreen):
             self.soul_timer = 0.0
             soul = self.wave.soul
             self.coop.net("share", data={"k": "soul", "x": round(soul.x, 1), "y": round(soul.y, 1),
-                                         "c": soulstates.clean(self.soul_fill)})   # (19a: older games ignore "c")
+                                         "c": soulstates.clean(self.soul_fill),   # (19a: older games ignore "c")
+                                         **({"f": 1} if self.soul_flip else {})})
+
+    def _parries(self):
+        """(19f.1) Leader: bullets that went back; the others see them too."""
+        hits = [[self.fight.party.index(m), foe.index, damage] for m, foe, damage, _line in self.fight.parried]
+        over = super()._parries()
+        if hits:
+            self._send("parry", hits=hits)
+        return over
+
+    def _charges(self):
+        """(19f.1) Leader: everyone who used Charge hits; the others see it too."""
+        lines = super()._charges()
+        if lines:
+            self._send("charge", lines=lines, hits=self.charge_hits)
+        return lines
 
     def _hurt(self, hurt):
         """Leader: show who got hurt, and tell the others."""
@@ -564,7 +599,12 @@ class CoopBattleScreen(BattleScreen):
             source = data.get("source")
             foe = self.fight.foes[source] if type(source) is int and 0 <= source < len(self.fight.foes) else None
             target = "all" if data.get("target") == "all" else "one"
-            self._hurt(self.fight.hit(foe, target, among=[member]))
+            hurt = self.fight.hit(foe, target, among=[member])
+            if self._parries():   # (19f.1: a bullet sent back beat the last one)
+                self.lock(False)
+                self._end_bullets()
+                return
+            self._hurt(hurt)
             if self.fight.outcome() == "lost":
                 self._end("lost")
         elif kind == "graze" and self.phase == "bullets":
@@ -599,6 +639,24 @@ class CoopBattleScreen(BattleScreen):
             self._follow_strike(data)
         elif kind == "talk":
             self._follow_talk(data)
+        elif kind == "parry":   # (19f.1)
+            for member, foe, damage in self._hits(data):
+                self.set_pose(member, "fight")
+                self.number_on_foe(foe, damage, member)
+                self._pop(foe, "PARRY!", PARRY_COLOUR)
+                self._react(foe)
+                self._foe_sound(foe, "hurt")
+        elif kind == "charge":
+            self._cut_short()
+            self.wave = None
+            self.lock(False)
+            for member, foe, damage in self._hits(data):
+                self.set_pose(member, "fight")
+                self.number_on_foe(foe, damage, member)
+                self._react(foe)
+                self._foe_sound(foe, "hurt")
+            self.wait_text = "* Waiting for the others..."
+            self._messages([line for line in _list(data.get("lines")) if isinstance(line, str)][:12], self._back_to_wait)
         elif kind == "hurt":
             for entry in _list(data.get("hurt")):
                 if isinstance(entry, list) and len(entry) == 2 and type(entry[0]) is int \
@@ -608,6 +666,15 @@ class CoopBattleScreen(BattleScreen):
             outcome = data.get("outcome")
             if outcome in ("won", "spared", "fled", "lost"):
                 self._end(outcome)
+
+    def _hits(self, data):
+        """[(member, foe, damage)] from a message's "hits", checked."""
+        out = []
+        for entry in _list(data.get("hits"))[:8]:
+            if isinstance(entry, list) and len(entry) == 3 and all(type(v) is int for v in entry) \
+                    and 0 <= entry[0] < len(self.fight.party) and 0 <= entry[1] < len(self.fight.foes) and entry[2] > 0:
+                out.append((self.fight.party[entry[0]], self.fight.foes[entry[1]], entry[2]))
+        return out
 
     def _cut_short(self):
         """Whatever was showing makes way for what the leader says now."""
@@ -662,12 +729,13 @@ class CoopBattleScreen(BattleScreen):
             if isinstance(entry, list) and len(entry) == 2 and type(entry[0]) is int \
                     and 0 <= entry[0] < len(self.fight.party) and entry[1] in RESOLVED_POSES:
                 self.set_pose(self.fight.party[entry[0]], entry[1])
-        for entry in _list(data.get("hits"))[:8]:   # (19d) spells' damage: the numbers, the flash
-            if isinstance(entry, list) and len(entry) == 3 and all(type(v) is int for v in entry) \
-                    and 0 <= entry[0] < len(self.fight.party) and 0 <= entry[1] < len(self.fight.foes) and entry[2] > 0:
-                foe = self.fight.foes[entry[1]]
-                self.number_on_foe(foe, entry[2], self.fight.party[entry[0]])
-                self._react(foe)
+        for member, foe, damage in self._hits(data):   # (19d) spells' damage: the numbers, the flash
+            self.number_on_foe(foe, damage, member)
+            self._react(foe)
+        for entry in _list(data.get("pops"))[:8]:   # (19f.1) WEAK!, RESIST, TIRED
+            if isinstance(entry, list) and len(entry) == 3 and type(entry[0]) is int \
+                    and 0 <= entry[0] < len(self.fight.foes) and type(entry[2]) is int and abs(entry[2]) <= 100:
+                self.pop_on_foe(self.fight.foes[entry[0]], entry[1], entry[2])
         for entry in _list(data.get("effects")):   # (16a) your ACT's flags and items, in your game
             if isinstance(entry, list) and len(entry) == 2 and entry[0] == self.coop.you:
                 for effect in _list(entry[1])[:4]:
@@ -772,11 +840,18 @@ class CoopBattleScreen(BattleScreen):
             member.left = data.get("left") is True
             if player and isinstance(data.get("soul"), str):   # (19d) their SOUL colour: their hits' numbers
                 member.soul = soulstates.clean(data["soul"])
+            take_kind(member, data)   # (19f.1)
+            member.buffs = clean_buffs(data.get("buffs"))
+            for field in ("drawing", "charging"):
+                value = data.get(field)
+                setattr(member, field, value if type(value) is int and 0 <= value < len(self.fight.foes) else None)
             party.append(member)
         self.fight.party = party
+        self.fight.old_spells = state.get("old_spells") is True   # (19f.1; an older game says nothing)
+        self.fight.off = frozenset(a for a in _list(state.get("off")) if isinstance(a, str))
         for foe, data in zip(self.fight.foes, _list(state.get("foes"))):
             if isinstance(data, dict):
-                for field in ("hp", "mercy"):
+                for field in ("hp", "mercy", "tiredness"):
                     if type(data.get(field)) is int:
                         setattr(foe, field, data[field])
                 foe.spared = data.get("spared") is True
@@ -930,17 +1005,19 @@ class CoopBattleScreen(BattleScreen):
             left, top, width, height = self._drawn_box()   # (19d)
             pygame.draw.rect(surface, (0, 0, 0), (left, top, width, height))
             pygame.draw.rect(surface, DISABLED, (left - 4, top - 4, width + 8, height + 8), width=4)
-            label = self.small.render("You're knocked down. The others are dodging.", True, GREY)
+            label = self.small.render(self.safe_text or "You're knocked down. The others are dodging.", True, GREY)
             surface.blit(label, label.get_rect(midtop=(left + width // 2, top + height + 14)))
         state = self.wave.state if self.wave is not None else None
         for x, y, when, *colour in self.ghosts.values():
             if self.time - when < 0.6:   # (19a: in their colour, dimmed; the outline is the state)
                 fill = tuple(round(c * 0.6) for c in soulstates.rgb(colour[0] if colour else "red"))
-                souldraw.draw_soul(surface, x, y, fill, outline=state)
+                flip = len(colour) > 1 and colour[1]
+                souldraw.draw_soul(surface, x, y, fill, outline=state,
+                                   flip=souldraw.soul_flip(self.wave, flip) if self.wave is not None else flip)
         soul = self.wave.soul if self.wave is not None else None
         if soul is not None and (soul.invincible <= 0 or int(soul.invincible * 12) % 2 == 0):
             souldraw.draw_soul(surface, soul.x, soul.y, self.soul_fill, outline=self.wave.state,
-                               flip=self.wave.state == "yellow" and self.wave.direction == "down")   # (yours on top)
+                               flip=souldraw.soul_flip(self.wave, self.soul_flip))   # (yours on top)
 
     def _draw_clock(self, surface):
         """The time left to pick, once only one player still hasn't."""
@@ -978,12 +1055,15 @@ def draw_clock(surface, small, left):
 def snapshot(fight):
     """The battle as it is now, for the members' copies."""
     return {"battle": fight.battle.id, "enemies": [foe.enemy.id for foe in fight.foes], "flee": fight.flee_allowed,
-            "tp": fight.tp, "turn": fight.turn,
+            "tp": fight.tp, "turn": fight.turn, "old_spells": fight.old_spells, "off": sorted(fight.off),   # (19f.1)
             "party": [{"pid": m.pid, "name": m.name, "hp": m.hp, "max_hp": m.max_hp, "at": m.at, "df": m.df,
                        "lv": m.lv, "spells": list(m.spells), "player": m.player, "rogue": m.rogue,
                        "sprite": m.sprite, "defending": m.defending, "left": m.left,
-                       "soul": getattr(m, "soul", None) if m.player else None} for m in fight.party],   # (19d)
-            "foes": [{"hp": f.hp, "mercy": f.mercy, "spared": f.spared, "defeated": f.defeated} for f in fight.foes]}
+                       "soul": getattr(m, "soul", None) if m.player else None,   # (19d)
+                       **({"kind": m.kind, "elements": list(m.elements)} if m.kind else {}),   # (19f.1)
+                       "buffs": dict(m.buffs or {}), "drawing": m.drawing, "charging": m.charging} for m in fight.party],
+            "foes": [{"hp": f.hp, "mercy": f.mercy, "spared": f.spared, "defeated": f.defeated,
+                      "tiredness": f.tiredness} for f in fight.foes]}
 
 
 def encode_plan(plan, fight):
@@ -996,9 +1076,10 @@ def encode_plan(plan, fight):
         return ["act", foe.index, -1 if act is None else foe.enemy.acts.index(act)]
     if kind == "spell":
         target = plan[2]
+        extra = list(plan[3:4])   # (19f.1: which stat Boost raises)
         if isinstance(target, Member):
-            return ["spell", plan[1], "member", fight.party.index(target)]
-        return ["spell", plan[1], "foe", target.index]
+            return ["spell", plan[1], "member", fight.party.index(target)] + extra
+        return ["spell", plan[1], "foe", target.index] + extra
     if kind == "item":
         return ["item", plan[1], fight.party.index(plan[2])]
     if kind == "spare":
@@ -1029,11 +1110,14 @@ def decode_plan(raw, fight, member, allowed=None):
         if 0 <= raw[2] < len(acts) and member.player:
             return ("act", foe(raw[1]), acts[raw[2]])
         return None
-    if kind == "spell" and len(raw) == 4 and raw[1] in member.spells and (allowed is None or raw[1] in allowed):
+    if kind == "spell" and len(raw) in (4, 5) and isinstance(raw[1], str) and fight.spell(member, raw[1]) is not None \
+            and (allowed is None or raw[1] in allowed or raw[1] in fight.own_abilities(member)):
         target = ally(raw[3]) if raw[2] == "member" else foe(raw[3]) if raw[2] == "foe" else None
-        heal = SPELLS[raw[1]].kind == "heal"
-        if target is not None and heal == isinstance(target, Member):
-            return ("spell", raw[1], target)
+        spell = fight.spell(member, raw[1])
+        for_us = getattr(spell, "target", "ally" if spell.kind == "heal" else "foe") != "foe"
+        if target is not None and for_us == isinstance(target, Member):
+            stat = raw[4] if len(raw) == 5 and raw[4] in dict(BOOSTS) else None
+            return ("spell", raw[1], target) + ((stat,) if stat else ())
         return None
     if kind == "item" and len(raw) == 3 and isinstance(raw[1], str) and ally(raw[2]) is not None:
         items = fight.items
@@ -1044,10 +1128,20 @@ def decode_plan(raw, fight, member, allowed=None):
     return None
 
 
-def joiner_stats(state, name, spells=()):
-    """What you send when asking to join: your character as it is now."""
+def joiner_stats(state, name, spells=(), kind=None, elements=()):
+    """What you send when asking to join: your character as it is now. kind, elements: what they
+    are (19f.1; older games ignore them, and see your old spells)."""
     return {"name": name, "hp": state.stats["hp"], "max_hp": state.stats["max_hp"], "at": state.stat("at"),
-            "df": state.stat("df"), "lv": state.stat("lv"), "spells": list(spells)}
+            "df": state.stat("df"), "lv": state.stat("lv"), "spells": list(spells),
+            **({"kind": kind, "elements": list(elements)} if kind else {})}
+
+
+def take_kind(member, data):
+    """(19f.1) What another player's game says their character is. An older game says nothing:
+    they keep the old spells (kind None), which is all their screen knows."""
+    if data.get("kind") in KINDS:
+        member.kind = data["kind"]
+        member.elements = clean_elements(data.get("elements"))
 
 
 def _joiner(pid, me):
@@ -1067,6 +1161,7 @@ def _joiner(pid, me):
                     pid=pid, remote=True)
     if isinstance(me.get("soul"), str):   # (19d) their SOUL colour (older games don't send it)
         member.soul = soulstates.clean(me["soul"])
+    take_kind(member, me)   # (19f.1)
     return member
 
 

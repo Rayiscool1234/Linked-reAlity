@@ -33,7 +33,8 @@ import random
 
 import pygame
 
-from battle import SPELLS, TP_MAX, give_drops, lose, win
+from abilities import ABILITIES, BOOSTS, LASTING, action_name
+from battle import SPELLS, TP_MAX, Foe, give_drops, lose, win
 import effects   # (19d)
 import souldraw   # (19a)
 import soulstates
@@ -57,6 +58,23 @@ ORANGE = (255, 160, 64)
 GREEN = (90, 230, 90)
 RED = (255, 70, 70)
 HP_BG = (120, 20, 20)
+# (19f.1) An enemy's bars in the lists, and TIRED's blue
+FOE_LISTS = ("enemy", "act_enemy", "spare_target", "spell_enemy")
+FOE_HP, MERCY_BG = (60, 200, 80), (90, 70, 20)
+TIRED_COLOUR, TIRED_BG = (80, 165, 255), (20, 40, 80)
+PARRY_COLOUR = (90, 235, 255)
+# What's lasting on someone, as signs on their box (7 x 7 dots): the colour, and the shape
+SIGNS = {
+    "courage": (ABILITIES["courage"].colour, ("XXXXXXX", "X..X..X", "X..X..X", "XXXXXXX", "X..X..X", ".X.X.X.", "..XXX..")),
+    "defence": (ABILITIES["boost"].colour, ("XXXXXXX", "XXXXXXX", "XXXXXXX", "XXXXXXX", ".XXXXX.", "..XXX..", "...X...")),
+    "attack": (ABILITIES["boost"].colour, ("...X...", "..XXX..", ".XXXXX.", "XXXXXXX", "..XXX..", "..XXX..", "..XXX..")),
+    "grace": (ABILITIES["grace"].colour, ("X..X...", "XX.XX..", ".XX.XX.", "..XX.XX", ".XX.XX.", "XX.XX..", "X..X...")),
+    "parry": (ABILITIES["parry"].colour, ("..XXX..", ".X...X.", "X......", "X...X..", "X...XX.", ".X..XXX", "..XXXX.")),
+    "charge": (ABILITIES["charge"].colour, ("....XX.", "...XX..", "..XX...", ".XXXXX.", "...XX..", "..XX...", ".XX....")),
+    "draw": (ABILITIES["draw"].colour, ("..XXX..", ".X...X.", "X..X..X", "X.XXX.X", "X..X..X", ".X...X.", "..XXX..")),
+    "halved": (ABILITIES["draw"].colour, ("..XXX..", ".X...X.", "X..X..X", "X.XXX.X", "X..X..X", ".X...X.", "..XXX..")),
+    "weakened": (TIRED_COLOUR, ("XXXXXXX", "....XX.", "...XX..", "..XX...", ".XX....", "XX.....", "XXXXXXX")),
+}
 FACE_RIGHT = "right"
 # (17c) Battle poses (sprites.BATTLE_POSES): which plan shows which, how long the ones that
 # don't say (a repeating pose) last, and the ones held until they're cleared
@@ -107,6 +125,12 @@ class BattleScreen:
     # --- Starting ---
 
     soul_fill = "red"   # (19a) your SOUL's colour (main.py sets it from your character)
+
+    @property
+    def soul_flip(self):
+        """(19f.1) A monster's SOUL is upside down."""
+        you = self._you() if self.fight is not None else None
+        return you is not None and you.kind == "monster"
 
     def start(self, fight, world=None, on_end=None, game_over=False, rewards=True, spells=None,
               alert=None, lock=None, background=None):
@@ -218,13 +242,48 @@ class BattleScreen:
 
     def _commands(self, member):
         fight = self.fight
-        castable = [s for s in member.spells if self.allowed is None or s in self.allowed]
+        old = fight.old_ones(member, self.allowed)
         commands = [("FIGHT", True)]
-        if member.player:
+        if member.kind == "monster":   # (19f.1) MAGIC has their Action too, so it's always there
+            commands.append(("MAGIC", True))
+        elif member.kind == "human":
             commands.append(("ACT", True))
-        commands += [("MAGIC", bool(castable)), ("ITEM", bool(fight.usable_items())),
-                     ("SPARE", True), ("DEFEND", True)]
-        return commands
+            if old:   # (only where the world or the server lets players use the old spells)
+                commands.append(("MAGIC", True))
+        else:
+            if member.player:
+                commands.append(("ACT", True))
+            commands.append(("MAGIC", bool(old)))
+        return commands + [("ITEM", bool(fight.usable_items())), ("SPARE", True), ("DEFEND", True)]
+
+    def _spell_ids(self, member):
+        """What the MAGIC list has: "action" first for a monster (their way to the enemy's
+        ACTs), then their magic and the old spells they can use."""
+        if member.kind == "monster":
+            return ["action"] + self.fight.own_abilities(member) + self.fight.old_ones(member)
+        if member.kind == "human":
+            return self.fight.old_ones(member)
+        return list(member.spells)
+
+    def _act_ids(self, member):
+        """(19f.1) What the ACT list has below the enemy's own ACTs: a human's abilities."""
+        return self.fight.own_abilities(member) if member.kind == "human" else []
+
+    def _picked_id(self):
+        """The spell or ability the cursor is on ("action" too), or None."""
+        if self.phase != "choose" or not 0 <= getattr(self, "member", -1) < len(self.fight.party):
+            return None
+        member, mode = self.fight.party[self.member], getattr(self, "mode", None)
+        if mode == "spell":
+            ids = self._spell_ids(member)
+        elif mode == "act":
+            ids = [None] * (1 + len(self._act_names())) + self._act_ids(member)
+        else:
+            return None
+        return ids[self.cursor] if 0 <= self.cursor < len(ids) else None
+
+    def _act_names(self):
+        return [a.name for a in self.picked_foe.enemy.acts]
 
     def _resolve(self):
         """Everyone has chosen: Flee first, then the actions' lines, then the FIGHT bars."""
@@ -237,11 +296,12 @@ class BattleScreen:
         self.fighters = []
         self.resolved_poses = []
         self.spell_hits = []   # (19d) [party index, foe index, damage]: co-op shows the others
+        self.spell_pops = []   # (19f.1) [foe index, what, amount]: WEAK!, RESIST, TIRED
         for index, member in enumerate(fight.party):
             if member.down:
                 continue
             plan = self.plans.get(index)
-            pose = POSE_OF_PLAN.get(plan[0]) if plan else None
+            pose = POSE_OF_PLAN.get(plan_look(plan, member)) if plan else None
             if plan and plan[0] == "fight":   # (17c fix 1) ready until the strike
                 pose = "fight" + READY
             if pose is not None and not member.rogue:
@@ -260,16 +320,20 @@ class BattleScreen:
                 foe, act = plan[1], plan[2]
                 if not foe.gone:
                     lines += fight.act(member, foe, act)
+                    self._show_pops()
             elif kind == "spell":
                 spell_id, target = plan[1], plan[2]
                 if fight.can_cast(member, spell_id, self.allowed) and not getattr(target, "gone", False):
-                    before = getattr(target, "hp", None)
-                    lines += fight.cast(member, spell_id, target)
-                    if SPELLS[spell_id].kind != "heal":
-                        self._react(target)
-                        if before is not None and target.hp < before:   # (19d)
-                            self.number_on_foe(target, before - target.hp, member)
+                    before = target.hp if isinstance(target, Foe) else None
+                    colour = getattr(fight.spell(member, spell_id), "colour", None) if member.kind == "monster" else None
+                    lines += fight.cast(member, spell_id, target, *plan[3:4])
+                    if before is not None:
+                        if target.hp < before or target.gone:
+                            self._react(target)
+                        if target.hp < before:   # (19d; 19f.1: a monster's magic in its element's colour)
+                            self.number_on_foe(target, before - target.hp, member, colour)
                             self.spell_hits.append([index, target.index, before - target.hp])
+                    self._show_pops()
                 else:
                     lines.append(f"* {member.name} couldn't cast it.")
             elif kind == "item":
@@ -350,16 +414,73 @@ class BattleScreen:
         self.lock(True)
         self.phase = "bullets"
         self.bubbles = []
-        self.wave = Wave(self.next_attacks, seed=self.next_seed)
+        self.wave = Wave(self.fight.faces(self.fight.party, self.next_attacks), seed=self.next_seed)
+        self._ready_soul(self.wave)
         self.wave_began = self.time
+
+    def _ready_soul(self, wave):
+        """(19f.1) Your SOUL in this attack: Grace makes it faster."""
+        you = self._you()
+        if wave is not None and you is not None:
+            wave.soul.quick = you.soul_speed
 
     def _end_bullets(self):
         self.lock(False)
         self.wave = None
         if self._check_end():
             return
+        lines = self._charges()
+        if lines:
+            self._messages(lines, self._next_turn)
+        else:
+            self._next_turn()
+
+    def _next_turn(self):
+        if self._check_end():
+            return
         self.fight.new_turn()
         self._start_turn()
+
+    def _charges(self):
+        """(19f.1) Everyone who used Charge hits now: the lines to show."""
+        lines, self.charge_hits = [], []   # (charge_hits: [party index, foe index, damage], for co-op)
+        for member, foe, damage, said in self.fight.release_charges():
+            self.set_pose(member, "fight")
+            self.number_on_foe(foe, damage, member)
+            self._react(foe)
+            self._foe_sound(foe, "defeated" if foe.defeated and foe.enemy.sounds.get("defeated") else "hurt")
+            self.charge_hits.append([self.fight.party.index(member), foe.index, damage])
+            lines += said
+        return lines
+
+    def _parries(self):
+        """(19f.1) Bullets that went back: their numbers. True if that ended the battle."""
+        parried, self.fight.parried = self.fight.parried, []
+        for member, foe, damage, _line in parried:
+            self.set_pose(member, "fight")
+            self.number_on_foe(foe, damage, member)
+            self._pop(foe, "PARRY!", PARRY_COLOUR)
+            self._react(foe)
+            self._foe_sound(foe, "defeated" if foe.defeated and foe.enemy.sounds.get("defeated") else "hurt")
+        return bool(parried) and self.fight.outcome() is not None
+
+    def _show_pops(self):
+        """(19f.1) The words the rules want popping up over enemies."""
+        pops, self.fight.pops = self.fight.pops, []
+        for foe, what, amount in pops:
+            self.spell_pops.append([foe.index, what, amount])
+            self.pop_on_foe(foe, what, amount)
+
+    def pop_on_foe(self, foe, what, amount=0):
+        if what in ("weak", "resist"):
+            self._pop(foe, "WEAK!" if what == "weak" else "RESIST", YELLOW if what == "weak" else GREY)
+        elif what in ("tired", "mercy"):
+            self._pop(foe, f"{amount:+d}% {what.upper()}", TIRED_COLOUR if what == "tired" else YELLOW)
+
+    def _pop(self, foe, word, colour):
+        x, y = self._foe_spot(foe)
+        x -= 30
+        self.numbers.append(effects.Number(word, colour, x, self._free_y(x, y - 50), self.time, drift=0))
 
     def _check_end(self):
         outcome = self.fight.outcome()
@@ -463,18 +584,20 @@ class BattleScreen:
             return WHITE
         return lerp_colour(soulstates.rgb(soul), WHITE, 0.25)   # (a little lighter, so dark ones read on black)
 
-    def number_on_foe(self, foe, amount, attacker):
-        """A number popping out of an enemy: damage in the attacker's colour, or MISS."""
+    def number_on_foe(self, foe, amount, attacker, colour=None):
+        """A number popping out of an enemy: damage in the attacker's colour (or `colour`), or MISS."""
         x, y = self._foe_spot(foe)
         y = self._free_y(x - 30, y - 50)
         if amount == "MISS":
             self.numbers.append(effects.Number("MISS", GREY, x - 30, y, self.time))
             return
-        self.numbers.append(effects.Number(str(amount), self._hit_colour(attacker), x - 30, y, self.time))
+        if colour is None or not COLOUR_NUMBERS:
+            colour = self._hit_colour(attacker)
+        self.numbers.append(effects.Number(str(amount), colour, x - 30, y, self.time))
 
     def _free_y(self, x, y):
         """Where a new number goes: above any still showing at the same spot, not on top of them."""
-        busy = sum(1 for n in self.numbers if abs(n.x - x) < 30 and self.time - n.born < n.length - n.FADE)
+        busy = sum(1 for n in self.numbers if abs(n.x - x) < 90 and 0 <= y - n.y < 95 and self.time - n.born < n.length - n.FADE)
         return y - 32 * busy
 
     def _watch_hp(self):
@@ -652,15 +775,17 @@ class BattleScreen:
             out = []
             for foe in fight.foes_left:
                 detail = f"HP {math.ceil(100 * foe.hp / foe.max_hp)}%  MERCY {foe.mercy}%"
-                out.append((foe.name, detail, True))
+                if foe.tiredness:
+                    detail += f"  TIRED {foe.tiredness}%"
+                out.append((foe.name, detail, True))   # (drawn as bars: _draw_foe_bars)
             return out
         if mode == "act":
-            foe = self.picked_foe
-            return [("Check", "", True)] + [(a.name, "", True) for a in foe.enemy.acts]
+            return ([("Check", "", True)] + [(name, "", True) for name in self._act_names()]
+                    + [self._spell_option(member, a) for a in self._act_ids(member)])
         if mode == "spell":
-            return [(SPELLS[s].name, f"{SPELLS[s].tp}% TP",
-                     fight.tp >= SPELLS[s].tp and (self.allowed is None or s in self.allowed))
-                    for s in member.spells]
+            return [self._spell_option(member, s) for s in self._spell_ids(member)]
+        if mode == "boost":
+            return [(name, "", True) for _stat, name in BOOSTS]
         if mode in ("ally", "item_target"):
             return [(m.name, f"HP {max(0, m.hp)}/{m.max_hp}", True) for m in fight.party]
         if mode == "item":
@@ -672,6 +797,38 @@ class BattleScreen:
             return names
         return []
 
+    def _spell_option(self, member, spell_id):
+        """(label, detail, enabled) for a spell or ability in a list."""
+        if spell_id == "action":
+            return (action_name(member.name), "", True)
+        spell = self.fight.spell(member, spell_id) or SPELLS[spell_id]
+        return (spell.name, f"{spell.tp}% TP", self.fight.can_cast(member, spell_id, self.allowed))
+
+    def _cells(self, count):
+        """Where each option of the list goes: [(column, row)], and how many columns there are.
+        ACTs, spells and items are in two columns (three when there are more than fit), a
+        human's abilities on a row of their own below the enemy's ACTs (19f.1)."""
+        if self.mode not in ("act", "spell", "item"):
+            return [(0, i) for i in range(count)], 1
+        below = len(self._act_ids(self.fight.party[self.member])) if self.mode == "act" else 0
+        above = count - below
+        columns = 3 if self.mode == "act" and above > (4 if below else 6) else 2
+        cells = [(i % columns, i // columns) for i in range(above)]
+        first = math.ceil(above / columns)
+        return cells + [(i % columns, first + i // columns) for i in range(below)], columns
+
+    def _step(self, key, count):
+        """The option an arrow key leads to: Left and Right go through them in order, Up and Down
+        to the row above or below (the nearest in it)."""
+        cells, columns = self._cells(count)
+        if columns == 1 or key in LEFT + RIGHT:
+            return (self.cursor + (-1 if key in UP + LEFT else 1)) % count
+        column, row = cells[self.cursor]
+        rows = max(r for _c, r in cells) + 1
+        row = (row + (-1 if key in UP else 1)) % rows
+        there = [i for i, cell in enumerate(cells) if cell[1] == row]
+        return min(there, key=lambda i: (abs(cells[i][0] - column), i))
+
     def _move(self, key):
         if self.mode == "commands":
             step = -1 if key in LEFT + UP else 1
@@ -680,12 +837,7 @@ class BattleScreen:
             options = self._options()
             if not options:
                 return
-            columns = 2 if self.mode in ("act", "spell", "item") else 1
-            step = {**{k: -1 for k in LEFT}, **{k: 1 for k in RIGHT},
-                    **{k: -columns for k in UP}, **{k: columns for k in DOWN}}.get(key, 0)
-            if columns == 1:
-                step = -1 if key in UP + LEFT else 1
-            self.cursor = (self.cursor + step) % len(options)
+            self.cursor = self._step(key, len(options))
         self._sound("hover")
 
     def _back(self):
@@ -694,8 +846,16 @@ class BattleScreen:
             self._previous_member()
         elif self.mode in ("act", ):
             self.mode, self.cursor = "act_enemy", 0
-        elif self.mode in ("spell_enemy", "ally"):
-            self.mode, self.cursor = "spell", 0
+        elif self.mode == "act_enemy" and self.fight.party[self.member].kind == "monster":
+            self.mode, self.cursor = "spell", 0   # (19f.1: their Action is in MAGIC)
+        elif self.mode == "boost" and len(self.fight.party) > 1:
+            self.mode, self.cursor = "ally", 0
+        elif self.mode in ("spell_enemy", "ally", "boost"):
+            if self.fight.party[self.member].kind == "human" and self.picked_spell in self._act_ids(
+                    self.fight.party[self.member]):
+                self.mode, self.cursor = "act", 0
+            else:
+                self.mode, self.cursor = "spell", 0
         elif self.mode == "item_target":
             self.mode, self.cursor = "item", 0
         elif self.mode == "spare_target":
@@ -733,15 +893,25 @@ class BattleScreen:
             self.mode, self.cursor = "act", 0
             return
         if self.mode == "act":
-            act = None if index == 0 else self.picked_foe.enemy.acts[index - 1]
+            acts = self.picked_foe.enemy.acts
+            if index > len(acts):   # (19f.1) one of a human's abilities
+                return self._pick_spell(member, self._act_ids(member)[index - 1 - len(acts)], self.picked_foe)
+            act = None if index == 0 else acts[index - 1]
             return self._plan(("act", self.picked_foe, act))
         if self.mode == "spell":
-            self.picked_spell = member.spells[index]
-            kind = SPELLS[self.picked_spell].kind
-            self.mode, self.cursor = ("ally" if kind == "heal" else "spell_enemy"), 0
-            return
+            spell_id = self._spell_ids(member)[index]
+            if spell_id == "action":   # (19f.1) a monster's way to the enemy's ACTs
+                self.mode, self.cursor = "act_enemy", 0
+                return
+            return self._pick_spell(member, spell_id)
         if self.mode == "ally":
+            self.picked_ally = fight.party[index]
+            if getattr(fight.spell(member, self.picked_spell), "kind", None) == "boost":
+                self.mode, self.cursor = "boost", 0
+                return
             return self._plan(("spell", self.picked_spell, fight.party[index]))
+        if self.mode == "boost":
+            return self._plan(("spell", self.picked_spell, self.picked_ally, BOOSTS[index][0]))
         if self.mode == "spell_enemy":
             return self._plan(("spell", self.picked_spell, foes[index]))
         if self.mode == "item":
@@ -760,8 +930,22 @@ class BattleScreen:
         if self.mode == "spare_target":
             return self._plan(("spare", foes[index]))
 
+    def _pick_spell(self, member, spell_id, foe=None):
+        """A spell or ability was picked: on to who it's for, unless that's clear (foe: the
+        enemy already picked, for the ones in the ACT list)."""
+        self.picked_spell = spell_id
+        spell = self.fight.spell(member, spell_id) or SPELLS[spell_id]
+        target = getattr(spell, "target", "ally" if spell.kind == "heal" else "foe")
+        if target == "none":
+            return self._plan(("spell", spell_id, member))
+        if target == "foe" and foe is not None:
+            return self._plan(("spell", spell_id, foe))
+        if spell.kind == "boost" and len(self.fight.party) == 1:   # (alone: your own attack)
+            return self._plan(("spell", spell_id, member, "attack"))
+        self.mode, self.cursor = ("ally" if target == "ally" else "spell_enemy"), 0
+
     def _plan(self, plan):
-        self.show_ready(self.fight.party[self.member], plan[0])
+        self.show_ready(self.fight.party[self.member], plan_look(plan, self.fight.party[self.member]))
         self.plans[self.member] = plan
         self._next_member()
 
@@ -830,6 +1014,9 @@ class BattleScreen:
             self.fight.graze(grazes)
         for hit in hits:
             hurt = self.fight.hit(hit.source, hit.target)
+            if self._parries():   # (19f.1: a bullet sent back beat the last one)
+                self._end_bullets()
+                return
             self._hurt_popups(hurt)
             if self.fight.outcome() == "lost":
                 self._end("lost")
@@ -1181,12 +1368,10 @@ class BattleScreen:
 
     def _tp_cost(self):
         """(19d) The TP of the spell being picked, or 0."""
-        if self.phase != "choose" or getattr(self, "mode", None) != "spell":
+        spell_id = self._picked_id()
+        if spell_id is None or spell_id == "action":
             return 0
-        member = self.fight.party[self.member] if 0 <= getattr(self, "member", -1) < len(self.fight.party) else None
-        if member is None or not 0 <= self.cursor < len(member.spells):
-            return 0
-        return SPELLS[member.spells[self.cursor]].tp
+        return (self.fight.spell(self.fight.party[self.member], spell_id) or SPELLS[spell_id]).tp
 
     def _draw_status(self, surface):
         party = self.fight.party
@@ -1216,6 +1401,29 @@ class BattleScreen:
             text = "DOWN" if member.down else f"{round(shown)}/{member.max_hp}"
             value = self.small.render(text, True, RED if member.down else WHITE)
             surface.blit(value, (bar.right + 8, rect.y + 8))
+            self._draw_buffs(surface, rect, member)
+
+    def _draw_buffs(self, surface, rect, who):
+        """(19f.1) Little signs on the top edge of someone's box: what's lasting on them. A dot
+        beside one for each turn it has left after this one."""
+        x = rect.right - 8
+        signs = [(k, n) for k, n in (getattr(who, "buffs", None) or {}).items() if k in SIGNS]
+        if getattr(who, "charging", None) is not None:
+            signs.append(("charge", 1))
+        if getattr(who, "drawing", None) is not None:
+            signs.append(("draw", 1))
+        for name, turns in signs:
+            colour, pattern = SIGNS[name]
+            turns = 1 if name in LASTING else turns
+            width = 7 * 2 + (4 if turns > 1 else 0)
+            x -= width + 6
+            surface.fill((0, 0, 0), (x - 3, rect.y - 9, width + 6, 20))
+            for row, line in enumerate(pattern):
+                for col, cell in enumerate(line):
+                    if cell == "X":
+                        surface.fill(colour, (x + col * 2, rect.y - 6 + row * 2, 2, 2))
+            for dot in range(turns - 1):
+                surface.fill(colour, (x + 16, rect.y + 4 - dot * 5, 3, 3))
 
     def _draw_menu(self, surface):
         rect = self.box.bottom_rect
@@ -1226,28 +1434,90 @@ class BattleScreen:
             surface.blit(self.font.render(text, True, WHITE), (rect.x + 40, rect.y + 30))
             return
         options = self._options()
-        columns = 2 if self.mode in ("act", "spell", "item") else 1
+        cells, columns = self._cells(len(options))
         col_w = (rect.width - 120) // columns
+        row_h, top = self.font.get_height() + 6, rect.y + 26
+        if max((r for _c, r in cells[:12]), default=0) > 2:   # (19f.1) four rows, and a line below them
+            row_h, top = min(row_h, 36), rect.y + 14
+        colours = self._option_colours(options)
+        foes = self.fight.foes_left if self.mode in FOE_LISTS else []
         for i, (label, detail, enabled) in enumerate(options[:12]):
-            col, row = (i % columns, i // columns) if columns == 2 else (0, i)
+            col, row = cells[i]
             x = rect.x + 70 + col * col_w
-            y = rect.y + 26 + row * (self.font.get_height() + 6)
-            color = WHITE if enabled else DISABLED
-            surface.blit(self.font.render(label, True, color), (x, y))
-            if detail:
-                d = self.small.render(detail, True, GREY if enabled else DISABLED)
-                surface.blit(d, (x + (col_w - 40 if columns == 2 else 400) - d.get_width(), y + 6))
+            y = top + row * row_h
+            if i < len(foes):
+                self._draw_foe_name(surface, foes[i], x, y)
+                self._draw_foe_bars(surface, foes[i], x + 330, y)
+            else:
+                surface.blit(self.font.render(label, True, colours[i] if enabled else DISABLED), (x, y))
+                if detail:
+                    d = self.small.render(detail, True, GREY if enabled else DISABLED)
+                    surface.blit(d, (x + (col_w - 40 if columns > 1 else 400) - d.get_width(), y + 6))
             if i == self.cursor:   # (19d fix 1: it glides from one to the next)
                 _heart(surface, *ui.GLIDE.at((id(self), "list", self.mode), x - 34, y + 8))
-        if self.mode in ("enemy", "act_enemy", "spare_target", "spell_enemy"):
-            for i, foe in enumerate(self.fight.foes_left[:len(options)]):
-                y = rect.y + 26 + i * (self.font.get_height() + 6)
-                if foe.sparable:   # sparable names show yellow, as in Deltarune
-                    surface.blit(self.font.render(foe.name, True, YELLOW), (rect.x + 70, y))
-        if self.mode == "spell" and self.cursor < len(self.fight.party[self.member].spells):
-            spell = SPELLS[self.fight.party[self.member].spells[self.cursor]]
-            note = self.small.render(spell.description, True, GREY)
-            surface.blit(note, (rect.x + 70, rect.bottom - 40))
+        words = self._note()
+        if words:
+            surface.blit(self.small.render(words, True, GREY), (rect.x + 70, rect.bottom - 40))
+
+    def _option_colours(self, options):
+        """The colour of each option's name: white, a human's abilities in their SOUL's colour and a
+        monster's magic in its element's (19f.1)."""
+        member = self.fight.party[self.member]
+        if self.mode == "spell" and member.kind == "monster":
+            ids = self._spell_ids(member)
+        elif self.mode == "act":
+            below = self._act_ids(member)
+            ids = [None] * (len(options) - len(below)) + below
+        else:
+            return [WHITE] * len(options)
+        spells = [self.fight.spell(member, s) if s else None for s in ids]
+        return [getattr(s, "colour", None) or WHITE for s in spells] + [WHITE] * (len(options) - len(ids))
+
+    def _note(self):
+        """The line under a list: what the picked spell or ability does."""
+        spell_id = self._picked_id()
+        if spell_id is None:
+            return ""
+        if spell_id == "action":
+            return "Do one of an enemy's ACTs."
+        spell = self.fight.spell(self.fight.party[self.member], spell_id) or SPELLS[spell_id]
+        return self._describe(spell)
+
+    def _describe(self, spell):
+        return spell.description
+
+    def _draw_foe_name(self, surface, foe, x, y):
+        """An enemy's name in a list: yellow when it can be spared, blue when it's TIRED (19f.1), half
+        and half when it's both, as in DELTARUNE."""
+        colour = YELLOW if foe.sparable else TIRED_COLOUR if foe.tired else WHITE
+        name = self.font.render(fit_text(self.font, foe.name, 310), True, colour)
+        surface.blit(name, (x, y))
+        if foe.sparable and foe.tired:
+            half = name.get_width() // 2
+            blue = self.font.render(fit_text(self.font, foe.name, 310), True, TIRED_COLOUR)
+            surface.blit(blue, (x + half, y), (half, 0, blue.get_width() - half, blue.get_height()))
+
+    MERCY_BARS = True
+
+    def _draw_foe_bars(self, surface, foe, x, y):
+        """(19f.1) An enemy's HP and mercy in a list, as bars, with the sliver above its HP that
+        fills up as it gets TIRED (none for an enemy that never does)."""
+        percent = math.ceil(100 * foe.hp / foe.max_hp)
+        for i, (word, value, colour, back) in enumerate((("HP", percent, FOE_HP, HP_BG),
+                                                          ("MERCY", foe.mercy, YELLOW, MERCY_BG))
+                                                         [:2 if self.MERCY_BARS else 1]):
+            label = self.small.render(word, True, GREY)
+            left = x + i * 260
+            surface.blit(label, (left, y + 6))
+            bar = pygame.Rect(left + (40 if i == 0 else 78), y + 8, 150, 20)
+            surface.fill(back, bar)
+            surface.fill(colour, (bar.x, bar.y, round(bar.width * max(0, min(100, value)) / 100), bar.height))
+            text = self.small.render(f"{value}%", True, (0, 0, 0) if value >= 50 else WHITE)
+            surface.blit(text, text.get_rect(center=(bar.centerx, bar.centery)))
+            if i == 0 and foe.enemy.tires:
+                sliver = pygame.Rect(bar.x, bar.y - 7, bar.width, 4)
+                surface.fill(TIRED_BG, sliver)
+                surface.fill(TIRED_COLOUR, (sliver.x, sliver.y, round(sliver.width * foe.tiredness / 100), sliver.height))
 
     def _draw_commands(self, surface):
         width, gap = COMMAND_W, COMMAND_GAP
@@ -1296,7 +1566,7 @@ class BattleScreen:
         for b in self.wave.bullets:
             if left - b.r <= b.x <= left + width + b.r and top - b.r <= b.y <= top + height + b.r:
                 souldraw.draw_bullet(surface, b, self._bullet_image(b.image) if b.image else None)
-        souldraw.draw_over(surface, self.wave, self.soul_fill, soul=soul)
+        souldraw.draw_over(surface, self.wave, self.soul_fill, soul=soul, flip=self.soul_flip)
         souldraw.draw_hint(surface, self.small, self.wave, self.time - getattr(self, "wave_began", 0.0))
 
     def _bullet_image(self, name):
@@ -1319,13 +1589,13 @@ class BattleScreen:
         if self.phase == "shatter":
             colour = soulstates.rgb(self.soul_fill)   # (19a: your SOUL's colour)
             if t < 0.6:
-                _heart(surface, round(x) - 7, round(y) - 7, color=colour)
+                _heart(surface, round(x) - 7, round(y) - 7, color=colour, flip=self.soul_flip)
             else:
                 for shard in self.shards:
                     surface.fill(colour, (round(shard[0]), round(shard[1]), 5, 5))
                 if t < 0.9:   # the broken heart, a moment before it falls apart
-                    _heart(surface, round(x) - 11, round(y) - 7, left_only=True, color=colour)
-                    _heart(surface, round(x) - 3, round(y) - 7, right_only=True, color=colour)
+                    _heart(surface, round(x) - 11, round(y) - 7, left_only=True, color=colour, flip=self.soul_flip)
+                    _heart(surface, round(x) - 3, round(y) - 7, right_only=True, color=colour, flip=self.soul_flip)
             return
         if self.big is None:
             self.big = pygame.transform.scale(self.font.render("GAME OVER", True, WHITE),
@@ -1364,8 +1634,16 @@ def _fire(keys):
     return bool(_held(keys, CONFIRM))
 
 
-def _heart(surface, x, y, size=3, left_only=False, right_only=False, color=HEART_RED):
-    for row, pattern in enumerate(HEART):
+def plan_look(plan, member):
+    """(19f.1) The kind of a plan as its pose goes: a human's abilities are ACTs, not magic."""
+    if plan[0] == "spell" and getattr(member, "kind", None) == "human" and ABILITIES.get(plan[1]) is not None \
+            and ABILITIES[plan[1]].element is None:
+        return "act"
+    return plan[0]
+
+
+def _heart(surface, x, y, size=3, left_only=False, right_only=False, color=HEART_RED, flip=False):
+    for row, pattern in enumerate(reversed(HEART) if flip else HEART):
         for col, cell in enumerate(pattern):
             if cell != "X" or (left_only and col > 2) or (right_only and col < 2):
                 continue

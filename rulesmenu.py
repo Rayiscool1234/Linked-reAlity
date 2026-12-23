@@ -24,14 +24,16 @@ import pygame
 
 from patterns import PatternBook
 from assets import LOOK, PORTRAITS, VOICE, Asset, Checker, character_portraits, list_looks, list_voices
+from abilities import ABILITIES, ELEMENT_NAMES, ELEMENTS, spell_for
 from battle import SPELLS
 from characters import list_characters
-from serverrules import LIVE_PLACING, MAX_RULE_TEXT, MAX_RULES, OTHER_VERSIONS, StatLimit, stat_choices
+from serverrules import CAN_TURN_OFF, LIVE_PLACING, MAX_RULE_TEXT, MAX_RULES, OTHER_VERSIONS, StatLimit, stat_choices
 from ui import (GREY, WHITE, YELLOW, Button, Cycle, Label, ListBox, Menu, Row, TextBlock, TextField,
                 Toggle, Widget, play_sound, wrap_text)
 from versions import MISSING as VERSION_MISSING
 
-TABS = ("Rules", "Looks & Voices", "Items", "Stats", "Battles", "Placing")
+TABS = ("Rules", "Looks & Voices", "Items", "Stats", "Battles", "Magic", "Placing")   # (Magic: 19f.1)
+OLD_SPELL_NAMES = {None: "As the world says", True: "On", False: "Off"}
 LIVE_NAMES = {"off": "Off", "staff": "Staff only", "everyone": "Everyone"}
 LIVE_LIMITS = (1, 3, 5, 10, 20, 50)
 BATTLE_NAMES = {"all": "Allowed", "world": "Only the world's", "off": "Off"}
@@ -207,7 +209,7 @@ class RulesScreen:
         return self.menu.visible
 
     def open(self, rules, world, mode="view", title="Rules", note=None, character_note=None,
-             editable=True, versions=True, placing=True, shops=True, trades=True, share=True, **callbacks):
+             editable=True, versions=True, placing=True, shops=True, trades=True, share=True, magic=True, **callbacks):
         """callbacks: on_back(), on_agree(), on_leave(), on_save(rules) as the mode needs
         (on_save returns a problem to show, or None); live: what to say after saving.
         versions: False when the server's version has no rule for other versions."""
@@ -216,6 +218,7 @@ class RulesScreen:
         self.live_ok = placing
         self.shops_ok = shops   # (16d) False: the server's version has no player shops
         self.trades_ok = trades   # (16e) False: ...nor trades
+        self.magic_ok = magic     # (19f.1) False: ...nor SOUL abilities
         self.share_ok = share and versions   # (17a) False: ...nor sharing its world (older than 16b.5 can't either)
         self.world = world
         self.mode = mode if mode != "edit" or editable else "view"
@@ -297,7 +300,7 @@ class RulesScreen:
             button.color = YELLOW if i == index else WHITE
         editing = self.mode == "edit"
         builder = (self._rules_tab, self._looks_tab, self._items_tab, self._stats_tab, self._battles_tab,
-                   self._placing_tab)[index]
+                   self._magic_tab, self._placing_tab)[index]
         self.body.set_widgets(builder(editing))
         self.menu.layout()
 
@@ -376,6 +379,14 @@ class RulesScreen:
         self.pvp_toggle = Toggle("Battles between players", s, True, self._set_battles, padding=4)
         self.pvp_states_toggle = Toggle("SOUL states between players", s, True, self._set_battles, padding=4)   # (19a)
         self.soul_lock_toggle = Toggle("Keep SOUL colours", s, False, self._set_battles, padding=4)
+        # Magic (19f.1)
+        self.magic_ok = True
+        self.magic_text = TextBlock(s, BODY[0], lines=9)
+        self.old_spells_mode = Cycle("Players' old spells", s, [None, True, False], None, self._set_magic,
+                                     OLD_SPELL_NAMES, padding=4)
+        self.kind_lock_toggle = Toggle("Stay human or monster", s, False, self._set_magic, padding=4)
+        self.magic_note = TextBlock(s, BODY[0], lines=2)
+        self.magic_list = ListBox(s, s, BODY[0], rows=4, on_select=self._toggle_magic)
         self.attack_mode = Cycle("Attacks", s, list(ATTACK_MODES), "any", self._set_battles, ATTACK_MODES, padding=4)
         self.choose_time = Cycle("Time to choose", s, list(CHOOSE_TIMES), 30, self._set_battles,
                                  {t: f"{t} s" for t in CHOOSE_TIMES}, padding=4)
@@ -799,7 +810,7 @@ class RulesScreen:
                 (f"Battles: {BATTLE_NAMES[rules.battles]}.", WHITE),
                 (f"Losing a battle: {'a Game Over' if rules.game_over else 'You lose (no Game Over)' if rules.game_over is False else 'as the world decides'}.", WHITE),
                 (f"Winning gives {'EXP and money' if rules.rewards else 'nothing'}.", WHITE),
-                (f"Spells: {spells}.", WHITE),
+                (f"Old spells (and the world's allies' spells): {spells}.", WHITE),
                 (f"Co-op: {'others nearby can join your battle' if rules.coop else 'off'}; "
                  f"{rules.choose_time} seconds to choose.", WHITE),
                 (f"Battles between players: {'on (they always need Accept)' if rules.pvp else 'off'}; the game's "
@@ -838,6 +849,56 @@ class RulesScreen:
                 Row([self.own_toggle, self.own_bullets, self.own_speed, self.own_length], spacing=26),
                 Row([self.pvp_states_toggle, self.soul_lock_toggle], spacing=40),   # (19a)
                 self.spell_list]
+
+    # --- (19f.1) Magic tab: SOUL abilities, monsters' magic, the old spells ---
+
+    def _magic_tab(self, editing):
+        rules = self.rules
+        if not self.magic_ok:
+            self.magic_text.set_lines([("This server's version has no rules for SOUL abilities and monsters' magic: they all work.", GREY)])
+            return [self.magic_text]
+        if not editing:
+            off = [_magic_name(a) for a in rules.off]
+            self.magic_text.set_lines([
+                ("Humans have Unleash and their SOUL's ability, monsters the magic of their two elements.", WHITE),
+                (f"Turned off here: {', '.join(off)}." if off else "All of them work here.", WHITE),
+                (f"Players' old spells (Heal Prayer, Rude Buster, Ice Shock, Pacify): "
+                 f"{ {None: 'as the world decides (usually off)', True: 'on', False: 'off'}[rules.old_spells]}.", WHITE),
+                ("Players stay human or monster, with their elements, as they first joined." if rules.kind_lock else
+                 "Players can change between human and monster (but not during a battle).", WHITE)])
+            return [self.magic_text]
+        self.old_spells_mode.set_value(rules.old_spells)
+        self.kind_lock_toggle.set_value(rules.kind_lock)
+        self.magic_note.set_lines([("Click a SOUL ability or an element to turn it off or on. The old spells are the four "
+                                    "from before (the Battles tab says which of them).", GREY)])
+        self._refresh_magic()
+        return [Row([self.old_spells_mode, self.kind_lock_toggle], spacing=40), self.magic_note, self.magic_list]
+
+    def _set_magic(self, _value=None):
+        self.rules.old_spells = self.old_spells_mode.value
+        self.rules.kind_lock = self.kind_lock_toggle.value
+        self._changed()
+
+    def _refresh_magic(self):
+        rows = []
+        for ability_id in CAN_TURN_OFF:
+            ok = ability_id not in self.rules.off
+            if ability_id in ELEMENTS:
+                words = " and ".join(dict.fromkeys(ABILITIES[spell_for(ability_id, first)].name for first in (True, False)))
+            else:
+                words = ABILITIES[ability_id].description
+            rows.append((_magic_name(ability_id), ("On" if ok else "Off here") + f"  -  {words}",
+                         WHITE if ok else NOT_ALLOWED_COLOR))
+        self.magic_list.set_items(rows)
+
+    def _toggle_magic(self, index):
+        if self.mode != "edit":
+            return
+        ability_id = CAN_TURN_OFF[index]
+        off = set(self.rules.off) ^ {ability_id}
+        self.rules.off = [a for a in CAN_TURN_OFF if a in off]
+        self._changed()
+        self._refresh_magic()
 
     def _set_battles(self, _value=None):
         rules = self.rules
@@ -912,6 +973,11 @@ class RulesScreen:
             self.rules.spells = sorted(self.rules.spells + [spell_id])
         self._changed()
         self._refresh_spells()
+
+
+def _magic_name(ability_id):
+    """(19f.1) An ability, or an element, as the Magic tab names it."""
+    return f"Monsters' {ELEMENT_NAMES[ability_id]}" if ability_id in ELEMENTS else ABILITIES[ability_id].name
 
 
 def _approved_key(kind):

@@ -39,8 +39,9 @@ from other people are safe to play.
 | ✏️ **Sprite maker** | Draw looks and tiles pixel by pixel in the game: **Draw** in the Look gallery (a look from nothing) or in the look importer (every facing of what's picked, battle poses too), and **Draw** by a tile in the map maker (or **Add tileset > Draw one**). Pencil, eraser, fill, line, rectangle, colour picker, select and move, mirror drawing, the last frame shown faintly, a picture to trace, frames to copy, zoom, undo, and the animation playing as you draw; pens of any size, square or round, with up to 8 saved; a palette saved with each look or tileset |
 | 🧍 **Characters** | Your own characters with looks, voices, portraits and a bio; progress is saved per character and per world; export a character as a `.zip` to share it. Your looks, voices and portrait sets have a place of their own in **Create** too (18c) |
 | 📚 **Library** | Share looks, tilesets, stamps, room templates, voices, portrait sets, bullet patterns and transitions with everyone on your master server, and get what others shared (**Create > Library**, or **Library** in the Look gallery, the voice list and a room's Tiles tab): search, newest or most downloaded, previews, Update when there's a newer version, credit to whoever made it, reports, and tools for the server's owner (18c) |
-| ⚔️ **Battles** | FIGHT, ACT, MAGIC, ITEM, SPARE and DEFEND with a timing bar, TP, spells and mercy; bullet patterns as files, including blue and orange bullets. Hits flash and shake, damage pops out in the attacker's SOUL colour, HP and TP bars slide, and big hits shake the screen (19d) |
+| ⚔️ **Battles** | FIGHT, ACT or MAGIC, ITEM, SPARE and DEFEND with a timing bar, TP and mercy; bullet patterns as files, including blue and orange bullets. Hits flash and shake, damage pops out in the attacker's SOUL colour, HP and TP bars slide, and big hits shake the screen (19d) |
 | ❤️ **The SOUL** | Your SOUL in one of seven colours or your own (**SOUL** in the character editor). Attacks can put it in a state: blue (gravity and jumping), green (a shield), yellow (shooting), magenta (lines), orange (can't stop) or cyan (hops), shown by its outline, with platforms and switches in the box (19a) |
+| ✨ **Humans and monsters** | Every character is one or the other. Humans have **Unleash** and the ability of their SOUL's colour, one for each of the seven; monsters pick two elements out of nine for their **MAGIC**, and their SOUL is white and upside down. Enemies can be weak to elements or resist them, and get **TIRED** (19f.1) |
 | 🎥 **Cutscenes** | Scripts and the room editor's pages walk people about (online, everyone in the room sees them), move the camera, fade, flash and shake the screen, play transitions and effects, and each door or warp can pick its own transition (19e) |
 | 🎬 **Transitions** | The screen changes with style: battles start the DELTARUNE way (the party jumps to its spots, the enemy you walked into slides in) or the UNDERTALE way (the heart blinks on you and flies to FIGHT), and end by jumping back. Fades, a closing circle, blinds, diamonds and pixelating for warps. Each world picks its own, a battle can pick another (19b), and you can make your own in the game (**Create > Transitions**): layers on a timeline, keys you drag, curves, pictures and sounds, played between the world's own rooms and battles as you work (19c) |
 | ✨ **Effects** | Sparkles, dust and smoke: placed in rooms (going on for everyone there), played in transitions, and set in bullet patterns along with screen shakes and flashes (19d). Menus slide in and fade out with a heart gliding to the button you point at, messages and speech bubbles pop in, screens fade into each other, and a bobbing Z shows what you can talk to (19d fix 1). **Settings > Animations** turns the motion off |
@@ -281,6 +282,7 @@ Every format is explained at the top of the file that reads it:
 | What the one Import recognises, and how | [`importer.py`](importer.py) |
 | Making a release, and crash reports | [`release/build_release.py`](release/build_release.py), [`crashlog.py`](crashlog.py) |
 | Enemies and battles | [`battle.py`](battle.py) |
+| Humans, monsters and their abilities | [`abilities.py`](abilities.py) |
 | Bullet patterns | [`patterns.py`](patterns.py) |
 | The SOUL's colours and states, platforms and switches | [`soulstates.py`](soulstates.py), [`bullets.py`](bullets.py) |
 | Transitions, and the curves things move along | [`transitions.py`](transitions.py), [`tween.py`](tween.py) |
@@ -456,8 +458,8 @@ something takes it out of the library; people who already got it keep their copy
 
 **SOUL** in the character editor picks your SOUL's colour: red, orange, yellow, green, cyan,
 blue or magenta, or **Custom** (hue, colour and light bars; its code, like `#3fc8e0`, can be
-typed in by others). A small box lets you try it. The colour is yours: it changes nothing in
-a battle (abilities by colour come in 19f). Others see it in co-op and friendly battles.
+typed in by others). A small box lets you try it. Others see it in co-op and friendly
+battles. Each of the seven has its own ability in battles (below); a custom colour has none yet.
 
 An attack can put the SOUL in a **state** for the whole attack. The outline shows which (red
 while it's free), and a line above the box says what it does (**Settings > SOUL hints** turns
@@ -493,6 +495,52 @@ format 2, so older games say it needs a newer version instead of playing it wron
 **Servers:** the Rules screen's battles tab has **SOUL states between players** (off: friendly
 battles stay red) and **Keep SOUL colours** (each player keeps the colour they first joined
 with).
+
+### Humans, monsters and their abilities (19f.1)
+
+The character editor's **Human** button says what your character is, and you can change it
+there any time. Everyone has five buttons in a battle: **FIGHT**, **ITEM**, **SPARE**,
+**DEFEND**, and **ACT** for humans or **MAGIC** for monsters.
+
+**Humans** find these in the ACT list, below the enemy's own ACTs:
+
+| SOUL | Ability | TP | What it does |
+|---|---|---|---|
+| Any | Unleash | 80% | A huge blast, whatever the enemy's DF. DARK enemies take 1.5 times as much; nothing resists it |
+| Red | Courage | 25% | Everyone on your side takes a third less damage for 3 turns |
+| Orange | Charge | 25% | Hits the enemy right after its turn |
+| Yellow | Draw | 25% | Only the enemy you pick attacks, and only you. If it's alone, its attack is gentler |
+| Green | Boost | 25% | Raises an ally's attack or defence until the end of their next turn (alone: your attack) |
+| Cyan | Parry | 25% | The first bullet that hits you this turn goes back to the enemy |
+| Blue | Grace | 25% | Your SOUL moves faster in the box for 3 turns |
+| Magenta | Ramble | 25% | The enemy gets 50% more TIRED (or 20% more mercy, if it never tires) |
+
+**Monsters** pick two different elements: Elec, Dark, Star, Fire, Ice, Light (Holy), Wind, Heal
+or Sleep. The first gives a **Buster** (50% TP), the second a quicker **Shock** (32%); Heal is
+**Heal Prayer** (32%) and Sleep is **Pacify** (16%) in either place. MAGIC also has an Action
+named after you ("N-Action"), which opens the enemy's ACTs and costs nothing. A monster's
+SOUL is white and upside down.
+
+**Enemies** can be weak to elements (1.5 times the damage, and WEAK! pops up) or resist them
+(half). ACT > Check says which. When you pick an enemy, its HP and mercy are bars, and the thin
+blue line above its HP is how **TIRED** it is: Ramble and some ACTs fill it, and it's full at
+once when a quarter of its HP is left. A TIRED enemy has a blue name, attacks with fewer and
+slower bullets, and can be spared with Pacify. In the enemy editor, the Stats tab sets the
+elements, **DARK enemy** and **Gets TIRED**, and each ACT can make it more TIRED.
+
+Little signs on a character's box show what's still lasting on them, with a dot for each
+turn after this one.
+
+In **friendly battles** the abilities made for enemies do something else: Ramble and Pacify
+make your opponent's next attack weaker, Draw halves the damage of the next attack on you, and
+Boost raises your own attack.
+
+**The old spells** (Rude Buster and the others, up to 4 per character) belong to a world's
+allies now. Players can use theirs again where the world says so (`"battles":
+{"old_spells": true}` in its `manifest.json`) or the server does.
+
+**Servers:** the Rules screen's **Magic** tab switches players' old spells on or off, turns single
+abilities and elements off, and can keep players human or monster as they first joined.
 
 ### Transitions (19b)
 
@@ -686,7 +734,8 @@ Fade, Flash, Shake, Transition, Sparkles etc. and Wait, played in turn after the
 - [x] Motion everywhere: menus, a gliding heart, messages, screen fades, a Z over what you can talk to, and an Animations switch (19d fix 1)
 - [x] Cutscenes: people walking, the camera, fades, flashes, shakes, transitions on warps, all in scripts and pages (19e)
 - [x] The master server found by itself, copy and paste wherever you type, and a Copy join code button (19e fix 2)
-- [ ] Abilities and magic by race (19f), and the vessel maker (19g)
+- [x] Humans and monsters: SOUL abilities, magic by element, weaknesses and TIRED enemies (19f.1)
+- [ ] Making your own SOUL ability (19f.2), and the vessel maker (19g)
 - [ ] Parties: player parties, following, and companions (20)
 
 ## ✦ Credits

@@ -15,6 +15,8 @@ import pygame
 import desktop
 import paths   # (18a fix 1: where your data is)
 from audio import AudioManager
+from abilities import (ABILITIES, DEFAULT_ELEMENTS, ELEMENT_NAMES, ELEMENTS, KINDS, MONSTER_SOUL, abilities_of,   # (19f.1)
+                       clean_elements, clean_kind, words_for)
 from assets import (LOOK, PORTRAITS, SOURCE_NAMES, VOICE, Checker, character_look,
                     character_portraits, character_voice, find, list_looks, list_voices,
                     look_asset, look_fingerprint, voice_asset)
@@ -195,6 +197,7 @@ class Game:
     editing = None              # the character being edited (None = making a new one)
     character = None            # who's playing right now
     soul_here = None            # (19a) the SOUL colour a server keeps for you (its rules lock it), or None
+    kind_here = None            # (19f.1) (kind, elements) a server keeps for you (likewise), or None
     edit_soul = "red"           # (19a) the SOUL colour, while editing a character
     play_time = 0.0             # seconds this character has spent in this world
     look_problems = set()       # look and voice problems already printed to the console
@@ -246,6 +249,8 @@ class Game:
     battle_starting = False     # (19b) a battle's intro is playing: it's on screen at its swap
     last_saved = None           # the last save (saves.Progress), for Respawn after a Game Over
     edit_spells = []            # the spells chosen in the editor
+    edit_kind = "human"         # (19f.1) human or monster, and a monster's elements
+    edit_elements = DEFAULT_ELEMENTS
     invite = None               # co-op: {"battle", "from"} someone near asked you to join
     challenge = None            # 14c: {"id", "from", "name", "at"} someone challenged you
     challenge_shown = False
@@ -339,6 +344,7 @@ rename_menu = Menu(panel, screen_center, min_size=(760, 0), spacing=12)   # (18c
 portrait_sets_menu = Menu(panel, screen_center, size=(1120, None), spacing=10)   # (18c) Create > Portraits
 set_pick_menu = Menu(panel, screen_center, size=(900, None), spacing=10)   # (18c) a character picks a set
 spell_menu = Menu(panel, screen_center, size=(900, None), spacing=10)   # the editor's Spells
+kind_menu = Menu(panel, screen_center, size=(900, None), spacing=10)   # (19f.1) the editor's Human or Monster
 attack_menu = Menu(panel, screen_center, size=(900, None), spacing=10)  # the editor's Attacks
 create_hub = CreateHub(panel, screen_center, font, small_font,   # * Create (16a); enemymenu.py
                        on_patterns=lambda: open_patterns(), on_enemies=lambda: open_enemies(),
@@ -392,7 +398,7 @@ submenus = [join_menu, download_menu, host_menu, settings_menu, pause_menu, worl
             pick_menu, edit_menu, gallery_menu, voice_menu, char_menu, rules_screen.menu,
             portrait_menu, clash_menu, players_screen.menu, emote_menu.menu, chat_settings_menu,
             spell_menu, attack_menu, data_menu, rename_menu, portrait_sets_menu, set_pick_menu,
-            soul_menu] + pattern_screen.menus + [create_hub.menu] + enemy_screen.menus \
+            soul_menu, kind_menu] + pattern_screen.menus + [create_hub.menu] + enemy_screen.menus \
     + battle_list.menus + transition_list.menus + map_list.menus + room_list.menus + [live_menu] \
     + item_list.menus + shop_list.menus + [import_where.menu, world_name_menu]
 
@@ -546,7 +552,12 @@ def go_back():
         open_portraits()
     elif portrait_sets_menu.visible:
         open_create()
-    elif (gallery_menu.visible or voice_menu.visible or portrait_menu.visible or spell_menu.visible
+    elif spell_menu.visible:   # (19f.1: it's in the Human or Monster page)
+        show_kind()
+        open_menu(kind_menu)
+    elif kind_menu.visible:
+        cancel_kind()
+    elif (gallery_menu.visible or voice_menu.visible or portrait_menu.visible
           or attack_menu.visible or soul_menu.visible):
         return_to_editor()
     elif clash_menu.visible:
@@ -612,7 +623,7 @@ def begin_world(world_id, character, online=None):
         world = open_world(world_id)
         problems = world.check()
         if online is None:
-            game.soul_here = None   # (19a) playing alone: your own SOUL colour
+            game.soul_here = game.kind_here = None   # (19a) playing alone: your own SOUL colour
             verdict = world.checker().check(character)   # the world's rules for looks and voices
             if verdict.status == "blocked":
                 toast.show(f"{character.name} can't play in {world.info.name}. {verdict.message}",
@@ -628,6 +639,12 @@ def begin_world(world_id, character, online=None):
             if game.soul_here and game.soul_here != character.soul:
                 toast.show(f"This server keeps your SOUL {soulstates.name_of(game.soul_here)}: its rules lock SOUL "
                            "colours.")
+            kept = online.welcome.get("kind")   # (19f.1) and the same for human or monster
+            game.kind_here = ((clean_kind(kept.get("kind")), clean_elements(kept.get("elements")))
+                              if isinstance(kept, dict) else None)
+            if game.kind_here and game.kind_here != (character.kind, tuple(character.elements)) \
+                    and (character.kind, game.kind_here[0]) != ("human", "human"):
+                toast.show(f"This server keeps you as you first joined: {words_for(game.kind_here[0], 'red', game.kind_here[1])}.")
             stand_in_note = " ".join(str(r) for r in (wear.get("reasons") or [])[:4])[:300] or None
             if isinstance(wear.get("look"), dict):
                 asset = find_look(wear["look"], world)
@@ -710,7 +727,7 @@ def leave_online(reason="The host left the game."):
     if game.session is not None:
         game.session.leave()
         game.session = None
-    game.soul_here = None   # (19a)
+    game.soul_here = game.kind_here = None   # (19a, 19f.1)
     char_menu.session = None
     chat.stop()
     for client in (game.joining, game.asking, game.pending_join, game.rules_query):
@@ -753,9 +770,10 @@ def start_battle(args, done):
         toast.show(str(err), ERROR_COLOR)
         done(None)
         return
+    kind, elements = kind_now()   # (19f.1)
     you = Member(game.character.name, state.stats["hp"], state.stats["max_hp"], state.stat("at"),
                  state.stat("df"), spells=game.character.spells, sheet=overworld.player.sprite,
-                 player=True, lv=state.stat("lv"))
+                 player=True, lv=state.stat("lv"), kind=kind, elements=elements)
     you.form = overworld.player.form   # (17c: a form's battle poses, if it has them)
     party = [you]
     for ally in fight_def.party:
@@ -763,6 +781,7 @@ def start_battle(args, done):
         party.append(Member(ally.name, ally.hp, ally.hp, ally.at, ally.df, ally.spells, sheet, rogue=ally.rogue,
                             sprite=ally.sprite))
     fight = Fight(fight_def, enemies, party, flee=fight_def.flee, items=world.items(), state=state)
+    fight.old_spells, fight.off = magic_here(rules, book)   # (19f.1)
     if rules is not None and rules.game_over is not None:
         game_over = rules.game_over
     elif fight_def.game_over is not None:
@@ -983,7 +1002,7 @@ def ask_to_join(player_id, battle_id, name=None, asked=False):
             on_yes=lambda: ask_to_join(player_id, battle_id, name, asked=True))
         return True
     state = overworld.state
-    me = joiner_stats(state, game.character.name, game.character.spells)
+    me = joiner_stats(state, game.character.name, game.character.spells, *kind_now())
     me["soul"] = soulstates.clean(soul_now())   # (19d: older games ignore it)
     session.send_coop("join", **{"with": player_id, "battle": battle_id, "me": me})
     toast.show(f"Asking {name} to let you in...")
@@ -1041,7 +1060,8 @@ CHALLENGE_TIME = 60.0   # seconds a challenge waits for your answer
 def my_fighter():
     """Your character as it is now, for a battle between players. Your own attacks go with
     it (their patterns), except those over the server's limits (greyed out in FIGHT)."""
-    me = joiner_stats(game.overworld.state, game.character.name, game.character.spells)
+    me = joiner_stats(game.overworld.state, game.character.name, game.character.spells, *kind_now())
+    me["soul"] = soulstates.clean(soul_now())   # (19f.1: it's their ability now)
     rules = game.session.rules
     me["attacks"], me["own"], game.duel_blocked = pack_own(game.character.attacks, Limits.of(rules),
                                                        rules.own_attacks, USER_PATTERNS_DIR)
@@ -1196,7 +1216,8 @@ def start_duel(opponent):
         toast.show("The battle couldn't start.", ERROR_COLOR)
         session.send_coop("leave")
         return
-    duel = Duel(mine, theirs, allowed_spells=rules.spells)
+    old_spells, off = magic_here(rules, world.battles())   # (19f.1)
+    duel = Duel(mine, theirs, allowed_spells=rules.spells, old_spells=old_spells, off=off)
     state = duel.snapshot()
     show_duel(opponent.get("id"), state, lead=True, duel=duel)
     session.send_coop("send", data={"k": "start", "state": state})
@@ -1947,6 +1968,7 @@ def show_session_rules():
                    shops=session.server_has("shops"),   # (16d: nor player shops)
                    trades=session.server_has("trades"),   # (16e: nor trades)
                    share=session.server_has("world_download"),   # (17a: nor sharing the world)
+                   magic=session.server_has("abilities"),   # (19f.1: nor turning abilities off)
                    live="Sent. Everyone online gets the new rules once the server has them.")
     else:
         open_rules("view", session.rules, world, f"Rules of {name}", back_to=pause_menu)
@@ -2070,7 +2092,8 @@ def start_joining(character):
                                     "fp": own_look.fingerprint if own_look and own_look.usable else None},
                            "voice": character.voice,
                            "voice_fp": own_voice.fingerprint if own_voice and own_voice.usable else None,
-                           "soul": character.soul}}   # (19a; older servers ignore it)
+                           "soul": character.soul,   # (19a; older servers ignore it)
+                           "kind": character.kind, "elements": list(character.elements)}}   # (19f.1, likewise)
     if online.get("code"):   # across the internet, through the master server
         master = game.code_master
         game.joining = NetClient(master[0], master[1], "join", hello, game.identity,
@@ -2173,6 +2196,8 @@ def open_editor(character=None):
     game.edit_spells = list(character.spells) if character else []
     game.edit_attacks = list(character.attacks) if character else []
     game.edit_soul = character.soul if character else "red"   # (19a)
+    game.edit_kind = character.kind if character else "human"   # (19f.1)
+    game.edit_elements = tuple(character.elements) if character else DEFAULT_ELEMENTS
     edit_error.set_text("")
     show_edit_choices()
     open_menu(edit_menu)
@@ -2201,14 +2226,17 @@ def edit_portraits():
 def show_edit_choices():
     """The chosen look, voice and portraits, on the editor's buttons and preview."""
     look, voice, faces = edit_look_asset(), edit_voice_asset(), edit_portraits()
-    spells_button.set_text(f"Spells: {len(game.edit_spells)}" if game.edit_spells else "Spells: none")
+    kind_button.set_text(words_for(game.edit_kind, game.edit_soul, game.edit_elements))   # (19f.1)
     attacks_button.set_text(f"Attacks: {len(game.edit_attacks)}" if game.edit_attacks else "Attacks: none")
     look_button.set_text(f"Look: {look.title if look else game.edit_look}")
     voice_button.set_text(f"Voice: {voice.title if voice else game.edit_voice}")
     count = len(faces.names) if faces else 0
     portraits_button.set_text(f"Portraits: {count} face{'s' if count != 1 else ''}" if count
                               else "Portraits: none")
-    soul_button.set_text(f"SOUL: {'Custom' if soulstates.is_custom(game.edit_soul) else game.edit_soul.title()}")   # (19a)
+    monster = game.edit_kind == "monster"
+    soul_button.set_text("SOUL: White" if monster else   # (19a; 19f.1: a monster's is white)
+                         f"SOUL: {'Custom' if soulstates.is_custom(game.edit_soul) else game.edit_soul.title()}")
+    soul_button.enabled = not monster
     look_preview.set_sheet(load_look_file(look.path)[0] if look is not None and look.usable
                            else load_look("player")[0])
 
@@ -2264,8 +2292,62 @@ def open_portraits_folder():
         open_portraits(note=(f"Couldn't open it. It's at {folder}", ERROR_COLOR))
 
 
+def open_kind():
+    """(19f.1) The editor's Human or Monster: what this character is, and so what they can do in
+    battles besides fighting."""
+    game.kind_before = (game.edit_kind, game.edit_elements)
+    show_kind()
+    open_menu(kind_menu)
+
+
+def show_kind():
+    monster = game.edit_kind == "monster"
+    first, second = game.edit_elements
+    kind_pick.set_value(game.edit_kind)
+    for pick, value in ((first_pick, first), (second_pick, second)):
+        pick.set_options(list(ELEMENTS), value)
+        pick.enabled = monster
+    if monster:
+        lines = [("MAGIC has these, and an Action that opens the enemy's ACTs:", GREY)]
+    else:
+        lines = [("The ACT list has these, below the enemy's own ACTs:", GREY)]
+    for ability_id in abilities_of(game.edit_kind, game.edit_soul, game.edit_elements):
+        ability = ABILITIES[ability_id]
+        lines.append((f"{ability.name} ({ability.tp}% TP): {ability.description}", WHITE))
+    if monster:
+        lines.append(("A monster's SOUL is white and upside down.", GREY))
+    elif soulstates.is_custom(game.edit_soul):
+        lines.append(("A SOUL of your own colour has no ability of its own yet.", GREY))
+    else:
+        lines.append((f"{ability.name} comes from their SOUL's colour, {game.edit_soul}.", GREY))
+    kind_words.set_lines(lines)
+    count = len(game.edit_spells)
+    spells_button.set_text(f"Old spells: {count}" if count else "Old spells: none")
+
+
+def set_kind(value):
+    game.edit_kind = value
+    show_kind()
+
+
+def set_element(place, value):
+    """Pick a monster's first or second element; picking the other one's swaps them."""
+    elements = list(game.edit_elements)
+    if elements[1 - place] == value:
+        elements[1 - place] = elements[place]
+    elements[place] = value
+    game.edit_elements = clean_elements(elements)
+    show_kind()
+
+
+def cancel_kind():
+    game.edit_kind, game.edit_elements = game.kind_before
+    return_to_editor()
+
+
 def open_spells(note=None):
-    """The editor's Spells: what this character can cast in battles (they cost TP)."""
+    """The editor's Spells: what this character can cast in battles (they cost TP). (19f.1: the old
+    ones, for worlds and servers that let players use them.)"""
     rows = []
     for spell_id, spell in SPELLS.items():
         chosen = spell_id in game.edit_spells
@@ -2353,6 +2435,7 @@ def finish_edit():
     else:
         character = new_character(name, bio, game.edit_look, game.edit_voice)
     character.soul = soulstates.clean(game.edit_soul)   # (19a)
+    character.kind, character.elements = clean_kind(game.edit_kind), clean_elements(game.edit_elements)   # (19f.1)
     character.spells = list(game.edit_spells)
     character.attacks = list(game.edit_attacks)
     try:
@@ -2710,17 +2793,32 @@ edit_menu.add(Row([look_preview, Column([Row([look_button, voice_button], spacin
                                          Row([portraits_button, soul_button], spacing=12)], spacing=4)],
                   spacing=30))
 edit_menu.add(edit_error)
-spells_button = Button("Spells: none", small_font, (0, 0), lambda: open_spells())
+spells_button = Button("Old spells: none", small_font, (0, 0), lambda: open_spells())   # (19f.1: in kind_menu)
+kind_button = Button("Human", small_font, (0, 0), lambda: open_kind())   # (19f.1)
 attacks_button = Button("Attacks: none", small_font, (0, 0), lambda: open_attacks())
-edit_menu.add(Row([Button("Save", font, (0, 0), finish_edit), spells_button, attacks_button,
-                   Button("Cancel", font, (0, 0), go_back)], spacing=34))
+edit_menu.add(Row([Button("Save", font, (0, 0), finish_edit), kind_button, attacks_button,
+                   Button("Cancel", font, (0, 0), go_back)], spacing=22))
 spell_list = ListBox(font, small_font, 820, rows=4, on_select=toggle_spell)
 spell_note = TextBlock(small_font, 820, lines=1, align="center")
-spell_menu.add(Label("Spells", font))
-spell_menu.add(Label("What this character can cast in battles (MAGIC). Spells cost TP.", small_font, color=GREY))
+spell_menu.add(Label("Old spells", font))
+spell_menu.add(Label("Only for worlds and servers that let players use them. They're in MAGIC, and cost TP.", small_font,
+                     color=GREY))
 spell_menu.add(spell_list)
 spell_menu.add(spell_note)
-spell_menu.add(Button("Done", font, (0, 0), return_to_editor))
+spell_menu.add(Button("Done", font, (0, 0), lambda: (show_kind(), open_menu(kind_menu))))
+kind_pick = Cycle("They are", font, list(KINDS), "human", set_kind, {"human": "a Human", "monster": "a Monster"})   # (19f.1)
+_element_names = {**ELEMENT_NAMES, "light": "Light (Holy)"}
+first_pick = Cycle("First element", small_font, list(ELEMENTS), "dark", lambda value: set_element(0, value), _element_names)
+second_pick = Cycle("Second element", small_font, list(ELEMENTS), "heal", lambda value: set_element(1, value),
+                    _element_names)
+kind_words = TextBlock(small_font, 820, lines=8)
+kind_menu.add(Label("Human or monster", font))
+kind_menu.add(Label("It decides what they can do in battles. You can change it any time.", small_font, color=GREY))
+kind_menu.add(kind_pick)
+kind_menu.add(Row([first_pick, second_pick], spacing=40))
+kind_menu.add(kind_words)
+kind_menu.add(Row([Button("Done", font, (0, 0), return_to_editor), spells_button,
+                   Button("Cancel", font, (0, 0), cancel_kind)], spacing=40))
 attack_list = ListBox(font, small_font, 820, rows=4, on_select=toggle_attack)
 attack_note = TextBlock(small_font, 820, lines=1, align="center")
 attack_menu.add(Label("Attacks", font))
@@ -2793,7 +2891,7 @@ portrait_menu.add(portrait_strip)
 portrait_menu.add(portrait_details)
 soul_picker = SoulPicker(font, small_font)   # (19a) the character's SOUL
 soul_menu.add(Label("SOUL", font))
-soul_menu.add(Label("Your SOUL's colour: one of the seven, or your own", small_font, color=GREY))
+soul_menu.add(Label("Your SOUL's colour: one of the seven (each has its own ability), or your own", small_font, color=GREY))
 soul_menu.add(soul_picker, space_before=6)
 soul_menu.add(Row([Button("Done", font, (0, 0), lambda: keep_soul()), Button("Cancel", font, (0, 0), go_back)],
                   spacing=40))
@@ -2809,8 +2907,26 @@ def keep_soul():
     return_to_editor()
 
 
+def kind_now():
+    """(19f.1) (human or monster, a monster's elements) right now: what a server keeps for you,
+    else your character's."""
+    if game.kind_here:
+        return game.kind_here
+    return (clean_kind(getattr(game.character, "kind", None)), clean_elements(getattr(game.character, "elements", None)))
+
+
+def magic_here(rules, book):
+    """(19f.1) (whether players' old spells work here, abilities and elements that don't): the
+    server's rules first, then the world's."""
+    old = rules.old_spells if rules is not None and rules.old_spells is not None else book.settings.old_spells
+    return old, frozenset(rules.off if rules is not None else ())
+
+
 def soul_now():
-    """(19a) Your SOUL's colour right now: what a server keeps for you, else your character's."""
+    """(19a) Your SOUL's colour right now: what a server keeps for you, else your character's.
+    (19f.1: a monster's is white.)"""
+    if kind_now()[0] == "monster":
+        return MONSTER_SOUL
     if game.soul_here:
         return game.soul_here
     return getattr(game.character, "soul", "red") or "red"   # (a room editor's walk-around stand-in has none)
@@ -4646,6 +4762,7 @@ def test_member(world, key):
     character = next((c for c in characters if c.id == key), None)
     state = world.new_state()
     name, spells, sheet = "Kris", ["heal_prayer", "rude_buster", "pacify"], load_look("player")[0]
+    kind, elements, soul = "human", DEFAULT_ELEMENTS, "red"   # (19f.1)
     if character is not None:
         try:
             progress = load_progress(character.id, world.info.id, repair=False)
@@ -4654,12 +4771,15 @@ def test_member(world, key):
         if progress is not None:
             state = GameState.from_dict(progress.state, world.stat_rules())
         name, spells = character.name, list(character.spells)
+        kind, elements = character.kind, character.elements
+        soul = MONSTER_SOUL if kind == "monster" else character.soul
         look = character_look(character)
         if look is not None:
             sheet = load_look_file(look.path)[0]
     state.stats["hp"] = state.stats["max_hp"]
     member = Member(name, state.stats["max_hp"], state.stats["max_hp"], state.stat("at"), state.stat("df"),
-                    spells=spells, sheet=sheet, player=True, lv=state.stat("lv"))
+                    spells=spells, sheet=sheet, player=True, lv=state.stat("lv"), kind=kind, elements=elements)
+    member.soul = soul
     return state, member
 
 
@@ -4676,6 +4796,7 @@ def fight_enemy(model, party, invincible):
     enemy, problems = book.enemy_from_data(enemy_id, enemylib.clean(model))
     state, member = test_member(world, party)
     fight = Fight(BattleDef("test", [enemy_id]), [enemy], [member], flee=True, items=world.items(), state=state)
+    fight.old_spells = book.settings.old_spells   # (19f.1)
     fight.invincible = invincible
     battle_music(world, None, [enemy])   # (its own, else the battle music: 19e fix 1)
     start_test_fight(world, fight, back_to_enemy_editor, enemy_screen.ask, invincible)
@@ -4687,7 +4808,7 @@ def start_test_fight(world, fight, back, ask, invincible, game_over=False, backg
     game.state = "testfight"
     game.view = battle_screen
     game.test_back, game.test_ask = back, ask
-    battle_screen.soul_fill = soul_now()   # (19a) your SOUL's colour
+    battle_screen.soul_fill = fight.party[0].soul or soul_now()   # (19a) your SOUL's colour (19f.1: whoever fights)
     battle_screen.start(fight, world, on_end=end_test_fight, game_over=game_over, rewards=True, background=background)
     toast.show("Test battle: nothing is kept" + (", and you're invincible" if invincible else "") + ". Escape stops it.")
 
@@ -4785,6 +4906,7 @@ def fight_battle(model, party, invincible):
         party_members.append(Member(ally.name, ally.hp, ally.hp, ally.at, ally.df, ally.spells, sheet, rogue=ally.rogue,
                                     sprite=ally.sprite))
     fight = Fight(fight_def, enemies, party_members, flee=fight_def.flee, items=world.items(), state=state)
+    fight.old_spells = book.settings.old_spells   # (19f.1)
     fight.invincible = invincible
     game_over = fight_def.game_over if fight_def.game_over is not None else book.settings.game_over
     background = battle_scene(world, fight_def, enemies)
@@ -4809,6 +4931,7 @@ def open_transition_editor(place, transition_id, data, saved=None):
     transition_previewer.look = look.path if look is not None else None
     transition_previewer.name = character.name if character is not None else "Kris"
     transition_previewer.soul = character.soul if character is not None else "red"
+    transition_previewer.kind = character.kind if character is not None else "human"   # (19f.1)
     transition_previewer.forget()
     transition_editor.open(place, transition_id, data, ask=transition_list.ask, on_exit=leave_transition_editor,
                            saved=saved, pick_png=pick_png if desktop.dialogs_available() else None)
@@ -4953,7 +5076,8 @@ def walk_room(layer, party, start):
     if live is not None:   # (16c.5: online, the real overworld and character wait; the server sees nothing)
         game.walk_back = (game.overworld, game.character)
     game.overworld = overworld
-    game.character = SimpleNamespace(id=None, name=member.name, spells=list(member.spells), attacks=[])
+    game.character = SimpleNamespace(id=None, name=member.name, spells=list(member.spells), attacks=[],
+                                     kind=member.kind, elements=member.elements, soul=member.soul)   # (19f.1)
     game.last_saved = None
     game.state = "overworld"
     char_menu.name = member.name

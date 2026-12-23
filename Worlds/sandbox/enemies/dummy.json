@@ -7,6 +7,13 @@
     "defense": 2,
     "exp": 12,
     "money": 15,
+    "weak": [
+        "fire"
+    ],
+    "resists": [
+        "dark"
+    ],
+    "tires": false,
     "attacks": [
         "aimed",
         "sweep",

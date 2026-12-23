@@ -37,6 +37,7 @@ from pathlib import Path
 
 import importer
 import worldfiles as wf
+from abilities import DAMAGE_ELEMENTS
 from battle import MAX_ACTS, MAX_DROPS, MAX_FILE_BYTES, MAX_LINES, MAX_TEXT, BattleBook
 from characters import EXPORTS_DIR
 from items import ItemBook
@@ -53,10 +54,10 @@ ZIP_FOLDERS = ("sprites", "patterns", "bullets", "sounds", "voices")
 _ID = wf._ID
 
 # What's saved, in this order; a value equal to its default is left out (except ALWAYS)
-KEYS = ("name", "sprite", "scale", "hp", "attack", "defense", "exp", "money", "spare_at", "spareable",
-        "attacks", "attack_order", "intro", "flavor", "lines", "low_hp", "check", "acts", "spared",
+KEYS = ("name", "sprite", "scale", "hp", "attack", "defense", "exp", "money", "weak", "resists", "dark",
+        "spare_at", "spareable", "tires", "attacks", "attack_order", "intro", "flavor", "lines", "low_hp", "check", "acts", "spared",
         "defeated", "drops", "sounds", "music")
-DEFAULTS = {"scale": 3, "spare_at": 100, "spareable": True, "attack_order": "random"}
+DEFAULTS = {"scale": 3, "spare_at": 100, "spareable": True, "attack_order": "random", "dark": False, "tires": True}
 ALWAYS = {"name", "hp", "attack", "defense", "exp", "money"}
 NEW_ENEMY = {"name": "New enemy", "hp": 30, "attack": 5, "defense": 0, "exp": 5, "money": 5,
              "intro": "* A new enemy appears!", "flavor": ["* It's waiting to see what you do."],
@@ -169,6 +170,8 @@ def clean(data):
             value = {k: v for k, v in (value or {}).items() if v} if isinstance(value, dict) else None
         elif key in ("flavor", "lines"):
             value = [str(v)[:MAX_TEXT] for v in value or [] if str(v).strip()][:MAX_LINES]
+        elif key in ("weak", "resists"):   # (19f.1)
+            value = [e for e in DAMAGE_ELEMENTS if e in (value if isinstance(value, list) else [])]
         elif isinstance(value, str):
             value = value.strip() if key in ("name", "sprite", "music") else value
             if key == "name":
@@ -205,6 +208,8 @@ def _clean_acts(value):
         entry = {"name": " ".join(str(act.get("name", "")).split())[:20] or "Act", "text": str(act.get("text", ""))}
         if act.get("mercy"):
             entry["mercy"] = int(act["mercy"])
+        if act.get("tired"):   # (19f.1)
+            entry["tired"] = int(act["tired"])
         effects = [e for e in act.get("effects") or [] if isinstance(e, dict) and len(e) == 1
                    and next(iter(e.values())) not in (None, "", 0)]
         if effects:

@@ -14,6 +14,7 @@ the character changes (forget()).
 """
 import pygame
 
+from abilities import MONSTER_SOUL
 from battle import BattleError, Fight, Member
 from battlescreen import BattleScreen
 from overworld import ZOOM, Overworld
@@ -36,6 +37,7 @@ class Previewer:
         self.look = None        # a look's name or the path of its .json (None: the game's player)
         self.name = "You"
         self.soul = "red"
+        self.kind = "human"     # (19f.1)
         self.stats = None       # (hp, at, df, lv) of your character, or None: the world's start
         self._cache = {}
 
@@ -138,7 +140,7 @@ class Previewer:
             state = world.new_state()
             hp, at, df, lv = self.stats or (state.stats["max_hp"], state.stat("at"), state.stat("df"), state.stat("lv"))
             sheet = room.player.sprite if room is not None else None
-            you = Member(self.name, hp, hp, at, df, sheet=sheet, player=True, lv=lv)
+            you = Member(self.name, hp, hp, at, df, sheet=sheet, player=True, lv=lv, kind=self.kind)
             party = [you]
             for ally in fight_def.party:
                 ally_sheet = world.sheet(ally.sprite)[0] if ally.sprite else None
@@ -146,7 +148,7 @@ class Previewer:
                                     rogue=ally.rogue, sprite=ally.sprite))
             fight = Fight(fight_def, enemies, party, flee=fight_def.flee, seed=1, items=world.items(), state=state)
             view = BattleScreen(self.font, self.small, self.panel, audio=None, screen_size=self.size)
-            view.soul_fill = self.soul
+            view.soul_fill = MONSTER_SOUL if self.kind == "monster" else self.soul   # (19f.1)
             view.start(fight, world, background=self._background(world, fight_def))
         except (KeyError, BattleError, WorldError, pygame.error, OSError, ValueError) as err:
             notes.append(f"Battle {battle_id} couldn't be drawn ({err}).")

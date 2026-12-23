@@ -7,6 +7,12 @@
     "defense": 0,
     "exp": 6,
     "money": 8,
+    "weak": [
+        "ice"
+    ],
+    "resists": [
+        "elec"
+    ],
     "attacks": [
         "rain",
         "bounce",
@@ -37,6 +43,11 @@
             "name": "Bounce",
             "text": "* You bounce along with it. It loves that!",
             "mercy": 100
+        },
+        {
+            "name": "Lullaby",
+            "text": "* You hum a lullaby. The slime wobbles slower and slower...",
+            "tired": 50
         }
     ],
     "spared": "* The slime bounces away happily.",

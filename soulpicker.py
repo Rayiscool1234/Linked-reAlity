@@ -14,8 +14,9 @@ import pygame
 
 import souldraw
 import soulstates
+from abilities import ABILITIES, SOUL_ABILITIES
 from textbox import HEART
-from ui import GREY, WHITE, YELLOW, Widget
+from ui import GREY, WHITE, YELLOW, Widget, wrap_text
 
 WIDTH, HEIGHT = 820, 270
 SWATCH = 98
@@ -147,14 +148,16 @@ class SoulPicker(Widget):
                     surface.fill((round(r * 255), round(g * 255), round(b * 255)), (bar.x + px, bar.y, 4, bar.height))
                 at = bar.x + round(self.custom[i] * bar.width)
                 surface.fill(WHITE, (at - 2, bar.y - 4, 4, bar.height + 8))
-            words = f"{self.value}  (others can type it into Custom)"
+            words = f"{self.value}: Unleash, but no ability of its own yet."   # (19f.1)
             surface.blit(self.small.render(words, True, WHITE), (x, self.rect.y + 236))
         else:
             trait = soulstates.TRAITS[self.value]
-            lines = [f"{self.value.title()}: {trait}.", "The colour is yours: it changes", "nothing in a battle. Attacks can",
-                     "put any SOUL in a state; the", "outline shows which."]
-            for i, line in enumerate(lines):
-                surface.blit(self.small.render(line, True, WHITE if i == 0 else GREY), (x, y + 8 + i * 28))
+            ability = ABILITIES[SOUL_ABILITIES[self.value]]   # (19f.1: what it can do in a battle)
+            room = self._try_box().x - x - 20
+            lines = [(f"{self.value.title()}: {trait}.", WHITE), (f"{ability.name} ({ability.tp}% TP)", ability.colour)]
+            lines += [(line, GREY) for line in wrap_text(self.small, ability.description, room)[:3]]
+            for i, (line, colour) in enumerate(lines):
+                surface.blit(self.small.render(line, True, colour), (x, y + 8 + i * 28))
         box = self._try_box()
         surface.fill((0, 0, 0), box)
         pygame.draw.rect(surface, WHITE, box.inflate(6, 6), width=3)

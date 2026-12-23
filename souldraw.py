@@ -107,7 +107,8 @@ def draw_bullet(surface, b, image=None):
         pygame.draw.circle(surface, (0, 0, 0), (x, y), max(1, round(b.r / 2)))
 
 
-def draw_over(surface, wave, fill="red", soul=True):
+def draw_over(surface, wave, fill="red", soul=True, flip=False):
+    """flip: a monster's SOUL, upside down (19f.1); a yellow state turns it the way it shoots."""
     for shot in wave.shots:
         surface.fill(soulstates.COLOURS["yellow"], (round(shot[0]) - SHOT_R + 1, round(shot[1]) - 6, 2 * SHOT_R - 2, 12)
                      if abs(shot[3]) else (round(shot[0]) - 6, round(shot[1]) - SHOT_R + 1, 12, 2 * SHOT_R - 2))
@@ -119,7 +120,12 @@ def draw_over(surface, wave, fill="red", soul=True):
         px, py = -math.sin(math.radians(angle)) * 13, math.cos(math.radians(angle)) * 13
         pygame.draw.line(surface, soulstates.COLOURS["green"], (cx - px, cy - py), (cx + px, cy + py), 4)
     if soul and (s.invincible <= 0 or int(s.invincible * 12) % 2 == 0):
-        draw_soul(surface, s.x, s.y, fill, outline=wave.state, flip=wave.state == "yellow" and wave.direction == "down")
+        draw_soul(surface, s.x, s.y, fill, outline=wave.state, flip=soul_flip(wave, flip))
+
+
+def soul_flip(wave, monster=False):
+    """Whether the SOUL is drawn upside down in this attack."""
+    return wave.direction == "down" if wave.state == "yellow" else monster
 
 
 def draw_hint(surface, font, wave, elapsed):

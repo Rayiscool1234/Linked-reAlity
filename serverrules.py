@@ -22,7 +22,12 @@ the file can also be written by hand:
         "allowed": "all",            "all", "world" (only battles the world itself starts) or "off"
         "game_over": null,           true / false: losing is a Game Over or not; null: the world decides
         "rewards": true,             false: winning gives no EXP or money
-        "spells": null,              null: any spell; a list (maybe empty): only those
+        "old_spells": null,          (19f.1) true / false: players can use the spells from before
+                                     SOUL abilities or not; null: the world decides (usually not)
+        "spells": null,              null: any of those old spells; a list (maybe empty): only
+                                     those (the world's allies and players alike)
+        "off": [],                   (19f.1) SOUL abilities ("unleash", "parry"...) and monsters'
+                                     elements ("fire"...) that don't work here (abilities.py)
         "coop": true,                false: nobody can join someone else's battle
         "choose_time": 30,           co-op: seconds to pick an action (10 to 300); who's
                                      still picking then DEFENDs
@@ -57,6 +62,8 @@ the file can also be written by hand:
                                      "everyone"
     "soul_lock": false,              (19a) true: each player's SOUL colour is the one they first
                                      joined with (the server keeps it in souls.json)
+    "kind_lock": false,              (19f.1) true: each player stays human, or a monster with the
+                                     two elements, they first joined with (kept in kinds.json)
     "editing": true                  false: the Rules screen can't change them, only this file
 }
 
@@ -70,10 +77,12 @@ import json
 import re
 from dataclasses import dataclass, field
 
+from abilities import ELEMENTS, SOUL_ABILITIES
 from assets import parse_rule
 from saves import read_json, write_json_atomic
 
 FORMAT = 1
+CAN_TURN_OFF = ("unleash",) + tuple(SOUL_ABILITIES.values()) + ELEMENTS   # (19f.1) for "off"
 OTHER_VERSIONS = ("let_in", "turn_away")   # (16b.5) players on another version of the game
 LIVE_PLACING = ("off", "staff", "everyone")   # (16c.5) who may place things live
 LIVE_LIMIT = 10                               # things each player may place (with "everyone")
@@ -147,6 +156,9 @@ class ServerRules:
     player_shops: str = "everyone"                  # (16d) "off", "staff" or "everyone"
     trades: str = "everyone"                        # (16e) "off", "staff" or "everyone"
     soul_lock: bool = False                         # (19a) players keep the SOUL colour they joined with
+    kind_lock: bool = False                         # (19f.1) players stay human or monster as they joined
+    old_spells: bool = None                         # (19f.1) players' old spells work (None: the world decides)
+    off: list = field(default_factory=list)         # (19f.1) abilities and elements that don't work here
     editing: bool = True
 
     def to_dict(self):
@@ -161,6 +173,7 @@ class ServerRules:
                 **({"shops": {"players": self.player_shops}} if self.player_shops != "everyone" else {}),
                 **({"trades": self.trades} if self.trades != "everyone" else {}),
                 **({"soul_lock": True} if self.soul_lock else {}),
+                **({"kind_lock": True} if self.kind_lock else {}),
                 "editing": self.editing}
 
     @property
@@ -175,7 +188,7 @@ class ServerRules:
     def battles_default(self):
         return (self.battles == "all" and self.game_over is None and self.rewards and self.spells is None
                 and self.coop and self.choose_time == CHOOSE_TIME and self.pvp and self.attacks is None
-                and self.own_default and self.pvp_states)
+                and self.own_default and self.pvp_states and self.old_spells is None and not self.off)
 
     @property
     def own_default(self):
@@ -195,6 +208,10 @@ class ServerRules:
             out["attacks"] = list(self.attacks)
         if not self.pvp_states:
             out["pvp_states"] = False
+        if self.old_spells is not None:    # (19f.1)
+            out["old_spells"] = self.old_spells
+        if self.off:
+            out["off"] = list(self.off)
         if not self.own_default:
             out["own_attacks"] = {"on": self.own_attacks, "bullets": self.own_bullets, "speed": self.own_speed,
                                   "length": self.own_length}
@@ -403,6 +420,15 @@ def parse_rules(raw, world=None):
         problems.append('"battles": "choose_time" must be a whole number of seconds from 10 to 300')
     result.pvp = battles.get("pvp", True) is not False
     result.pvp_states = battles.get("pvp_states", True) is not False   # (19a)
+    if battles.get("old_spells") is None or isinstance(battles.get("old_spells"), bool):   # (19f.1)
+        result.old_spells = battles.get("old_spells")
+    else:
+        problems.append('"battles": "old_spells" must be true, false or null')
+    off = battles.get("off", [])
+    if isinstance(off, list) and all(isinstance(a, str) and _ID.fullmatch(a) for a in off):
+        result.off = [a for a in CAN_TURN_OFF if a in off]
+    else:
+        problems.append('"battles": "off" must be a list of abilities and elements')
     attacks = battles.get("attacks")
     if attacks is not None:
         if isinstance(attacks, list) and all(isinstance(a, str) and _ID.fullmatch(a) for a in attacks):
@@ -430,6 +456,11 @@ def parse_rules(raw, world=None):
         result.soul_lock = lock
     else:
         problems.append('"soul_lock" must be true or false')
+    lock = raw.get("kind_lock", False)   # (19f.1)
+    if isinstance(lock, bool):
+        result.kind_lock = lock
+    else:
+        problems.append('"kind_lock" must be true or false')
     share = raw.get("share_world", True)   # (17a)
     if isinstance(share, bool):
         result.share_world = share

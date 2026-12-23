@@ -29,6 +29,7 @@ import time
 
 import pygame
 
+from abilities import DAMAGE_ELEMENTS, ELEMENT_COLOURS, ELEMENT_NAMES
 from battle import MAX_ACTS, MAX_DROPS, MAX_EFFECTS, MAX_LINES, MAX_TEXT, BattleBook
 from battlescreen import _fire, _heart, _move
 import souldraw   # (19a)
@@ -55,7 +56,7 @@ NOTES = pygame.Rect(14, 578, 738, 136)      # problems and balance notes
 PANEL = pygame.Rect(776, 56, 498, 658)      # the tabs
 TABS = ("Stats", "Look", "Attacks", "Words", "ACTs")
 ROW = 36
-TAB_HELP = {"Stats": "HP, AT, DF, rewards, mercy and drops.", "Look": "Its sprite, size and animations; its sounds "
+TAB_HELP = {"Stats": "HP, AT, DF, rewards, elements, mercy and drops.", "Look": "Its sprite, size and animations; its sounds "
             "and music.", "Attacks": "The patterns it attacks with.", "Words": "What it and the battle say.",
             "ACTs": "What you can ACT on it, and what each does."}
 LABEL_W = 170
@@ -81,6 +82,8 @@ NUMBERS = {
     "scale": ("Size", 1, 8, 1, True, None, "How many times bigger than its sprite it's drawn in battles."),
     "chance": ("Chance", 1, 100, 5, True, None, "The chance (%) it drops this when it's defeated."),
     "act_mercy": ("Mercy", -100, 100, 5, True, None, "Mercy this ACT gives (below 0 takes some away)."),
+    "act_tired": ("TIRED", -100, 100, 5, True, None, "How much more TIRED this ACT makes it (at 100% its attacks are "
+                  "weaker and Pacify spares it; below 0 wakes it up a little)."),
     "strength": ("Strength", 0.3, 4, 0.1, False, "auto",
                  "How strong this attack is: faster bullets, more often (1 is normal). 'auto' comes from its AT; "
                  "press - past the lowest to get 'auto' back."),
@@ -93,7 +96,7 @@ NUMBERS = {
     "heal": ("HP", 1, 9999, 5, True, None, "How much it heals whoever ACTed."),
     "effect_mercy": ("Mercy", -100, 100, 5, True, None, "Mercy added to every enemy in the battle (below 0 takes some away)."),
 }
-NUMBER_START = {"strength": 1.0, "below": 50, "low_below": 30, "act_mercy": 0, "chance": 30, "heal": 10,
+NUMBER_START = {"strength": 1.0, "below": 50, "low_below": 30, "act_mercy": 0, "act_tired": 0, "chance": 30, "heal": 10,
                 "effect_mercy": 20}
 DEFAULTS = {"hp": 30, "attack": 5, "defense": 0, "exp": 5, "money": 5, "spare_at": 100, "scale": 3,
             "spareable": True, "attack_order": "random"}
@@ -597,11 +600,18 @@ class EnemyEditor(FormEditor):
     def _rows_stats(self):
         rows = [self._header("Stats")]
         rows += [self._number_row((key,), key) for key in ("hp", "attack", "defense", "exp", "money")]
+        rows.append(self._header("Elements", "of monsters' magic"))   # (19f.1)
+        rows += [self._elements_row(DAMAGE_ELEMENTS[:4]), self._elements_row(DAMAGE_ELEMENTS[4:])]
+        rows.append(self._toggle_row("DARK enemy", ("dark",), "On: it's made of darkness, and Unleash (a human's SOUL shining its power) does "
+                                     "1.5 times the damage to it.", default=False))
         rows.append(self._header("Mercy"))
         rows.append(self._toggle_row("Can be spared", ("spareable",),
                                      "Off: SPARE and Pacify never work on it, so it has to be defeated (or run from)."))
         if self._get(("spareable",), True):
             rows.append(self._number_row(("spare_at",), "spare_at"))
+        rows.append(self._toggle_row("Gets TIRED", ("tires",),   # (19f.1)
+                                     "Ramble, some ACTs and low HP make it TIRED: its attacks get weaker, and Pacify "
+                                     "spares it. Off: it never does (Ramble gives it mercy instead)."))
         rows.append(self._header("Drops", "when it's defeated"))
         items = self.offer.items
         names = dict(items)
@@ -625,6 +635,36 @@ class EnemyEditor(FormEditor):
         if missing:
             rows.append(self._note(f"Not in this world's items: {', '.join(map(str, missing))}.", RED))
         return rows
+
+    def _elements_row(self, elements):
+        """(19f.1) Chips: a click goes from normal to weak (x1.5) to resists (x0.5) and back."""
+        def draw(surface, x, y):
+            for i, element in enumerate(elements):   # (an element is weak, resisted or neither)
+                state = ("weak" if element in (self._get(("weak",)) or []) else
+                         "resists" if element in (self._get(("resists",)) or []) else None)
+                rect = pygame.Rect(x + i * 120, y, 114, 30)
+                hovered = rect.collidepoint(pygame.mouse.get_pos())
+                pygame.draw.rect(surface, WHITE if state == "weak" else GREY if state else DARK, rect,
+                                 width=2 if state else 1)
+                words = ELEMENT_NAMES[element] + {"weak": " x1.5", "resists": " x0.5", None: ""}[state]
+                colour = ELEMENT_COLOURS[element] if state == "weak" else GREY if state else WHITE
+                self._text(surface, words, (rect.centerx, y + 2), YELLOW if hovered else colour, center=True)
+                self.hot.append(Hot(rect, lambda e=element: self._next_element(e),
+                                    f"{ELEMENT_NAMES[element]}: how much {ELEMENT_NAMES[element]} magic does to it. Click: "
+                                    "weak to it (1.5 times the damage), resists it (half), or neither.",
+                                    right=lambda e=element: self._next_element(e, -1)))
+        return (ROW, draw)
+
+    def _next_element(self, element, direction=1):
+        weak, resists = list(self._get(("weak",)) or []), list(self._get(("resists",)) or [])
+        states = [None, "weak", "resists"]
+        now = "weak" if element in weak else "resists" if element in resists else None
+        new = states[(states.index(now) + direction) % 3]
+        lists = {"weak": [e for e in weak if e != element], "resists": [e for e in resists if e != element]}
+        if new:
+            lists[new].append(element)
+        for key, value in lists.items():
+            self._set((key,), [e for e in DAMAGE_ELEMENTS if e in value] or None, commit=key == "resists")
 
     # Look
 
@@ -814,7 +854,12 @@ class EnemyEditor(FormEditor):
             rows.append((ROW + 4, head))
             rows.append(self._text_row("Name", ("acts", i, "name"), TEXTS["act_name"], preview=None))
             rows.append(self._text_row("Text", ("acts", i, "text"), TEXTS["act_text"]))
-            rows.append(self._number_row(("acts", i, "mercy"), "act_mercy"))
+
+            def gives(surface, x, y, i=i):   # (19f.1: both on one row)
+                for key, spec in (("mercy", "act_mercy"), ("tired", "act_tired")):
+                    self._label(surface, x, y, NUMBERS[spec][0], NUMBERS[spec][6])
+                    x = self._number(surface, x + 82, y, ("acts", i, key), spec, width=64, suffix="%") + 24
+            rows.append((ROW, gives))
             effects = act.get("effects") or []
             for j, effect in enumerate(effects):
                 kind = next(iter(effect), "flag")

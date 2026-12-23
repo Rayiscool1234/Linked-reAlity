@@ -25,12 +25,12 @@ other versions away, serverrules.py).
 """
 import re
 
-VERSION = "19e fix 3"
+VERSION = "19f.1"
 OLD = "0.10"            # what every copy up to 16b called itself
 HISTORY = (OLD, "16b.5", "16c", "16c.5", "16d", "16e", "17a", "17b", "17b fix 1", "17c",
            "17c fix 1", "18a", "18a fix 1", "18b", "18c", "19a",
            "19b", "19c", "19d", "19d fix 1", "19e", "19e fix 1", "19e fix 2",
-           "19e fix 3")   # every version so far, oldest first (each delivery adds its own)
+           "19e fix 3", "19f.1")   # every version so far, oldest first (each delivery adds its own)
 
 # Things a server (or another player's game) needs for a feature, with the first version
 # that has it. Screens grey out what the other side's version doesn't have, saying why.
@@ -44,6 +44,7 @@ FEATURES = {
     "big_looks": "17c fix 1",  # looks up to 1 MB, content in parts (sharing.py)
     "soul_states": "19a",      # SOUL colours and states, platforms (patterns format 2: soulstates.py)
     "cutscenes": "19e",        # cutscene moves others see, through the server ("npc"; events.py "move")
+    "abilities": "19f.1",      # the rules for SOUL abilities and monsters' magic (serverrules.py, abilities.py)
 }
 MISSING = "This server's version doesn't have this."
 
