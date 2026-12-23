@@ -155,6 +155,8 @@ class LookGrid(Widget):
             frame = sheet.frame("walk", "down", time)
             w, h = frame.image.get_size()
             zoom = max(1, min(3, (picture.width - 12) // max(w, 1), (picture.height - 8) // max(h, 1)))
+            if zoom == 1 and w * 2 <= picture.width - 4 and h * 2 <= picture.height:   # (19f.1.5: tall ones too)
+                zoom = 2
             image = pygame.transform.scale(frame.image, (w * zoom, h * zoom))
             feet = (picture.centerx, picture.bottom - 2)
             surface.blit(image, (feet[0] - frame.origin[0] * zoom, feet[1] - frame.origin[1] * zoom))
@@ -167,7 +169,7 @@ class LookGrid(Widget):
         surface.blit(name, (rect.x + 5, rect.bottom - 48))
         badge = ("Broken", BROKEN) if not asset.usable else (self.badge(asset) if self.badge else None)
         if badge is None:
-            badge = (SOURCE_NAMES.get(asset.source, asset.source), GREY)
+            badge = (asset.world or SOURCE_NAMES.get(asset.source, asset.source), GREY)   # (19f.1.5: which world's)
         tag = self.small.render(fit_text(self.small, badge[0], inner), True, badge[1])
         surface.blit(tag, (rect.x + 5, rect.bottom - 26))
 

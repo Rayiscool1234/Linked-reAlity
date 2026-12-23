@@ -24,7 +24,7 @@ import maplib   # (18a)
 import placelib
 import stamplib   # (18a)
 import userdata   # (18a fix 1: your data in one place for every version)
-from characters import (MAX_BIO, MAX_CHARACTERS, MAX_NAME, OWN, CharacterImportError,
+from characters import (MAX_BIO, MAX_CHARACTERS, MAX_NAME, OWN, CharacterImportError, copy_own_look,
                         check_name, clean_text, export_character, prepare_character_import,
                         delete_character, list_characters, mark_played, new_character,
                         save_character, DEFAULT_SPRITE, DEFAULT_VOICE)
@@ -90,10 +90,13 @@ from world_library import MAX_WORLD_NAME, check_world_name, duplicate_world, exp
 from importer import ImportKindError, recognise   # (17b: one Import for everything)
 from lookimport import LookImporter, LookImportError, compose, preset_from_names, read_pictures   # (17b fix 1)
 from lookimport import drop_look_draft, find_look_draft   # (18b)
+from lookimport import form_faces, take_faces   # (19f.1.5)
 import pixeleditor   # (18b) the sprite maker
 import library as shared_library   # (18c) the library on the master server
 import libitems
 import portraitsets
+from lookfaces import LookFaces, by_form, count_in, faces_of, write_faces
+from worldlooks import list_world_looks
 from libraryscreen import LibraryScreen
 import soulstates   # (19a)
 from soulpicker import SoulPicker
@@ -236,6 +239,10 @@ class Game:
     pending_join = None         # joined, waiting for "I agree"
     pick_note = None
     edit_portrait = ""          # the usual expression, while editing
+    edit_own_from = None        # (19f.1.5) a world's look picked as their own: its .json, copied on Save
+    edit_own_name = None        # (19f.1.5) ...and its name in the gallery
+    joining_faces = None        # (19f.1.5) the portraits you're joining a server with
+    music_before = None         # (19f.1.5) what played before a battle: (track or None,)
     manage = None               # (18c) "looks" or "voices": the gallery or voice list opened from Create
     library_from = None         # (18c) (state, back, world place) to go back to from the library
     renaming = None             # (18c) what the rename box is renaming: (kind, thing)
@@ -710,7 +717,7 @@ def begin_world(world_id, character, online=None):
                                      server=game.server, exchange=game.exchange,
                                      on_content=lambda _kind, fp: game.look_cache.pop(fp, None))
         char_menu.session = game.session
-        chat.start(game.session, character, world, shared_store())
+        chat.start(game.session, character, world, shared_store(), faces=game.joining_faces)
         world.text_filter = live_text   # (16c.5: what live things say goes through your word filter)
     game.overworld = overworld
     game.character = character
@@ -857,6 +864,8 @@ def battle_music(world, fight_def, enemies=()):
     """A battle's music: the battle's, else the first enemy's own (16a), else (19e fix 1) the
     battle music: the world's own music/battle if it has one, else the game's. A track the
     world doesn't have is passed over, so a battle is never left with the room's music."""
+    if game.music_before is None:   # (19f.1.5: end_battle() goes back to it)
+        game.music_before = (audio.wanted,)
     names = [fight_def.music if fight_def is not None else None] + [e.music for e in enemies] + [BATTLE_MUSIC]
     for name in names:
         if name and world.has_music(name):
@@ -1285,8 +1294,11 @@ def end_battle(outcome, choice):
     chat.leave_battle()
     if game.session is not None and not game.walk_test:
         game.session.send_status(False)
-    music = overworld.world.music_for(overworld.room)
-    if music == "":
+    # (19f.1.5) What was playing before the battle comes back: the room's music, or what a script or an
+    # earlier room left on (it used to be only the room's, so in rooms without any the battle's played on)
+    before, game.music_before = game.music_before, None
+    music = before[0] if before is not None else overworld.world.music_for(overworld.room)
+    if music == "" or (music is None and before is not None):
         audio.stop_music()
     elif music is not None:
         audio.play_music(music)
@@ -2078,7 +2090,8 @@ def start_joining(character):
         return
     own_look = character_look(character)
     own_voice = character_voice(character)
-    faces = character_portraits(character)
+    their_game = (online.get("info") or {}).get("game")
+    faces = character_portraits(character, None if versions_has(their_game, "look_faces") else 32)   # (19f.1.5)
     if faces is not None and not faces.shareable:
         faces = None   # too big to send: others see them without portraits
     if game.identity is None:
@@ -2108,6 +2121,7 @@ def start_joining(character):
         own[(PORTRAITS, faces.fingerprint)] = faces.folder
     game.exchange = Exchange(shared_store(), world.root, own)
     game.joining_character = character
+    game.joining_faces = faces   # (19f.1.5)
     game.joining_stage = None
     pick_play.enabled = False
     character_details.set_lines([(f"Joining {online['info'].get('name', 'the server')}...", GREY)])
@@ -2193,6 +2207,7 @@ def open_editor(character=None):
     game.edit_look = character.sprite if character else "player"
     game.edit_voice = character.voice if character else "default"
     game.edit_portrait = character.portrait if character else ""
+    game.edit_own_from = game.edit_own_name = None
     game.edit_spells = list(character.spells) if character else []
     game.edit_attacks = list(character.attacks) if character else []
     game.edit_soul = character.soul if character else "red"   # (19a)
@@ -2207,6 +2222,8 @@ def open_editor(character=None):
 def edit_look_asset():
     """The look being chosen in the editor (the character's own, or from the library)."""
     if game.edit_look == OWN:
+        if game.edit_own_from is not None:   # (19f.1.5: a world's, theirs once saved)
+            return look_asset(game.edit_own_from, "character", OWN)
         path = game.editing.own_look_file() if game.editing is not None else None
         return look_asset(path, "character", OWN) if path is not None else None
     return find(list_looks(), game.edit_look)
@@ -2220,7 +2237,12 @@ def edit_voice_asset():
 
 
 def edit_portraits():
-    return load_portraits(game.editing.portraits_dir) if game.editing is not None else None
+    """The character's own faces, else (19f.1.5) the ones the chosen look brings."""
+    own = load_portraits(game.editing.portraits_dir) if game.editing is not None else None
+    if own is not None:
+        return own
+    look = edit_look_asset()
+    return faces_of(look.path) if look is not None and look.usable else None
 
 
 def show_edit_choices():
@@ -2231,7 +2253,8 @@ def show_edit_choices():
     look_button.set_text(f"Look: {look.title if look else game.edit_look}")
     voice_button.set_text(f"Voice: {voice.title if voice else game.edit_voice}")
     count = len(faces.names) if faces else 0
-    portraits_button.set_text(f"Portraits: {count} face{'s' if count != 1 else ''}" if count
+    portraits_button.set_text((f"Portraits: {count} face{'s' if count != 1 else ''}"
+                               + (" (the look's)" if isinstance(faces, LookFaces) else "")) if count   # (19f.1.5)
                               else "Portraits: none")
     monster = game.edit_kind == "monster"
     soul_button.set_text("SOUL: White" if monster else   # (19a; 19f.1: a monster's is white)
@@ -2246,11 +2269,16 @@ def open_portraits(note=None):
     faces = edit_portraits()
     portrait_strip.set_faces(faces, game.edit_portrait)
     lines = [note] if note else []
-    if game.editing is None:
+    from_look = isinstance(faces, LookFaces)   # (19f.1.5)
+    if from_look:
+        lines.append(("These faces come with the look. Click one to make it their usual expression."
+                      + (" In a form, chat shows that form's." if len(faces.by_form) > 1 else ""), GREY))
+        lines.append(("Faces of their own (Use a set, or pictures in the Folder) are used instead of the look's.", GREY))
+    elif game.editing is None:
         lines.append(("Save the character first: their portraits live in their own folder.", NOTE_COLOR))
     elif faces is None:
         lines.append(("No portraits yet. Put one .png per expression (neutral.png, happy.png...) in "
-                      "their Portraits Folder, then press Refresh.", GREY))
+                      "their Folder, then press Refresh.", GREY))
     else:
         if not faces.shareable:
             lines.append((f"These are {faces.total_bytes >> 10} KB: over 256 KB, so others won't see "
@@ -2262,8 +2290,11 @@ def open_portraits(note=None):
     portrait_for.set_text(f"for {game.editing.name}" if game.editing else "")
     show_portrait()
     portraits_folder_button.enabled = game.editing is not None
-    use_set_button.enabled = game.editing is not None and bool(portraitsets.list_sets())   # (18c)
-    save_set_button.enabled = faces is not None
+    own_faces = faces is not None and not from_look
+    use_set_button.enabled = game.editing is not None and (bool(portraitsets.list_sets())   # (18c)
+                                                           or (own_faces and look_face_count() > 0))   # (19f.1.5)
+    save_set_button.enabled = own_faces
+    into_look_button.enabled = own_faces   # (19f.1.5)
     open_menu(portrait_menu)
 
 
@@ -2274,7 +2305,7 @@ def show_portrait():
         image = faces.surface(name)
         w, h = image.get_size()
         scale = max(1, min(170 // max(w, 1), 170 // max(h, 1)))
-        portrait_big.set_image(pygame.transform.scale(image, (w * scale, h * scale)), name)
+        portrait_big.set_image(pygame.transform.scale(image, (w * scale, h * scale)), faces.label(name, full=True))
     else:
         portrait_big.set_image(None, "")
 
@@ -2443,6 +2474,13 @@ def finish_edit():
     except OSError as err:
         edit_error.set_text(f"Couldn't save the character ({err}).", ERROR_COLOR)
         return
+    if game.edit_look == OWN and game.edit_own_from is not None:   # (19f.1.5: the world's look is theirs now)
+        try:
+            copy_own_look(character, game.edit_own_from)
+        except (OSError, ValueError) as err:
+            game.editing = character
+            edit_error.set_text(f"Saved, but couldn't copy the look ({err}).", ERROR_COLOR)
+            return
     message = f"Saved {character.name}." if game.editing else f"Made {character.name}."
     refresh_characters(select_id=character.id, note=(message, OK_COLOR))
     open_menu(pick_menu)
@@ -2471,13 +2509,15 @@ def report_problems(assets):
 def open_look_gallery(note=None, select=None):
     own = game.editing.own_look_file() if game.editing is not None else None
     looks = ([look_asset(own, "character", OWN)] if own is not None else []) + list_looks()
+    here = game.pick_checker.root if game.pick_checker is not None else None
+    looks += list_world_looks(first=here)   # (19f.1.5: the ones your worlds bring)
     report_problems(looks)
     badge = rule_badge(LOOK)
     gallery_title.set_text("Looks" if game.manage else "Choose a look")
     gallery_for.set_text("Your looks and the game's. Characters pick theirs in the character editor."
                          if game.manage else f"Badges show what {game.pending_world_name} allows" if badge else
                          "Double-click a look to wear it")
-    look_grid.set_looks(looks, select or game.edit_look, badge)
+    look_grid.set_looks(looks, select or game.edit_own_name or game.edit_look, badge)
     show_gallery_look(note)
     open_menu(gallery_menu)
 
@@ -2498,8 +2538,14 @@ def show_gallery_look(note=None):
     elif not asset.usable:
         lines.append((asset.problem, ERROR_COLOR))
     else:
-        lines.append((f"{asset.title}  -  {SOURCE_NAMES[asset.source]}  -  "
-                      f"fingerprint {asset.short}...", WHITE))
+        sheet, count = look_grid.sheet(asset), count_in(asset.path)
+        extra = ([f"{len(sheet.forms) + 1} forms"] if sheet is not None and sheet.forms else []) \
+            + ([f"{count} face{'s' if count != 1 else ''}"] if count else [])   # (19f.1.5)
+        lines.append((f"{asset.title}  -  " + (f"From {asset.world}" if asset.world else SOURCE_NAMES[asset.source])
+                      + "".join(f"  -  {e}" for e in extra) + f"  -  fingerprint {asset.short}...", WHITE))
+        if asset.world and game.manage is None:
+            lines.append(("Choose gives this character its own copy" + (", faces and all" if count else "")
+                          + ": it goes with them everywhere.", GREY))
         if asset.warnings:
             lines.append((f"{len(asset.warnings)} small problem(s): {asset.warnings[0]}",
                           NOTE_COLOR))
@@ -2522,6 +2568,9 @@ def choose_look():
     asset = look_grid.selected_asset
     if asset is not None and asset.usable:
         game.edit_look = asset.name
+        game.edit_own_from = game.edit_own_name = None
+        if asset.world:   # (19f.1.5: theirs, copied when the character is saved)
+            game.edit_look, game.edit_own_from, game.edit_own_name = OWN, asset.path, asset.name
         return_to_editor()
         big = big_look_note(asset.path)
         if big:
@@ -2536,15 +2585,9 @@ def make_own(kind):
         return
     try:
         if kind == LOOK:
-            for old in list(character.folder.glob("look.*")) + [character.folder / "look.png"]:
-                if old.is_file():
-                    old.unlink()
-            data = json.loads(asset.path.read_bytes())
-            image = data.get("image", asset.path.stem + ".png") if isinstance(data, dict) else ""
-            image_name = image if "image" in data else "look.png"   # (keeps its fingerprint)
-            shutil.copyfile(asset.path.with_name(image), character.folder / image_name)
-            shutil.copyfile(asset.path, character.folder / "look.json")
+            copy_own_look(character, asset.path)
             game.edit_look = OWN
+            game.edit_own_from = game.edit_own_name = None
             open_look_gallery(note=(f"{asset.title} is now {character.name}'s own: it travels with "
                                     "them when you export or share them.", OK_COLOR), select=OWN)
         else:
@@ -2883,7 +2926,7 @@ portrait_for = Label("", small_font, color=GREY)
 portrait_strip = PortraitStrip(small_font, width=900, on_pick=pick_portrait, keys=True)
 portrait_big = FacePreview(small_font, (180, 180))
 portrait_details = TextBlock(small_font, 900, lines=3, align="center")
-portraits_folder_button = Button("Portraits Folder", font, (0, 0), open_portraits_folder)
+portraits_folder_button = Button("Folder", font, (0, 0), open_portraits_folder)
 portrait_menu.add(Label("Portraits", font))
 portrait_menu.add(portrait_for)
 portrait_menu.add(portrait_big, space_before=4)
@@ -2934,7 +2977,8 @@ def soul_now():
 
 use_set_button = Button("Use a set", font, (0, 0), lambda: open_set_pick())   # (18c)
 save_set_button = Button("Save as a set", font, (0, 0), lambda: save_faces_as_set())
-portrait_menu.add(Row([use_set_button, save_set_button, portraits_folder_button,
+into_look_button = Button("Put in the look", font, (0, 0), lambda: faces_into_look())   # (19f.1.5)
+portrait_menu.add(Row([use_set_button, save_set_button, into_look_button, portraits_folder_button,
                        Button("Refresh", font, (0, 0), lambda: open_portraits(note=("Portraits reloaded.", OK_COLOR))),
                        Button("Done", font, (0, 0), go_back)], spacing=28))
 
@@ -4304,11 +4348,47 @@ set_pick_menu.add(Row([Button("Use it", font, (0, 0), lambda: use_picked_set()),
                       spacing=40))
 
 
+def look_face_count():
+    """(19f.1.5) How many faces the look being chosen brings."""
+    look = edit_look_asset()
+    return count_in(look.path) if look is not None and look.usable else 0
+
+
 def open_set_pick():
     game.portrait_sets = portraitsets.list_sets()
-    set_pick_list.set_items([(one.name, f"{one.count} faces", WHITE) for one in game.portrait_sets],
-                            0 if game.portrait_sets else None)
+    rows = [(one.name, f"{one.count} faces", WHITE) for one in game.portrait_sets]
+    if look_face_count() and load_portraits(game.editing.portraits_dir) is not None:   # (19f.1.5: back to those)
+        game.portrait_sets.insert(0, None)
+        rows.insert(0, ("The look's own", f"{look_face_count()} faces, the ones that come with the look", WHITE))
+    set_pick_list.set_items(rows, 0 if rows else None)
     open_menu(set_pick_menu)
+
+
+def faces_into_look():
+    """(19f.1.5) Portraits > Put in the look: the character's own faces become the look's, so whoever
+    wears it has them."""
+    character, look = game.editing, edit_look_asset()
+    faces = load_portraits(character.portraits_dir) if character is not None else None
+    if faces is None or look is None or not look.usable:
+        return
+    if look.source not in ("yours", "character") or game.edit_own_from is not None:
+        open_portraits(note=(f"{look.title} isn't one of your looks. Make it {character.name}'s own first "
+                             "(Look > Make Own), then put the faces in.", NOTE_COLOR))
+        return
+
+    def go():
+        try:
+            forms = [key for key, _name in load_look_file(look.path)[0].form_names()]
+            count = write_faces(look.path, by_form(faces, forms))
+            portraitsets.clear_character(character)
+        except (OSError, ValueError, pygame.error) as err:
+            open_portraits(note=(f"Couldn't put them in: {err}", ERROR_COLOR))
+            return
+        game.look_cache.clear()
+        open_portraits(note=(f"{count} faces are in the look now: they come with it wherever it goes.", OK_COLOR))
+    had = count_in(look.path)
+    ask(f"Put {character.name}'s {len(faces.names)} faces in the look {look.title}?"
+        + (f" They replace the {had} it has." if had else ""), go, back_to=portrait_menu, yes="Put them in", no="Cancel")
 
 
 def use_picked_set():
@@ -4319,6 +4399,14 @@ def use_picked_set():
     one = game.portrait_sets[i]
 
     def go():
+        if one is None:   # (19f.1.5: their own faces go, so the look's show)
+            try:
+                portraitsets.clear_character(character)
+            except OSError as err:
+                open_portraits(note=(f"Couldn't do that: {err}", ERROR_COLOR))
+                return
+            open_portraits(note=(f"{character.name} has the look's faces.", OK_COLOR))
+            return
         try:
             portraitsets.copy_to_character(one, character)
         except OSError as err:
@@ -4327,7 +4415,7 @@ def use_picked_set():
         game.edit_portrait = one.faces[0] if one.faces else ""
         open_portraits(note=(f"{character.name} now has the faces of {one.name}.", OK_COLOR))
     if load_portraits(character.portraits_dir) is not None:
-        ask(f"Replace {character.name}'s faces with {one.name}'s?", go, back_to=set_pick_menu, yes="Replace", no="Cancel")
+        ask(f"Replace {character.name}'s faces with {one.name + chr(39) + 's' if one is not None else 'the look' + chr(39) + 's own'}?", go, back_to=set_pick_menu, yes="Replace", no="Cancel")
         return
     go()
 
@@ -4455,11 +4543,12 @@ def open_look_importer(path, back=None, edit=False, editing=None):
     the character editor, the look is then selected in the gallery; from anywhere else,
     `back` is shown again with a note."""
     path = Path(path)
-    sheet = frame = preset = battle_grid = None
+    sheet = frame = preset = battle_grid = faces = None
     notes = []
     if not edit and (path.is_dir() or path.suffix.lower() == ".zip"):
         try:
             pictures, notes = read_pictures(path)
+            pictures, faces = take_faces(pictures)   # (19f.1.5: face_happy.png is one of its own faces)
             composed = compose(pictures)
         except LookImportError as err:
             print(f"[looks] {path}: {err}")
@@ -4468,12 +4557,16 @@ def open_look_importer(path, back=None, edit=False, editing=None):
         sheet, frame, battle_grid = composed.sheet, composed.frame, composed.battle_grid
         preset = preset_from_names(composed)
         notes = preset.get("notes", []) + notes   # (17c fix 1: DELTARUNE's names, what was left out)
+        faces = form_faces(faces, preset.get("forms", []))
+        if faces:
+            count = sum(len(f) for f in faces.values())
+            notes.insert(0, f"{count} face{'s' if count != 1 else ''} go in the look with it.")
         notes.insert(0, f"{len(pictures)} picture{'s' if len(pictures) != 1 else ''} lined up into one sheet"
                      + (", filled in from their names." if preset["frames"] else "."))
     pick = pick_png if desktop.dialogs_available() else None
     error = look_importer.open(path, on_done=look_import_done, ask=look_ask, sheet=sheet, frame=frame,
                                preset=preset, notes=notes, battle_grid=battle_grid, pick=pick,
-                               look=path if edit else None, editing=editing)
+                               look=path if edit else None, editing=editing, faces=faces)
     if error:
         print(f"[looks] {path}: {error}")
         toast.show(error, ERROR_COLOR)
@@ -4815,6 +4908,7 @@ def start_test_fight(world, fight, back, ask, invincible, game_over=False, backg
 
 def end_test_fight(outcome, choice=None):
     battle_screen.active = False
+    game.music_before = None
     audio.play_music("menu")
     back, game.test_back = game.test_back, None
     back()
@@ -5891,12 +5985,12 @@ def message_player(name):
 
 def open_poses():
     player = game.overworld.player
-    names, forms = pose_names(player.sprite), player.sprite.form_names()
+    names, forms = pose_names(player.sprite, player.form), player.sprite.form_names()
     if not names and not forms:
         toast.show("This look has no poses or forms (looks can have poses like sit or wave, and forms: "
                    "make them in the look importer).")
         return
-    emote_menu.open(names, forms, player.form)
+    emote_menu.open(names, forms, player.form, normal_name=player.sprite.normal_name)
 
 
 def pick_form(form):
@@ -5905,7 +5999,7 @@ def pick_form(form):
     if overworld is None or not overworld.set_form(form):
         return False
     close_menu()
-    name = "Normal" if form is None else overworld.player.sprite.forms[form].name
+    name = overworld.player.sprite.normal_name if form is None else overworld.player.sprite.forms[form].name
     toast.show(f"Form: {name}.")
     if form is not None and game.session is not None and not game.session.server_has("forms") \
             and game.form_warned is not game.session:
@@ -5923,11 +6017,12 @@ def form_command(name):
         return False
     forms = overworld.player.sprite.form_names()
     if not name:
-        toast.show("Your forms: " + ", ".join(["Normal"] + [n for _k, n in forms]) + ". (/form name)" if forms
+        normal = overworld.player.sprite.normal_name
+        toast.show("Your forms: " + ", ".join([normal] + [n for _k, n in forms]) + ". (/form name)" if forms
                    else "This look has no forms. (Make them in the look importer.)")
         return True
     wanted = name.strip().lower()
-    if wanted == "normal":
+    if wanted in ("normal", overworld.player.sprite.normal_name.lower()):
         return pick_form(None)
     key = next((k for k, n in forms if wanted in (k.lower(), n.lower())), None)
     if key is None:
@@ -5939,7 +6034,7 @@ def form_command(name):
 def play_pose(name):
     """Play a pose of your look (the E menu, or /sit in chat). False if it hasn't got it."""
     overworld = game.overworld
-    if overworld is None or name not in pose_names(overworld.player.sprite):
+    if overworld is None or name not in pose_names(overworld.player.sprite, overworld.player.form):
         return False
     close_menu()
     if overworld.busy:
@@ -6270,6 +6365,7 @@ while running:
 
     if chat.typing and (rules_screen.visible or TextField.focused is not None):
         chat.input.close()   # no chat on the rules screen; a text field was clicked
+    chat.form = game.overworld.player.form if game.overworld is not None else None   # (19f.1.5: its faces)
     chat.update(dt)
     watch_screen_change()   # (19d fix 1: a quick fade from the screen before)
     if game.state == "overworld":

@@ -21,6 +21,7 @@ sprites or Assets/Sprites) or ":own"; "voice" likewise. "portrait" is the expres
 they usually wear (portraits.py). Characters from before step 11a (a single .json in
 UserData/characters) are moved into folders the first time the list is read.
 """
+import json
 import os
 import re
 import secrets
@@ -101,6 +102,22 @@ class Character:
             return None
         return next((self.folder / f"voice{ext}" for ext in (".wav", ".ogg")
                      if (self.folder / f"voice{ext}").is_file()), None)
+
+
+def copy_own_look(character, json_path):
+    """Give a character its own copy of a look (its .json and .png, in the character's folder),
+    keeping the look's fingerprint. Raises OSError or ValueError."""
+    json_path = Path(json_path)
+    raw = json_path.read_bytes()
+    data = json.loads(raw)
+    image = data.get("image", json_path.stem + ".png") if isinstance(data, dict) else ""
+    picture = json_path.with_name(str(image)).read_bytes()
+    character.folder.mkdir(parents=True, exist_ok=True)
+    for old in character.folder.glob("look.*"):
+        if old.is_file():
+            old.unlink()
+    (character.folder / (image if "image" in data else "look.png")).write_bytes(picture)
+    (character.folder / "look.json").write_bytes(raw)
 
 
 def list_characters():

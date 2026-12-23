@@ -68,6 +68,12 @@ held from choosing that action until it plays, like DELTARUNE's: Kris holding th
 until the attack bar is hit. Asked for as "fight_ready" and so on; one that's missing is
 the battle idle (you just stand, as before).
 
+(19f.1.5) Three more, which copies before 19f.1.5 ignore:
+    "normal_name": "With Hat"          what Normal is called where the forms are listed
+    a form's "animations" can have poses of its own ("dance", "wave"): the E menu then lists
+        the form's own poses while you're in it, not Normal's
+    "portraits"                        the look's own faces, and a form's (lookfaces.py)
+
 The step-4 format still works: "frame_size", "directions" (the facing of each row) and
 "frames": 4 (stand, step, stand, other step per row).
 
@@ -82,6 +88,7 @@ from dataclasses import dataclass, field
 
 import pygame
 
+import lookfaces
 from paths import SPRITES_DIR, USER_SPRITES_DIR
 from ui import GREY, Widget
 
@@ -102,6 +109,7 @@ BATTLE_POSES = ("idle", "intro", "fight", "act", "magic", "item", "defend", "hur
 BATTLE_NAMES = {"idle": "Standing", "intro": "Intro", "fight": "Fight", "act": "ACT", "magic": "Magic",
                 "item": "Item", "defend": "Defend", "hurt": "Hurt", "down": "Down", "victory": "Victory"}
 READY_POSES = ("fight", "act", "magic", "item")   # (17c fix 1) held from choosing until it plays
+MOVING = ("idle", "walk", "run")   # the animations that aren't poses
 READY = "_ready"   # a ready pose is asked for as "fight_ready" and so on
 
 _ID = re.compile(r"[A-Za-z0-9_-]{1,64}")
@@ -146,8 +154,10 @@ class Form:
 
 
 class Sheet:
-    def __init__(self, name, animations, hitbox, turns=True, battle=None, forms=None, ready=None):
+    def __init__(self, name, animations, hitbox, turns=True, battle=None, forms=None, ready=None,
+                 normal_name=""):
         self.name = name
+        self.normal_name = normal_name or "Normal"   # (19f.1.5) what being in no form is called
         self.animations = animations
         self.hitbox = hitbox
         self.turns = turns    # has frames for more than one facing (NPCs face you)
@@ -207,6 +217,13 @@ class Sheet:
         names = set(self.battle) | (set(own.battle) if own else set())
         ready = set(self.ready) | (set(own.ready) if own else set())
         return names | {action + READY for action in ready}
+
+    def pose_names(self, form=None):
+        """(19f.1.5) The poses to pick from in a form: its own if it has some, else the look's."""
+        own = [n for n in self.forms[form].animations if n not in MOVING] if form in self.forms else []
+        if any(n != "sit" for n in own):
+            return own
+        return [n for n in self.animations if n not in MOVING]
 
     def form_names(self):
         """[(id, name)]: the look's forms, in order."""
@@ -377,8 +394,14 @@ class _Reader:
             name = ""
         directional = self.directional
         battle, forms, ready = self._battle_and_forms(data)
-        return (Sheet(name.strip()[:MAX_NAME], animations, hitbox, directional, battle, forms, ready),
-                self.problems)
+        normal = data.get("normal_name", "")
+        if not isinstance(normal, str):
+            self.problem("\"normal_name\" must be text")
+            normal = ""
+        for text in lookfaces.faces_in(data, image.get_size())[1]:   # (19f.1.5)
+            self.problem(text)
+        return (Sheet(name.strip()[:MAX_NAME], animations, hitbox, directional, battle, forms, ready,
+                      " ".join(normal.split())[:MAX_FORM_NAME]), self.problems)
 
     def _animations(self, raw_animations, label=""):
         animations = {}

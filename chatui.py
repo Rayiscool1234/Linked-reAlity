@@ -43,7 +43,7 @@ import time
 
 import pygame
 
-from assets import PORTRAITS, VOICE, character_voice, list_voices
+from assets import PORTRAITS, VOICE, character_portraits, character_voice, list_voices
 from characters import clean_text
 from chat import MAX_CHAT, OOC_HISTORY
 from events import DEFAULT_VOICE
@@ -99,6 +99,7 @@ class Chat:
         self.character = self.world = self.store = None
         self.own_faces = None
         self.face = None          # the expression picked last (starts as their usual one)
+        self.form = None          # (19f.1.5) the form you're in now (main.py says)
         self._faces = {}          # portraits fingerprint -> portraits.PortraitSet
         self._voices = {}         # voice fingerprint (or name) -> sound file
         self.idle = 0.0
@@ -119,12 +120,13 @@ class Chat:
 
     # --- Joining and leaving ---
 
-    def start(self, session, character, world, store):
+    def start(self, session, character, world, store, faces=None):
         """In a world on a server: session is the online.OnlineSession (send_chat, you,
-        portraits_ok); store the sharing.ContentStore other players' things are kept in."""
+        portraits_ok); store the sharing.ContentStore other players' things are kept in.
+        faces: (19f.1.5) the portraits you joined with (your look's own, say)."""
         self.stop()
         self.session, self.character, self.world, self.store = session, character, world, store
-        self.own_faces = load_portraits(character.portraits_dir)
+        self.own_faces = faces if faces is not None else character_portraits(character)
         self.face = character.portrait or None
         name = clean_text(session.server_info.get("name") or "the server", 40)
         self.log.add("System", f"Joined {name}. T talks, / starts a command, L shows this log.")
@@ -228,6 +230,9 @@ class Chat:
 
     def open_input(self, text="", swallow=None):
         faces = self.own_faces if self.session.portraits_ok else None
+        if faces is not None:   # (19f.1.5: only the faces of the form you're in)
+            self.face = faces.same(self.face, self.form)
+            faces = faces.for_form(self.form)
         self.input.open(faces, self.face, text, swallow)
         self.hint = 0.0
 
@@ -663,7 +668,7 @@ class ChatInput:
             _shade(surface, self.strip_area, 215)
             pygame.draw.rect(surface, DISABLED, self.strip_area, width=2)
             self.strip.draw(surface)
-            label = self.small.render(f"Face: {self.face}    Ctrl+1-9 or click", True, GREY)
+            label = self.small.render(f"Face: {self.faces.label(self.face)}    Ctrl+1-9 or click", True, GREY)
             surface.blit(label, label.get_rect(midleft=(self.strip.rect.right + 24, self.strip.rect.centery)))
         rect = self.rect
         _shade(surface, rect, 230)

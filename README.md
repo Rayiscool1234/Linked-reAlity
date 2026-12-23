@@ -250,6 +250,7 @@ my_world/
 ├── placed/              what the room editor placed in each room (laid over its map)
 ├── tilesets/            what the maps are drawn with
 ├── sprites/             NPC and enemy looks (.png + .json)
+├── looks/               looks for players: whoever has the world can wear them (19f.1.5)
 ├── dialogue/            scripts: what happens when you talk or step somewhere
 ├── enemies/             one .json per enemy (or make them with the enemy editor)
 ├── battles/             which enemies fight together (or make them with the battle editor)
@@ -292,6 +293,7 @@ Every format is explained at the top of the file that reads it:
 | Character looks from pictures (the look importer) | [`lookimport.py`](lookimport.py) |
 | Sharing finished looks (Import, Export) | [`lookshare.py`](lookshare.py) |
 | Portrait sets | [`portraitsets.py`](portraitsets.py) |
+| Faces inside a look, and looks from your worlds | [`lookfaces.py`](lookfaces.py), [`worldlooks.py`](worldlooks.py) |
 | Finding the master server by itself | [`masterfind.py`](masterfind.py), [`master.txt`](master.txt) |
 | The library on the master server | [`library.py`](library.py), [`libraryscreen.py`](libraryscreen.py) |
 | Server rules | [`serverrules.py`](serverrules.py) |
@@ -351,6 +353,27 @@ frame unless you pick others; right is optional (it's left, mirrored), and so is
 
 The look is saved in `UserData/sprites/`. **Make Own** copies it into the character, so it
 travels with them to servers.
+
+### Faces in a look, and looks from your worlds (19f.1.5)
+
+- **Looks from worlds:** the Look gallery also lists the looks in the worlds you have
+  (made, imported or downloaded from a server), each with its world's name. **Choose** and
+  **Save** give the character its own copy, so it goes with them everywhere; nothing to
+  import.
+- **Faces come with the look:** a look can carry its portraits, up to 64 of them (32 for
+  people on an older version), in the look's own picture. Wearing the look is enough to have
+  them. Each form can have its own: chat shows the faces of the form you're in.
+- **A character's own faces come first:** the ones in their portraits folder are used instead
+  of the look's. In **Portraits**, **Put in the look** moves them into the look (`happy` for
+  Normal; `wolf-happy` for the form `wolf`), and **Use a set > The look's own** goes back to
+  the look's.
+- **In the importer:** pictures called `face_happy.png` and so on become the look's faces (in
+  a form's folder: that form's). **Edit** and **Export** keep a look's faces.
+- **Forms with poses of their own:** a form's poses are in the **E** menu while you're in it,
+  and a look can name its Normal ("Dark World").
+
+In a look's `.json` that is `"portraits": {"happy": [x, y, width, height]}`, at the top and in a
+form (or `"portraits": "wolf"` there: the same faces as that form), and `"normal_name": "Dark World"`.
 
 ### The sprite maker (18b)
 
@@ -735,6 +758,7 @@ Fade, Flash, Shake, Transition, Sparkles etc. and Wait, played in turn after the
 - [x] Cutscenes: people walking, the camera, fades, flashes, shakes, transitions on warps, all in scripts and pages (19e)
 - [x] The master server found by itself, copy and paste wherever you type, and a Copy join code button (19e fix 2)
 - [x] Humans and monsters: SOUL abilities, magic by element, weaknesses and TIRED enemies (19f.1)
+- [x] Looks that carry their own faces, and looks from your worlds in the gallery (19f.1.5)
 - [ ] Making your own SOUL ability (19f.2), and the vessel maker (19g)
 - [ ] Parties: player parties, following, and companions (20)
 

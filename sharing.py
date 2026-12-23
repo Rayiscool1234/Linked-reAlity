@@ -39,7 +39,7 @@ from sprites import SpriteError, load_sheet
 
 LIMITS = {LOOK: 1024 * 1024, VOICE: 128 * 1024, PORTRAITS: SHARE_LIMIT}   # bytes of files (17c fix 1: looks 1 MB)
 OLD_LIMITS = {LOOK: 256 * 1024, VOICE: 128 * 1024, PORTRAITS: SHARE_LIMIT}   # what copies before 17c fix 1 take
-MAX_FILES = 40
+MAX_FILES = 72   # (19f.1.5: was 40; portraits can be 64 faces)
 PIECE = 16 * 1024        # (17c fix 1) characters in one content_part
 WINDOW = 2               # parts on their way at once, each waiting for its content_ok
 MAX_ASSEMBLING = 4       # contents arriving in parts at once, per connection

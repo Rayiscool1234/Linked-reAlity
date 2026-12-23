@@ -36,7 +36,8 @@ Portraits (portraits.py) have their own setting: "portraits": "any" (default),
 simply not shown; they never stop anyone joining.
 
 A character's own look, voice and portraits live in its folder (characters.py); the
-character_look / character_voice / character_portraits functions find them.
+character_look / character_voice / character_portraits functions find them. (19f.1.5) A
+character without portraits of its own has the faces inside its look (lookfaces.py).
 """
 import hashlib
 import json
@@ -47,6 +48,7 @@ from dataclasses import dataclass, field
 import pygame
 
 from characters import OWN
+from lookfaces import faces_of
 from paths import SPRITES_DIR, USER_SPRITES_DIR, USER_VOICES_DIR, VOICES_DIR
 from portraits import load_portraits
 from sprites import SpriteError, load_sheet
@@ -76,6 +78,7 @@ class Asset:
     fingerprint: str = None
     problem: str = None       # why it can't be used, if it can't
     warnings: list = field(default_factory=list)   # small problems that don't stop it
+    world: str = None         # (19f.1.5) a world's look: which world it's from (worldlooks.py)
 
     @property
     def usable(self):
@@ -224,9 +227,14 @@ def character_voice(character):
     return find(list_voices(), character.voice)
 
 
-def character_portraits(character):
-    """The character's portrait set (portraits.PortraitSet), or None."""
-    return load_portraits(character.portraits_dir)
+def character_portraits(character, limit=None):
+    """The character's portrait set (portraits.PortraitSet), or None: its own faces, else (19f.1.5)
+    the ones its look brings (lookfaces.py). limit: at most this many of a look's."""
+    own = load_portraits(character.portraits_dir)
+    if own is not None:
+        return own
+    look = character_look(character)
+    return faces_of(look.path, limit) if look is not None and look.usable else None
 
 
 def _voices_in(folder, source):

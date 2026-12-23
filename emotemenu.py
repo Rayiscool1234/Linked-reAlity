@@ -4,8 +4,8 @@ Esc closes it. (17c fix 1) A look can have up to 32 poses of its own: past PAGE 
 on more pages (Left and Right, or the arrows at the bottom).
 
     poses = EmoteMenu(panel, center, font, small_font, on_pick=play_pose, on_form=pick_form)
-    poses.open(["sit", "wave"], forms=[("dark", "Dark World")], form=None)
-                                       # pose_names(sheet) and sheet.form_names() give them
+    poses.open(["sit", "wave"], forms=[("dark", "Dark World")], form=None, normal_name="Normal")
+                                       # pose_names(sheet, form) and sheet.form_names() give them
     poses.menu goes in the game's list of menus; poses.handle_key(key) for its keys
 
 A pose lasts until it ends by itself or you walk (others online see it too). In chat,
@@ -16,15 +16,15 @@ import pygame
 
 from ui import GREY, YELLOW, Button, Label, Menu, Row
 
-NOT_POSES = ("idle", "walk", "run")
 PER_ROW = 4
 MAX_SHOWN = 40   # (17c: was 12; 17c fix 1: sit and 32 of your own, on pages)
 PAGE = 16
 
 
-def pose_names(sheet):
-    """The poses a look (sprites.Sheet) has: its animations other than idle, walk and run."""
-    return [name for name in sheet.animations if name not in NOT_POSES][:MAX_SHOWN]
+def pose_names(sheet, form=None):
+    """The poses a look (sprites.Sheet) has: its animations other than idle, walk and run.
+    (19f.1.5: in a form with poses of its own, those.)"""
+    return sheet.pose_names(form)[:MAX_SHOWN]
 
 
 class EmoteMenu:
@@ -36,6 +36,7 @@ class EmoteMenu:
         self.names = []
         self.page = 0
         self.forms, self.form = (), None
+        self.normal_name = "Normal"
 
     @property
     def visible(self):
@@ -50,7 +51,9 @@ class EmoteMenu:
         """The poses on the page that's open."""
         return self.names[self.page * PAGE:(self.page + 1) * PAGE]
 
-    def open(self, names, forms=(), form=None, page=0):
+    def open(self, names, forms=(), form=None, page=0, normal_name=None):
+        if normal_name is not None:   # (19f.1.5: a look can name its Normal)
+            self.normal_name = normal_name
         self.names = list(names)[:MAX_SHOWN]
         self.forms, self.form = tuple(forms), form
         self.page = max(0, min(page, self.pages - 1))
@@ -69,7 +72,7 @@ class EmoteMenu:
         if forms:   # (17c) Normal first; the one you're in is yellow
             menu.add(Label("Forms", self.small, color=GREY) if self.names else Label("Forms", self.font),
                      space_before=8 if self.names else 0)
-            choices = [(None, "Normal")] + list(forms)
+            choices = [(None, self.normal_name)] + list(forms)
             buttons = [Button(name, self.font, (0, 0), lambda k=key: self.pick_form(k),
                               text_color=YELLOW if key == form else (255, 255, 255)) for key, name in choices]
             for start in range(0, len(buttons), PER_ROW):

@@ -18,7 +18,7 @@ from dataclasses import dataclass, field
 
 import pygame
 
-MAX_FACES = 32
+MAX_FACES = 64               # (19f.1.5: was 32; a look's forms can each have their own faces)
 MAX_FACE_BYTES = 256 * 1024
 MAX_FACE_SIZE = 512          # pixels, each way
 SHARE_LIMIT = 256 * 1024     # bytes: bigger sets work for you but aren't sent to others
@@ -52,6 +52,18 @@ class PortraitSet:
     def pick(self, name):
         """The expression to use: `name` if the set has it, else the first."""
         return name if name in self.paths else self.names[0]
+
+    # (19f.1.5) A look's own faces can differ from form to form (lookfaces.LookFaces); a plain set's don't
+
+    def for_form(self, form):
+        return self
+
+    def same(self, name, form):
+        return self.pick(name)
+
+    def label(self, name, full=False):
+        """An expression's name, as shown."""
+        return str(name).replace("_", " ")
 
 
 def load_portraits(folder):

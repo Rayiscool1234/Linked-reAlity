@@ -42,6 +42,7 @@ fills things in (understand()):
     names           walk_down_2.png, sit_left.png, run_up_1.png; battle_fight_1.png and
                     battle_fight_ready.png (battle pictures get their own grid below,
                     standing at its bottom left); any other word, like wave_1.png, is a pose
+    faces           (19f.1.5) face_happy.png is one of the look's own faces (lookfaces.py)
     folders         (17c fix 1) a folder inside makes a form with its name ("Dark
                     World/walk_down_1.png"); pictures at the top are Normal's. One folder
                     around everything is just packing, and a folder named like a kind
@@ -70,6 +71,7 @@ import patternlib
 import pixellib
 from editorkit import DARK, OK, RED, Hot, held_shift, tail
 from importer import GIF
+from lookfaces import put_in, read_faces, shared_in, sheet_part
 from paths import SPRITES_DIR, USER_DIR, USER_SPRITES_DIR
 from pixeleditor import Frame, PixelEditor, Track
 from sheetimport import AREA, MAX_BYTES, MAX_FRAMES, MAX_SIDE, PANEL, TOP, SheetImporter
@@ -228,6 +230,40 @@ def read_pictures(path):
 
 
 # --- What the names and folders say ---
+
+_FACE_NAME = re.compile(r"(?:spr_)?(?:face|portrait)_(.+)", re.IGNORECASE)
+
+
+def take_faces(pictures):
+    """(19f.1.5) (the other pictures, the faces among them): "face_happy.png" is the look's face
+    "happy", in a form's folder ("Dark World/face_happy.png") that form's. The faces are
+    {folder name or None: [(name, Surface)]}; form_faces() gives them to the forms."""
+    rest, faces = [], {}
+    for name, picture in pictures:
+        path = PurePosixPath(name)
+        match = _FACE_NAME.fullmatch(path.stem)
+        if match is None:
+            rest.append((name, picture))
+            continue
+        folder = path.parent.name or None
+        face = re.sub(r"[^a-z0-9_]+", "_", match.group(1).lower()).strip("_")[:40] or "face"
+        taken = {n for n, _p in faces.get(folder, [])}
+        final, n = face, 2
+        while final in taken:
+            final, n = f"{face}_{n}", n + 1
+        faces.setdefault(folder, []).append((final, picture))
+    return (rest, faces) if rest else (pictures, {})   # (nothing but faces: not a look)
+
+
+def form_faces(faces, forms):
+    """Faces by form id: take_faces()'s folders matched with the forms' names ([{"id", "name"}]); any
+    other folder's are Normal's."""
+    ids = {f["name"].lower(): f["id"] for f in forms}
+    out = {}
+    for folder, pictures in faces.items():
+        out.setdefault(ids.get(str(folder).lower()), []).extend(pictures)
+    return out
+
 
 @dataclass
 class Meaning:
@@ -644,6 +680,10 @@ def read_look(json_path):
                                            if k in ("hitbox", "origin", "transparent_color", "palette")}}
     if data.get("scale", 1) not in (1, 0.5):
         raise LookImportError(NOT_GRID)
+    if isinstance(data.get("normal_name"), str):   # (19f.1.5)
+        state["normal_name"] = " ".join(data["normal_name"].split())[:MAX_FORM_NAME]
+    state["shared_faces"] = shared_in(data)
+    state["form_poses"] = {}   # (19f.1.5) form id -> its own poses, kept as they are ("dance": {...})
 
     def take(form, kind, name, raw):
         if not isinstance(raw, dict):
@@ -687,6 +727,8 @@ def read_look(json_path):
         for name, anim in (raw.get("animations") or {}).items():
             if name in STANDARD:
                 take(key, "std", name, anim)
+            else:
+                state["form_poses"].setdefault(key, {})[name] = anim
         for pose, anim in (raw.get("battle") or {}).items():
             if pose in BATTLE_POSES:
                 take(key, "battle", pose, anim)
@@ -713,11 +755,12 @@ class LookImporter(SheetImporter):
         self.drawn = False
 
     def open(self, source, on_done, ask, sheet=None, frame=None, preset=None, notes=(), folder=None,
-             battle_grid=None, look=None, pick=None, editing=None):
+             battle_grid=None, look=None, pick=None, editing=None, faces=None):
         """source: the picture (or the .zip or folder the sheet was made from). look: a
         look's .json to edit (17c). pick(): a picture from a file dialog, or None (for
         "Add a picture"; None: no button). editing: (18b) the look's id when look is a
-        draft of it. Returns None, or why it can't be used."""
+        draft of it. faces: (19f.1.5) the look's own faces, by form id (form_faces()).
+        Returns None, or why it can't be used."""
         source = Path(source)
         state = None
         if look is not None:
@@ -727,6 +770,11 @@ class LookImporter(SheetImporter):
                 return str(err)
             source = Path(look).with_suffix(".png")
             sheet = None
+            if source.is_file():   # (19f.1.5: only the sheet; the faces under it are kept aside)
+                try:
+                    sheet = sheet_part(look, pygame.image.load(str(source)))
+                except pygame.error:
+                    sheet = None
         if sheet is None:
             try:
                 if source.suffix.lower() == ".gif":
@@ -748,6 +796,14 @@ class LookImporter(SheetImporter):
         if self.editing == "new":
             self.editing = None
         self.keep = state["keep"] if state else {}
+        self.faces = {}        # (19f.1.5) the look's own faces: {form id or None: [(name, Surface)]}
+        self.form_poses = dict(state["form_poses"]) if state else {}   # (19f.1.5) and the forms' own poses
+        self.shared_faces = dict(state["shared_faces"]) if state else {}   # (19f.1.5) form id -> whose faces it shows
+        if look is not None:
+            kept = self.folder / f"{self.editing}.json" if self.editing else None   # (a draft has no faces: the look does)
+            self.faces = read_faces(kept if kept is not None and kept.is_file() else look)
+        elif faces:
+            self.faces = {form: list(pictures) for form, pictures in faces.items()}
         self.drawn = look is not None and Path(look).parent == LOOK_DRAFTS   # (a draft: not saved yet)
         self.pixel.close()
         self._find_background()
@@ -771,6 +827,7 @@ class LookImporter(SheetImporter):
             self.frame_w, self.frame_h = state["frame"]
             self.battle = state["battle_grid"]
             self.half = state["half"]
+            self.normal_name = state.get("normal_name") or None
             self.name = state["name"] or self.name
         if preset:
             names, every = preset.get("pose_names", {}), preset.get("every", {})
@@ -1355,6 +1412,8 @@ class LookImporter(SheetImporter):
     def _remove_form(self, key):
         def go():
             self.forms = [f for f in self.forms if f["id"] != key]
+            self.faces.pop(key, None)        # (19f.1.5)
+            self.form_poses.pop(key, None)
             for slot in list(self.frames):
                 if split_slot(slot)[0] == key:
                     del self.frames[slot]
@@ -1375,6 +1434,9 @@ class LookImporter(SheetImporter):
         sitting and battle poses swap over (your own poses are the whole look's, so they
         stay). The old Normal keeps the name the pictures gave it ("Dark World"), or is
         named now."""
+        if self.form_poses.get(key):   # (19f.1.5: Normal's poses are the whole look's, so they can't swap)
+            self._flash("This form has poses of its own, so it can't become Normal here.", RED)
+            return
         promoted = next(f for f in self.forms if f["id"] == key)
         others = {f["id"] for f in self.forms if f["id"] != key}
         old_name = self.normal_name
@@ -1392,6 +1454,8 @@ class LookImporter(SheetImporter):
                 form = NORMAL if form == key else new_id
             settings[(form, kind, name)] = value
         self.settings = settings
+        old, new = self.faces.pop(None, None), self.faces.pop(key, None)   # (19f.1.5: the faces swap too)
+        self.faces.update({form: faces for form, faces in ((None, new), (new_id, old)) if faces})
         self.normal_name = promoted["name"]
         promoted["id"], promoted["name"] = new_id, (old_name or f"Form {len(self.forms)}")[:MAX_FORM_NAME]
         self.form = NORMAL
@@ -1537,6 +1601,8 @@ class LookImporter(SheetImporter):
                 own["battle"] = poses
             if own_ready:
                 own["ready"] = own_ready   # (17c fix 1; older copies ignore it)
+            for pose, anim in self.form_poses.get(form["id"], {}).items():   # (19f.1.5)
+                own["animations"].setdefault(pose, anim)
             if own["animations"] or poses or own_ready:
                 forms[form["id"]] = own
         if battle or ready or any("battle" in f or "ready" in f for f in forms.values()):
@@ -1553,6 +1619,8 @@ class LookImporter(SheetImporter):
             out["battle"] = block
         if forms:
             out["forms"] = forms
+            if self.normal_name:
+                out["normal_name"] = self.normal_name   # (19f.1.5; older copies ignore it)
         return out
 
     def save(self):
@@ -1574,12 +1642,17 @@ class LookImporter(SheetImporter):
         look = self.look_id
         try:
             self.folder.mkdir(parents=True, exist_ok=True)
+            data = self.data()
+            data, image = put_in(data, self.image, self.faces)   # (19f.1.5: its faces go back under the sheet)
+            for form, of in self.shared_faces.items():
+                if self.faces.get(of) and not self.faces.get(form) and {form, of} <= set(data.get("forms", {})):
+                    data["forms"][form]["portraits"] = of
             temp = self.folder / f"{look}.png.tmp"
             with open(temp, "wb") as file:   # (a file, so it's a PNG whatever the name ends with)
-                pygame.image.save(self.image, file, f"{look}.png")
+                pygame.image.save(image, file, f"{look}.png")
             temp.replace(self.folder / f"{look}.png")
             temp = self.folder / f"{look}.json.tmp"
-            temp.write_text(json.dumps(self.data(), indent=4) + "\n", encoding="utf-8")
+            temp.write_text(json.dumps(data, indent=4) + "\n", encoding="utf-8")
             temp.replace(self.folder / f"{look}.json")
         except (OSError, pygame.error) as err:
             self._flash(f"Couldn't save it: {err}", RED)

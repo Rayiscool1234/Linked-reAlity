@@ -252,6 +252,16 @@ def copy_to_character(one, character):
     (target / "order.json").write_text(json.dumps(one.faces) + "\n", encoding="utf-8")
 
 
+def clear_character(character):
+    """(19f.1.5) The character's own faces go (their look's show again, if it has any)."""
+    folder = character.portraits_dir
+    if folder is None or not folder.is_dir():
+        return
+    for old in list(folder.glob("*.png")) + [folder / "order.json"]:
+        if old.is_file():
+            old.unlink()
+
+
 def from_character(character, name):
     faces = load_portraits(character.portraits_dir)
     if faces is None:

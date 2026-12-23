@@ -128,6 +128,11 @@ class AudioManager:
         else:
             self._fade_dir = -1
 
+    @property
+    def wanted(self):
+        """(19f.1.5) What was last asked to play (a name or a path), or None for silence."""
+        return self._wanted
+
     def stop_music(self):
         self._wanted = None
         self._next = None

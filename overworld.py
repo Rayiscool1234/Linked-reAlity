@@ -181,7 +181,7 @@ class RemotePlayer:
 
     def frame(self):
         form = self.form if self.form in self.sheet.forms else None   # (17c)
-        if self.action and self.sheet.has(self.action):
+        if self.action and self.sheet.has(self.action, form):   # (19f.1.5: a form's own poses too)
             return self.sheet.frame(self.action, self.facing, self.action_time, form)
         if self.walking:
             name = "run" if self.running and self.sheet.has("run", form) else "walk"
@@ -590,11 +590,11 @@ class Overworld:
         it lasts (0 for a looping one, or one the sheet doesn't have)."""
         if who in (None, "player"):
             p = self.player
-            if animation == "idle" or not p.sprite.has(animation):
+            if animation == "idle" or not p.sprite.has(animation, p.form):
                 p.action = None   # a look without that pose simply stands there
                 return 0
             p.action, p.action_time = animation, 0.0
-            return p.sprite.duration(animation) or 0
+            return p.sprite.duration(animation, p.form) or 0
         actor = self._actor(who)
         if actor is None:
             return 0
@@ -609,6 +609,8 @@ class Overworld:
         if form is not None and form not in self.player.sprite.forms:
             return False
         self.player.form = form
+        if self.player.action and self.player.action not in self.player.sprite.pose_names(form):
+            self.player.action = None   # (19f.1.5: a pose the new form hasn't got)
         return True
 
     def place(self, x, y, facing=None):

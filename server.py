@@ -850,7 +850,7 @@ class Server:
         portraits = character.get("portraits")
         if isinstance(portraits, dict) and isinstance(portraits.get("fp"), str) \
                 and _FINGERPRINT.fullmatch(portraits["fp"]) and isinstance(portraits.get("faces"), list):
-            faces = [f for f in portraits["faces"][:32] if isinstance(f, str) and _ID.fullmatch(f)]
+            faces = [f for f in portraits["faces"][:64] if isinstance(f, str) and _ID.fullmatch(f)]
             portraits = {"fp": portraits["fp"], "faces": faces} if faces else None
         else:
             portraits = None
