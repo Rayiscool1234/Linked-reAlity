@@ -40,17 +40,18 @@ NAMES = {"look": "Looks", "tileset": "Tilesets", "stamp": "Stamps", "room": "Roo
          "portraits": "Portraits", "pattern": "Patterns", "transition": "Transitions", "soul": "SOULs"}
 LABEL = ".linked-reality.json"
 DEFAULT_RULES = [
-    "Only share art you made yourself, or have permission to share.",
-    "No ripped sprites (pictures taken straight from DELTARUNE or other games). Fan art you drew yourself is fine.",
+    "Share what you made yourself, what you have permission to share, or someone else's work with credit (see 2).",
+    "Sprites taken from other games, like DELTARUNE, may be used and shared, but you must credit whoever made them, "
+    "and you claim no ownership over them.",
     "Nothing sexual, hateful or cruel.",
-    "Sharing something lets others use it and change it in Linked Reality, keeping the credit to you. "
-    "Nobody may sell it.",
+    "Sharing something lets others use it and change it in Linked Reality, keeping the credit to whoever "
+    "made it. Nobody may sell it.",
     "Deleting what you shared takes it out of the library; people who already got it keep their copy.",
     "This server keeps your player ID, the name you give and when you uploaded: no IP addresses.",
     "The server's owner can remove anything, and stop someone from uploading.",
 ]
 DEFAULTS = {"enabled": False, "folder": "library", "owners": [], "contact": "", "rules": DEFAULT_RULES,
-            "rules_version": 1, "max_total_mb": 2048, "max_item_kb": 1024, "max_items_per_player": 50,
+            "rules_version": 2, "max_total_mb": 2048, "max_item_kb": 1024, "max_items_per_player": 50,
             "uploads_per_day": 10, "hide_after_reports": 3, "blocked_words": [], "keep_removed_days": 30}
 PAGE = 12
 PIECE = 192 * 1024             # bytes of an item per message (base64 makes them about 256 KB)
@@ -77,6 +78,20 @@ class LibraryError(Exception):
 
 
 # --- Looking inside an item (the game uses these too) ---
+
+MAX_MADE_BY = 40           # (19f.3) letters in the name of whoever made it
+
+
+def credit(item, clean=lambda text: text, short=False):
+    """(19f.3) Whose something is, in words: "by Ray #a3f9", or "Art by Temmie, shared by Ray
+    #a3f9" when someone else made it. clean: the player's word filter."""
+    author = item["author"]
+    who = f"by {clean(author['name'])} #{author['code']}"
+    if not item.get("made_by"):
+        return who
+    made = f"{'Made' if item.get('kind') in ('voice', 'pattern', 'transition', 'soul') else 'Art'} by {clean(item['made_by'])}"
+    return made if short else f"{made}, shared {who}"
+
 
 def content_hash(blob):
     """What the item is, apart from its label: two exports of the same thing match."""
@@ -266,7 +281,7 @@ class Library:
                 "agreed": player.get("agreed") == self.rules_version, "owner": self.is_owner(key),
                 "stopped": bool(player.get("stopped")), "you": {"name": player.get("name", ""), "code": code_of(key)},
                 "limits": {"item_kb": self._max_item() // 1024, "items": self._max_items(), "per_day": self._per_day()},
-                "kinds": list(KINDS)}
+                "kinds": list(KINDS), "credit": True}   # (credit: 19f.3, "made_by")
 
     def _max_item(self):
         return int(self.settings.get("max_item_kb") or 1024) * 1024
@@ -295,6 +310,7 @@ class Library:
     def public(self, item, key=None):
         out = {k: item.get(k) for k in ("id", "kind", "name", "tags", "description", "made_with", "size", "downloads",
                                         "created", "updated", "version", "based_on")}
+        out["made_by"] = item.get("made_by") or ""   # (19f.3: whose work it is, when it isn't the uploader's)
         author = item["author"]
         out["author"] = {"name": self.players.get(author, {}).get("name") or item.get("author_name") or "someone",
                          "code": code_of(author), "owner": self.is_owner(author)}
@@ -322,7 +338,7 @@ class Library:
 
     def _words(self, item):
         author = self.players.get(item["author"], {}).get("name", "")
-        return " ".join([item["name"], item.get("description", ""), author] + list(item.get("tags", []))).lower()
+        return " ".join([item["name"], item.get("description", ""), author, item.get("made_by") or ""] + list(item.get("tags", []))).lower()
 
     def find(self, item_id):
         item = self.items.get(str(item_id))
@@ -383,8 +399,11 @@ class Library:
             raise LibraryError("Give it a name.")
         description = clean_text(offer.get("description"), MAX_DESCRIPTION)
         tags = clean_tags(offer.get("tags"))
+        made_by = clean_text(offer.get("made_by"), MAX_MADE_BY)   # (19f.3) "" : the uploader made it
+        if offer.get("made") is False and not made_by:
+            raise LibraryError("Say who made it: it's shown with what you share.")
         blocked = [w for w in self.settings.get("blocked_words") or [] if isinstance(w, str) and w.strip()]
-        text = " ".join([name, description] + tags).lower()
+        text = " ".join([name, description, made_by] + tags).lower()
         if any(w.lower() in text for w in blocked):
             raise LibraryError("The name, tags or description have a word this library doesn't allow.")
         size = offer.get("size")
@@ -424,6 +443,8 @@ class Library:
         if isinstance(based_on, dict):
             based_on = {"id": str(based_on.get("id", ""))[:12], "name": clean_text(based_on.get("name"), 30),
                         "code": str(based_on.get("code", ""))[:4]}
+            source = self.items.get(based_on["id"]) or {}
+            made_by = source.get("made_by") or made_by   # (19f.3: the credit stays with changed copies)
         else:
             based_on = None
         for token, pending in list(self.uploads.items()):
@@ -432,7 +453,7 @@ class Library:
         token = secrets.token_hex(8)
         self.uploads[token] = {"key": key, "kind": kind, "name": name, "description": description, "tags": tags,
                                "made_with": clean_text(offer.get("made_with"), 12), "size": size, "hash": digest,
-                               "replaces": replaces, "based_on": based_on, "preview": preview, "pieces": {},
+                               "replaces": replaces, "based_on": based_on, "made_by": made_by, "preview": preview, "pieces": {},
                                "count": -(-size // PIECE), "until": time.monotonic() + UPLOAD_LIFE}
         return token
 
@@ -466,7 +487,7 @@ class Library:
         old = self.items.get(str(pending["replaces"])) if pending["replaces"] else None
         item_id = old["id"] if old else self._new_id()
         item = dict(old or {"id": item_id, "author": key, "created": now, "downloads": 0, "version": 0, "reports": []})
-        item.update({k: pending[k] for k in ("kind", "name", "description", "tags", "made_with", "size", "hash")})
+        item.update({k: pending[k] for k in ("kind", "name", "description", "tags", "made_with", "size", "hash", "made_by")})
         item.update({"updated": now, "version": item.get("version", 0) + 1, "preview": pending["preview"] is not None,
                      "based_on": pending["based_on"] if not old else old.get("based_on")})
         _write_bytes(self.folder / "items" / f"{item_id}.zip", blob)

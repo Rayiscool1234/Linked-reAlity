@@ -1,5 +1,6 @@
 import json
 import shutil
+import sys
 import threading
 import zipfile
 from types import SimpleNamespace
@@ -52,8 +53,11 @@ from tradescreen import TradeScreen
 from charmenu import CharacterMenu
 from chatui import Chat
 from emotemenu import EmoteMenu, pose_names
+from travelmenu import TravelMenu
+from gamesplay import GamesPlay   # (19f.3)
 from events import ScriptReader
-from gamestate import GameState
+from gamestate import ConditionError, GameState, compile_condition
+import areas   # (19f.3) areas and travel doors
 from overworld import ZOOM as ROOM_ZOOM, Overworld
 from transitions import Run, make_stage   # (19b)
 import transitionlib   # (19c) Create > Transitions: the list, the maker and its preview
@@ -66,13 +70,14 @@ from netclient import LanFinder, NetClient
 from netproto import PROTOCOL, lan_address, normalize_code, parse_address
 from online import OnlineSession
 from masterfind import MasterFinder   # (19e fix 2)
+from updatenotice import UpdateNotice   # (19f.3)
 from rendezvous import InternetDialer, MasterQuery, master_address
 from rulesmenu import RulesScreen
 from paths import ASSETS_DIR, BUILTIN_WORLDS_DIR, FONTS_DIR, USER_DIR, USER_SPRITES_DIR, USER_VOICES_DIR, WORLDS_DIR
 from playersmenu import PlayersScreen
 from portraits import load_portraits
 from sharing import LIMITS as SHARE_LIMITS, ContentStore, Exchange, look_size, pack, size_text
-from saves import (Progress, SaveError, load_progress, play_time_text, progress_from_dict, time_ago,
+from saves import (Progress, SaveError, load_progress, play_time_text, progress_from_dict, read_json, time_ago,
                    write_progress)
 from server import Server
 from serverrules import load_rules, parse_rules, save_rules
@@ -266,6 +271,7 @@ class Game:
     edit_kind = "human"         # (19f.1) human or monster, and a monster's elements
     edit_elements = DEFAULT_ELEMENTS
     invite = None               # co-op: {"battle", "from"} someone near asked you to join
+    music_before = None         # (19f.3) what was playing before a game at a sign
     challenge = None            # 14c: {"id", "from", "name", "at"} someone challenged you
     challenge_shown = False
     duel_with = None            # the player whose challenge you're in (their id)
@@ -351,6 +357,12 @@ rules_screen = RulesScreen(panel, screen_center, font, small_font)   # a server'
 players_screen = PlayersScreen(panel, screen_center, font, small_font)   # Pause > Players; playersmenu.py
 emote_menu = EmoteMenu(panel, screen_center, font, small_font, on_pick=lambda name: play_pose(name),
                        on_form=lambda form: pick_form(form))  # E (17c: and forms)
+games_play = GamesPlay(panel, screen_center, font, small_font, WINDOW_SIZE, audio, SimpleNamespace(   # (19f.3)
+    session=lambda: game.session if not game.walk_test else None, overworld=lambda: game.overworld,
+    soul=lambda: soul_now(), flip=lambda: kind_now()[0] == "monster", won=lambda flag: won_game(flag),
+    close_menu=lambda: close_menu(), toast=lambda text: toast.show(text, NOTE_COLOR),
+    rejoin_music=lambda always=False: games_music(always)))   # games at signs; gamesplay.py
+travel_menu = TravelMenu(panel, screen_center, font, small_font)   # (19f.3) a travel door's list; travelmenu.py
 chat_settings_menu = Menu(panel, screen_center, min_size=(560, 0))   # Settings > Chat
 data_menu = Menu(panel, screen_center, min_size=(820, 0), spacing=10)   # (18a fix 1) Settings > Your data
 soul_menu = Menu(panel, screen_center, size=(900, None), spacing=10)   # (19a) the character's SOUL
@@ -416,7 +428,7 @@ import_where = ImportWhere(panel, screen_center, font, small_font)   # (17b) the
 world_name_menu = Menu(panel, screen_center, size=(860, None), spacing=12)   # (17b) Worlds > Duplicate
 submenus = [join_menu, download_menu, host_menu, settings_menu, pause_menu, worlds_menu, confirm_menu,
             pick_menu, edit_menu, gallery_menu, voice_menu, char_menu, rules_screen.menu,
-            portrait_menu, clash_menu, players_screen.menu, emote_menu.menu, chat_settings_menu,
+            portrait_menu, clash_menu, players_screen.menu, emote_menu.menu, travel_menu.menu, *games_play.menus, chat_settings_menu,
             spell_menu, attack_menu, data_menu, rename_menu, portrait_sets_menu, set_pick_menu,
             soul_menu, kind_menu] + pattern_screen.menus + [create_hub.menu] + enemy_screen.menus \
     + battle_list.menus + transition_list.menus + map_list.menus + room_list.menus + [live_menu] \
@@ -516,6 +528,9 @@ def volume_slider(label, key, release_sound=None, width=360):
 
 def go_back():
     """Back buttons and Escape: return to whatever menu this one was opened from."""
+    if travel_menu.visible:   # (19f.3)
+        travel_menu.cancel()
+        return
     if import_where.visible:   # (17b)
         import_where.cancel()
         return
@@ -698,6 +713,8 @@ def begin_world(world_id, character, online=None):
                               start=progress, sprite=look, name_font=small_font)
         overworld.on_battle = start_battle
         overworld.on_shop = start_shop   # (16d)
+        overworld.on_travel = start_travel   # (19f.3)
+        join_games(overworld)
         overworld.on_join = lambda other: ask_to_join(other.id, None)   # Z on someone "(in battle)"
         overworld.on_player = lambda other: offer_player(other)   # Z on someone else (14c; 16d: their shop)
     except WorldError as err:
@@ -1153,6 +1170,9 @@ def offer_to_challenge(player_id, name):
     if not session.rules.pvp or session.rules.battles == "off":
         toast.show("Battles between players are off on this server.")
         return True
+    if "friendly" in game.overworld.room.no_battles:   # (19f.3)
+        toast.show(areas.NO_BATTLES["friendly"])
+        return True
     other = version_mismatch(name, session.version_of(player_id))   # (16b.5)
     ask(f"Challenge {name} to a friendly battle?" + (f" {other}" if other else ""),
         on_yes=lambda: session.send_coop("challenge", to=player_id, me=my_fighter()), back_to=False)
@@ -1463,6 +1483,7 @@ def return_to_title(save=True):
     game.keeping = Keeping()
     game.shop_view = None
     stop_carrying()
+    games_play.reset()            # (19f.3)
     game.transition = None        # (19b: one playing just stops)
     game.battle_starting = False
     if save:
@@ -1918,6 +1939,20 @@ def update_rules_query():
         game.rules_query = None
 
 
+def people_choices(seen=None):
+    """(19f.3) [(player id, name)] who can act as a character: who's online, then who was here."""
+    out = {}
+    info = game.session.staff_info if game.session is not None and seen is None else None
+    if isinstance(info, dict):
+        for entry in (info.get("players") or []) + (info.get("known") or []):
+            if isinstance(entry, dict) and isinstance(entry.get("pid"), str):
+                out.setdefault(entry["pid"], clean_text(str(entry.get("name") or "?"), 20))
+    for pid, entry in sorted((seen or {}).items(), key=lambda i: -i[1].get("at", 0) if isinstance(i[1], dict) else 0)[:60]:
+        if isinstance(entry, dict):
+            out.setdefault(pid, clean_text(str(entry.get("name") or "?"), 20))
+    return list(out.items())
+
+
 def open_rules(mode, rules, world, title, back_to=None, **options):
     """Show the Rules screen (rulesmenu.py); Back returns to the menu `back_to`."""
     close_menu()
@@ -1937,7 +1972,7 @@ def show_pick_rules():
             use_pick_rules(game.pick_rules)
             open_menu(pick_menu)
         open_rules("edit", game.server.rules, world, f"Rules of {name}", editable=game.server.rules.editing,
-                   on_save=save)
+                   on_save=save, players=people_choices(dict(game.server.mod.seen)))
         rules_screen.callbacks["on_back"] = back
     else:
         open_rules("view", game.pick_rules, world, f"Rules of {name}", back_to=pick_menu)
@@ -1980,8 +2015,12 @@ def edit_host_rules():
         except OSError as err:
             return f"Couldn't save the rules: {err}"
         return None
+    try:
+        seen = read_json(path.with_name("seen.json"), 1024 * 1024)
+    except (OSError, ValueError):
+        seen = {}
     open_rules("edit", rules, world, "Rules", back_to=host_menu, note=note,
-               editable=rules.editing, on_save=save)
+               editable=rules.editing, on_save=save, players=people_choices(seen if isinstance(seen, dict) else {}))
 
 
 def show_session_rules():
@@ -1991,8 +2030,10 @@ def show_session_rules():
     if game.server is not None:
         open_rules("edit", game.server.rules, world, f"Rules of {name}", back_to=pause_menu,
                    editable=game.server.rules.editing, on_save=game.server.update_rules,
+                   players=people_choices(dict(game.server.mod.seen)),   # (19f.3)
                    live="Saved. Everyone online gets the new rules now.")
     elif session.can("rules"):   # an admin (moderation.py)
+        session.send_mod("list")   # (19f.3: who can act as a character)
         open_rules("edit", session.rules, world, f"Rules of {name}", back_to=pause_menu,
                    editable=session.rules.editing, on_save=session.send_rules,
                    versions=session.server_has("versions"),   # (16b.5: an older server has no such rule)
@@ -2002,6 +2043,7 @@ def show_session_rules():
                    share=session.server_has("world_download"),   # (17a: nor sharing the world)
                    magic=session.server_has("abilities"),   # (19f.1: nor turning abilities off)
                    built=session.server_has("built_abilities"),   # (19f.2: nor limits for built ones)
+                   people=session.server_has("rp"), players=people_choices(),   # (19f.3)
                    live="Sent. Everyone online gets the new rules once the server has them.")
     else:
         open_rules("view", session.rules, world, f"Rules of {name}", back_to=pause_menu)
@@ -3627,6 +3669,27 @@ WHY_NOT_FOUND = {"internet": "is the internet on?",   # (19e fix 3)
                  "file": "GitHub didn't have its address: try again in a bit"}
 
 
+# (19f.3) A newer version: asked for once, when the game starts (updatenotice.py). Only for
+# downloaded copies: one run from the code is updated with Git
+update_notice = UpdateNotice()
+if getattr(sys, "frozen", False):
+    update_notice.start()
+
+
+def open_update_page():
+    if not desktop.open_page(update_notice.url):
+        toast.show(f"Couldn't open the browser. The page is {update_notice.url}", ERROR_COLOR)
+
+
+def update_update_notice():
+    """Every frame: the title screen's line and button, once there's a newer version."""
+    if update_notice.poll():
+        button = Button(f"Version {shown_version(update_notice.version)} is out! Get it", small_font, (0, 0),
+                        open_update_page, text_color=(200, 70, 10), hover_color=(90, 40, 160))   # (the title is white there)
+        button.set_center((WINDOW_SIZE[0] - 4 - button.rect.width // 2, WINDOW_SIZE[1] - 54))
+        main_buttons.append(button)
+
+
 def own_master():
     """Is it an address you typed? (My own with nothing typed counts as Automatic.)"""
     return settings["master_mode"] == "own" and bool(settings["master_server"].strip())
@@ -4075,7 +4138,8 @@ def library_got(path, item, server):
             got_done("portraits", one.folder, item, server, f"the portrait set {name}: it's in Create > Portraits.")
         elif kind == "soul":   # (19f.2) your own copy; who made it first stays with it
             author = item["author"]
-            one = soullib.install_soul(path, credit="" if item.get("mine") else f"{author['name']} #{author['code']}")
+            whose = item.get("made_by") or f"{author['name']} #{author['code']}"   # (19f.3: whoever made it)
+            one = soullib.install_soul(path, credit="" if item.get("mine") and not item.get("made_by") else whose)
             got_done("soul", one.id, item, server, f"the SOUL {one.name}: it's in Create > SOULs, and any character's "
                                                    "SOUL page can use it.")
         elif kind == "stamp":
@@ -5370,6 +5434,8 @@ def walk_room(layer, party, start):
     overworld.report = lambda msg: toast.show(msg, ERROR_COLOR)
     overworld.on_battle = start_battle
     overworld.on_shop = start_shop   # (16d: shops work too; nothing is kept)
+    overworld.on_travel = start_travel   # (19f.3)
+    overworld.on_game = lambda sign: toast.show("Signs start games in the game itself, not in Walk around.", NOTE_COLOR)
     close_menu()
     game.walk_test = True
     if live is not None:   # (16c.5: online, the real overworld and character wait; the server sees nothing)
@@ -5565,6 +5631,81 @@ def end_shop():
         overworld.save_wanted = not game.walk_test   # (what you bought is saved soon)
     if done is not None:
         done()
+
+
+# --- Travel doors (19f.3; areas.py, travelmenu.py) ---
+
+def travel_entries():
+    """What a travel door lists where you are now."""
+    overworld = game.overworld
+    world, state = overworld.world, overworld.state
+
+    def check(condition):
+        try:
+            return state.check(compile_condition(condition))
+        except ConditionError:
+            return False
+    online = game.session is not None and not game.walk_test
+    return areas.entries(world.atlas(), state, overworld.room.id, world.info.travel,
+                         [p.get("room") for p in game.session.roster] if online else None, check)
+
+
+def start_travel(done):
+    """A travel door's list; done() once you've arrived somewhere, or stayed."""
+    overworld = game.overworld
+    if game.session is not None and not game.walk_test and not game.session.rules.travel:
+        toast.show("Travel doors are off on this server.", NOTE_COLOR)
+        done()
+        return
+
+    def arrived():
+        p = overworld.player
+        if overworld._stuck(p.x, p.y):   # (something was built right in front of that door)
+            overworld.unstick()
+        done()
+    close_menu()
+    travel_menu.open(travel_entries(), lambda entry: overworld.warp(entry.room, entry.spawn, arrived), done)
+
+
+# --- Games at signs (19f.3; gamesplay.py, and the server's games.py) ---
+
+def join_games(overworld):
+    games_play.reset()
+    overworld.on_game, overworld.on_seat = games_play.open_sign, games_play.use_seat
+    overworld.on_spot = lambda _spot: games_play.game == "hide"
+
+
+def won_game(flag):
+    """You won one: its flag is set, for stories, and saved."""
+    overworld = real_overworld()
+    overworld.state.set(flag, True)
+    overworld.save_wanted = not game.walk_test
+
+
+def games_music(always=False):
+    """The room's music again (musical chairs stops it). always: something has to play."""
+    overworld = game.overworld
+    music = overworld.world.music_for(overworld.room)
+    if music is None:
+        music = game.music_before
+    if music:
+        audio.play_music(music)
+    elif always:
+        audio.play_music("menu")
+    else:
+        audio.stop_music()
+
+
+def handle_games():
+    """What the server says about games (its {"t": "game"} messages)."""
+    for message in game.session.take_games():
+        if game.walk_test or game.state != "overworld":
+            continue
+        if message.get("do") == "begin":
+            game.music_before = audio.wanted
+            if game.overworld.runner is not None:
+                game.overworld.stop_scripts()
+        games_play.message(message)
 
 
 def real_overworld():
@@ -6137,7 +6278,7 @@ def start_carrying(room_id, thing):
     """F > Move: it follows you; Z puts it down in front of you, X or Escape doesn't."""
     close_menu()
     ow = game.overworld
-    sprite = thing.get("sprite") or {"person": "player", "chest": placelib.CHEST_LOOK}.get(thing["kind"])
+    sprite = thing.get("sprite") or {"person": "player", "chest": placelib.CHEST_LOOK, "travel": placelib.TRAVEL_LOOK}.get(thing["kind"])
     sheet = ow.world.sheet(sprite)[0] if sprite else None
     if thing["kind"] in placelib.RECT_KINDS:
         size = (thing["w"], thing["h"])
@@ -6402,6 +6543,9 @@ def handle_overworld_event(evt):
     if chat.handle_event(evt, can_open=TextField.focused is None and not rules_screen.visible):
         return
 
+    if games_play.contest is not None and not any_submenu_open():   # (19f.3: the dodge contest has its own screen)
+        games_play.contest_event(evt)
+        return
     if evt.type == pygame.KEYDOWN and evt.key == pygame.K_ESCAPE:
         if any_submenu_open():
             go_back()
@@ -6428,6 +6572,8 @@ def handle_overworld_event(evt):
 
     if evt.type == pygame.KEYDOWN and emote_menu.visible and emote_menu.handle_key(evt.key):
         return
+    if evt.type == pygame.KEYDOWN and travel_menu.visible and travel_menu.handle_key(evt.key):   # (19f.3)
+        return
     if (evt.type == pygame.KEYDOWN and evt.key == pygame.K_e
             and not any_submenu_open() and not game.overworld.busy):
         open_poses()
@@ -6441,6 +6587,8 @@ def handle_overworld_event(evt):
 
     if any_submenu_open():
         send_to_open_menu(evt)
+    elif not game.overworld.busy and games_play.event(evt):   # (19f.3: musical chairs, hide and seek)
+        return
     else:
         game.overworld.handle_event(evt)  # talking, and the text box's keys
 
@@ -6513,9 +6661,12 @@ while running:
     screen.fill("black")
 
     rules_screen.tick(dt)
+    if rules_screen.visible and rules_screen.mode == "edit" and game.session is not None and game.server is None:
+        rules_screen.set_players(people_choices())   # (19f.3: the staff list came, or someone joined)
     pause_rules_button.enabled = pause_players_button.enabled = game.session is not None
     show_join_code()   # (19e fix 2)
     update_master()
+    update_update_notice()   # (19f.3)
     pause_edit_button.enabled = live_can_edit()
     players_screen.tick()
     if game.state in ("overworld", "battle", "liveedit", "shop", "liveshop") and game.session is not None:
@@ -6524,6 +6675,7 @@ while running:
         if game.session is not None:
             handle_shop_events()   # (16d)
             handle_trade_events()  # (16e)
+            handle_games()         # (19f.3)
         for message in game.session.take_chat():
             chat.receive(message)
         for message in game.session.take_coop():
@@ -6576,9 +6728,18 @@ while running:
     chat.form = game.overworld.player.form if game.overworld is not None else None   # (19f.1.5: its faces)
     chat.update(dt)
     watch_screen_change()   # (19d fix 1: a quick fade from the screen before)
-    if game.state == "overworld":
+    if game.state == "overworld" and games_play.contest is not None:   # (19f.3)
+        game.play_time += dt
+        game.overworld.animate_others(dt)
+        games_play.contest_update(dt, NoKeys() if chat.typing or any_submenu_open() else pygame.key.get_pressed())
+        if games_play.contest is not None:
+            games_play.contest_draw(screen)
+        draw_menus(mouse_pos)
+        chat.draw_ui(screen)
+    elif game.state == "overworld":
         paused = any_submenu_open()
         game.play_time += dt
+        games_play.update(dt)
         if not paused:
             game.overworld.update(dt, NoKeys() if chat.typing or shop_setup.visible or trade_screen.visible
                                   else pygame.key.get_pressed())   # (16d, 16e: you stand still)
@@ -6588,6 +6749,7 @@ while running:
             game.overworld.animate_others(dt)   # other players keep walking
         game.overworld.draw(screen)
         chat.draw_world(screen, game.overworld)   # speech bubbles and "*" boxes
+        games_play.draw(screen)   # (19f.3)
         if shop_setup.visible:   # (16d: /shop's screen, over the world, which goes on)
             shop_setup.update(dt)
             shop_setup.draw(screen)

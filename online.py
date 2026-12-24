@@ -85,6 +85,7 @@ class OnlineSession:
         self.editing = {}     # (16c.5) room id -> the name of who's editing it
         self.live_events = [] # (16c.5) for the game: answers, /place, /unstuck, taken, history
         self.shop_events = [] # (16d) player shops: for the game (playershop.py; the server's is playershops.py)
+        self.game_events = []    # (19f.3) games at signs: for gamesplay.py (the server's is games.py)
         self.trade_events = []   # (16e) trades: for the game (tradescreen.py; the server's is trades.py)
         world = overworld.world
         world.live = self.live
@@ -198,12 +199,16 @@ class OnlineSession:
                 other.shop = message.get("shop") is True          # (16d)
                 other.shopping = message.get("shopping") is True
                 other.trading = message.get("trading") is True    # (16e)
+                other.apply_game(message)   # (19f.3)
+                ow.dress(other)
         elif kind == "live":
             self._on_live(message)
         elif kind == "shop":
             self.shop_events.append(message)
         elif kind == "trade":   # (16e)
             self.trade_events.append(message)
+        elif kind == "game":   # (19f.3) games at signs (gamesplay.py)
+            self.game_events.append(message)
         elif kind == "moves":
             for data in _list(message.get("players")):
                 if isinstance(data, dict):
@@ -215,6 +220,7 @@ class OnlineSession:
                 self.sent = None
         elif kind == "roster":
             self.roster = [p for p in _list(message.get("players")) if isinstance(p, dict)]
+            ow.gone = {k for k in _list(message.get("gone")) if isinstance(k, str)}   # (19f.3: stepped aside)
         elif kind == "rules":
             self.rules, _problems = parse_rules(message.get("rules"), ow.world)
             self.version = message.get("version")
@@ -403,6 +409,14 @@ class OnlineSession:
 
     def take_trade(self):
         events, self.trade_events = self.trade_events, []
+        return events
+
+    def send_game(self, action, **fields):
+        """(19f.3) Tell the server something about a game at a sign (games.py lists the actions)."""
+        self.client.send(dict(fields, t="game", do=action))
+
+    def take_games(self):
+        events, self.game_events = self.game_events, []
         return events
 
     @property

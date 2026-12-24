@@ -8,7 +8,10 @@ Tiled map is never written to.
     "format": 1,
     "things": [ ... ],                 what's placed, below
     "room": {"music": "town",          optional: the room's music ("" for silence; left
-             "enter": TALK},           out: the map's own) and what happens on entering it
+             "enter": TALK,            out: the map's own), what happens on entering it, and
+             "area": "Field",          (19f.3) the area it's in, for travel doors (areas.py)
+             "battles": {"enemies": false}},   (19f.3) battles that can't start in it: "enemies"
+                                       (they aren't there), "friendly", "story"
     "tiled": {"12": {"hidden": true},  changes to things made in Tiled, by their object id:
               "14": {"x": 120, "y": 80, "sprite": "pip", "talk": {...}}}
                                        hidden, moved (the Tiled x and y), another look, other words
@@ -46,6 +49,17 @@ editor's list call it.
                 room: "effect": "sparkles", "dust" or "smoke", at its x, y; "layer": "under"
                 the players or "over" them (the default). Up to 16 a room. Tiled can make
                 them too: a point object of class "effect" with the same properties
+    travel      (19f.3) a travel door (areas.py): Z lists the world's areas that have one, and
+                takes you to the one you pick. "sprite" (default "travel_door", the game's);
+                "locked" and "lock_text" as a door's. You come out in front of it. Copies
+                older than 19f.3 leave it out
+    game        (19f.3) a sign where a game is started and joined (games.py): "game": "dodge",
+                "chairs" or "hide"; "sprite" (default "game_sign"); "flag": what winning sets
+                (left out: won_<game>); "patterns": attacks of the world's a dodge contest
+                mixes in. Musical chairs uses the room's seats, hide and seek the sign's area
+    seat        (19f.3) something to sit on (Z): "sprite" (default "stool"), "facing"
+    spot        (19f.3) a place to hide in during hide and seek (Z gets in and out): "sprite"
+                (default "bush")
 
 (19d fix 1) A person, sign, chest, door, enemy or shopkeeper shows a bobbing Z over it when
 you're close; "hint": false hides it (a secret). In Tiled, a "hint" property set to false.
@@ -83,16 +97,19 @@ import time
 from dataclasses import dataclass, field
 
 import worldfiles as wf
+from areas import GAMES, TRAVEL_CLASS, battles_off, clean_area, clean_battles, ref, spawn_name, with_battles
 from events import ScriptReader
 from tiled import MapObject, ObjectLayer
 
 FORMAT = 1
 WORLD_FORMAT = 2                 # the manifest's format_version once a world has placed things
-KINDS = ("person", "sign", "chest", "door", "spawn", "trigger", "enemy", "wall", "decoration", "shop", "effect")
-HINT_KINDS = ("person", "sign", "chest", "door", "enemy", "shop")   # (19d fix 1) Z can be pressed on them
+KINDS = ("person", "sign", "chest", "door", "spawn", "trigger", "enemy", "wall", "decoration", "shop", "effect",
+         "travel", "game", "seat", "spot")   # (19f.3)
+HINT_KINDS = ("person", "sign", "chest", "door", "enemy", "shop", "travel", "game")   # (19d fix 1) Z can be pressed on them
 KIND_NAMES = {"person": "Person", "sign": "Sign", "chest": "Chest", "door": "Door", "spawn": "Spawn point",
               "trigger": "Trigger", "enemy": "Enemy", "wall": "Wall", "decoration": "Decoration", "shop": "Shop",
-              "effect": "Visual effect"}   # (19d: effect; not a talk's effects)
+              "effect": "Visual effect",   # (19d: effect; not a talk's effects)
+              "travel": "Travel door", "game": "Game sign", "seat": "Seat", "spot": "Hiding spot"}
 ROOM_EFFECTS = ("sparkles", "dust", "smoke")   # (19d) effects.EFFECTS (the server reads these files too)
 MAX_ROOM_EFFECTS = 16
 RECT_KINDS = ("door", "trigger", "wall")
@@ -117,6 +134,10 @@ MAX_MONEY = 999_999
 MAX_AGAIN = 24 * 60              # minutes
 LOCKED = "* It's locked."
 CHEST_LOOK = "chest"             # Assets/Objects/chest (a placeholder, like the voices)
+TRAVEL_LOOK = "travel_door"      # (19f.3) Assets/Objects/travel_door
+GAME_LOOKS = {"game": "game_sign", "seat": "stool", "spot": "bush"}   # (19f.3) in Assets/Objects too
+GAME_NAMES = {"dodge": "Dodge contest", "chairs": "Musical chairs", "hide": "Hide and seek"}
+MAX_PICKS = 8                    # a dodge contest's attacks of the world's own
 SIGN_BOX = (16, 16)
 POINT_BOX = (14, 8)
 MAX_NAME_ID = 64
@@ -181,6 +202,11 @@ def check_layer(raw, where="placed"):
             talk = _check_talk(room["enter"], f"{where}: on entering", problems)
             if talk:
                 layer["room"]["enter"] = talk
+        if "area" in room:   # (19f.3; "" takes a map's own area away)
+            layer["room"]["area"] = clean_area(room["area"])
+        battles = clean_battles(room.get("battles"))   # (19f.3)
+        if battles:
+            layer["room"]["battles"] = battles
     tiled = raw.get("tiled", {})
     if isinstance(tiled, dict):
         for key, change in list(tiled.items())[:MAX_THINGS]:
@@ -238,7 +264,15 @@ def _check_thing(raw, where, problems):
         thing["by_name"] = " ".join(by_name.split())[:MAX_NAME] if isinstance(by_name, str) else "?"
         if isinstance(raw.get("at"), (int, float)) and not isinstance(raw.get("at"), bool):
             thing["at"] = int(raw["at"])
-    if kind in ("person", "enemy", "spawn", "shop"):
+    if kind == "game":   # (19f.3)
+        thing["game"] = raw.get("game") if raw.get("game") in GAMES else "dodge"
+        if isinstance(raw.get("flag"), str) and _ID.fullmatch(raw["flag"]):
+            thing["flag"] = raw["flag"]
+        if isinstance(raw.get("patterns"), list) and thing["game"] == "dodge":
+            picks = [p for p in raw["patterns"] if isinstance(p, str) and _ID.fullmatch(p)][:MAX_PICKS]
+            if picks:
+                thing["patterns"] = picks
+    if kind in ("person", "enemy", "spawn", "shop", "seat"):
         thing["facing"] = raw.get("facing") if raw.get("facing") in FACINGS else "down"
     if kind in ("person", "decoration", "shop") and isinstance(raw.get("solid"), bool):
         thing["solid"] = raw["solid"]
@@ -290,6 +324,11 @@ def _check_thing(raw, where, problems):
                 text = raw.get("lock_text")
                 if isinstance(text, str) and text.strip():
                     thing["lock_text"] = text.strip()[:MAX_TEXT]
+    if kind == "travel" and isinstance(raw.get("locked"), str) and _ID.fullmatch(raw["locked"]):   # (19f.3)
+        thing["locked"] = raw["locked"]
+        text = raw.get("lock_text")
+        if isinstance(text, str) and text.strip():
+            thing["lock_text"] = text.strip()[:MAX_TEXT]
     if kind == "spawn" and "name" not in thing:
         thing["name"] = thing["id"]
     if kind == "spawn" and not _ID.fullmatch(thing["name"]):
@@ -999,6 +1038,11 @@ def apply(world, room_id, tmap, layer, source="placed", clean=None):
         name = talk_for("enter", room["enter"], "entering the room")
         if name:
             tmap.properties["on_enter"] = name
+    if "area" in room:   # (19f.3)
+        tmap.properties["area"] = room["area"]
+    if room.get("battles"):
+        tmap.properties["no_battles"] = " ".join(sorted(with_battles(battles_off(tmap.properties.get("no_battles")),
+                                                                     room["battles"])))
 
     objects = []
     first = _NEXT_OBJECT_ID if source == "placed" else _NEXT_OBJECT_ID * 2
@@ -1119,6 +1163,22 @@ def _objects(world, room_id, thing, object_id, talk_for, problems, label, where,
         world.dialogue().scripts[script] = ScriptReader(problems).steps(steps, f"{where}: {label}")[0]
         props["dialogue"] = script
         return feet(object_id, props)
+    if kind == "travel":   # (19f.3; worlds.Room adds its script and the spot you come out at)
+        sprite = thing.get("sprite") or TRAVEL_LOOK
+        _sheet, box = _look_box(world, sprite, problems, where, label)
+        props.update(sprite=sprite, solid=True, travel_spawn=spawn_name(thing["id"], source))
+        for key in ("locked", "lock_text"):
+            if thing.get(key):
+                props[key] = thing[key]
+        return [_feet_object(object_id, name, TRAVEL_CLASS, x, y, box, props, source)]
+    if kind in GAME_LOOKS:   # (19f.3; worlds.Room adds what Z does)
+        sprite = thing.get("sprite") or GAME_LOOKS[kind]
+        _sheet, box = _look_box(world, sprite, problems, where, label)
+        props.update(sprite=sprite, solid=True, ref=ref(thing["id"], source))
+        for key in ("game", "facing"):
+            if key in thing:
+                props[key] = thing[key]
+        return [_feet_object(object_id, name, f"game_{kind}" if kind != "game" else "game_sign", x, y, box, props, source)]
     if kind == "decoration":
         sprite = thing.get("sprite")
         if not sprite:
@@ -1273,4 +1333,8 @@ def new_thing(kind, layer, x, y, tile=16):
         thing.update(sprite="player", facing="down")
     elif kind == "effect":   # (19d)
         thing["effect"] = "sparkles"
+    elif kind == "game":   # (19f.3)
+        thing["game"] = "dodge"
+    elif kind == "seat":
+        thing["facing"] = "down"
     return thing

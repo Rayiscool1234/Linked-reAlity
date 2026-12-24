@@ -53,6 +53,7 @@ REPORTS_PER_MINUTE = 3
 KICK_CONFIRM = 30.0       # seconds to repeat a kick without a reason
 MAX_SEEN = 5000
 MAX_LOG_BYTES = 2 * 1024 * 1024
+SHOWN_KNOWN = 60         # (19f.3) the last players who were here, for the People tab
 SHOWN_LOG = 100           # admin log lines staff are sent
 SHOWN_REPORTS = 30
 _PID = re.compile(r"[0-9a-f]{24}")
@@ -326,6 +327,8 @@ class Moderation:
                             "afk": p.afk, "muted": None if mute is None else (mute["until"] or "lifted"),
                             "placed": self._placed(p.player_id)})
         info = {"t": "staff_info", "role": role, "can": self.permissions(player), "players": players,
+                "known": [{"pid": pid, "name": e["name"]} for pid, e in   # (19f.3: who can act as a character)
+                          sorted(self.seen.items(), key=lambda i: -i[1]["at"])[:SHOWN_KNOWN]],
                 "log": [dict(e, text=describe(e)) for e in reversed(self._tail("adminlog.jsonl", SHOWN_LOG))]}
         if self.can(player, "reports"):
             info["reports"] = list(reversed(self._tail("reports.jsonl", SHOWN_REPORTS)))

@@ -1,0 +1,22 @@
+{
+    "name": "Bush",
+    "frame_size": [
+        24,
+        16
+    ],
+    "hitbox": [
+        20,
+        8
+    ],
+    "animations": {
+        "idle": {
+            "frames": [
+                [
+                    0,
+                    0
+                ]
+            ],
+            "fps": 3
+        }
+    }
+}

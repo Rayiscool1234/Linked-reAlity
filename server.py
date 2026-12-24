@@ -78,13 +78,16 @@ os.environ.setdefault("PYGAME_HIDE_SUPPORT_PROMPT", "1")   # no pygame greeting 
 import identity
 import soulstates   # (19a)
 from abilities import clean_elements, clean_kind   # (19f.1)
+import areas   # (19f.3)
 import builtabilities   # (19f.2)
+import people   # (19f.3)
 from battlerelay import BattleRelay
 from chat import ChatService
 from moderation import Moderation
 from assets import LOOK, PORTRAITS, VOICE, Checker, list_looks, list_voices, world_assets
 from characters import MAX_BIO, MAX_NAME, clean_text
 from gamestate import GameState
+from games import Games   # (19f.3)
 from liveplace import LiveRooms
 from playershops import PlayerShops
 from trades import Trades
@@ -138,6 +141,7 @@ class RoomInfo:
 
 class Player:
     def __init__(self, server, conn):
+        self.server = server
         self.id = server.next_id()
         self.conn = conn
         self.outgoing = Outgoing(conn.send)   # (17c fix 1) content going to them in parts
@@ -185,6 +189,7 @@ class Player:
         self.version = None        # their game's version, as their hello said (16b.5)
         self.soul = "red"          # (19a) their SOUL colour (kept by the server when its rules lock it)
         self.built = None          # (19f.2) the ability built for their SOUL (kept with its colour when locked)
+        self.spot = self.disguise = None   # (19f.3) hide and seek: the hiding spot they're in, or what they look like
         self.kind = None           # (19f.1) {"kind", "elements"}: what their character is (likewise)
 
     def snapshot(self):
@@ -193,7 +198,7 @@ class Player:
                 "facing": self.facing, "walking": self.walking, "running": self.running,
                 "action": self.action, "form": self.form, "battle": self.battle, "editing": self.editing is not None,
                 "shop": self.shop is not None, "shopping": self.shopping is not None,
-                "trading": self.trading is not None}
+                "trading": self.trading is not None, **self.server.games.show(self)}
 
     def motion(self):
         return {"id": self.id, "x": self.x, "y": self.y, "facing": self.facing,
@@ -213,6 +218,7 @@ class Server:
         self.share = WorldShare(self)
         self.share.list_files(files)
         self.rooms = {}
+        self._atlas = None   # (19f.3)
         self.npcs = {}   # (19e) room id -> {character name: [x, y, facing]}: where cutscenes left them
         for room_id in self.world.room_ids():
             try:
@@ -276,6 +282,7 @@ class Server:
         self.live = LiveRooms(self, self.data_dir)   # (16c.5) things placed while it runs
         self.shops = PlayerShops(self)   # (16d) players' own shops (/shop)
         self.trades = Trades(self)       # (16e) trades between two players (/trade)
+        self.games = Games(self, self.data_dir)   # (19f.3) games at signs
 
     # --- Starting and stopping ---
 
@@ -418,6 +425,7 @@ class Server:
             self._send_moves()
             self.shops.tick()   # (16d: sales nobody answered are called off)
             self.trades.tick()  # (16e: likewise trade requests and swaps)
+            self.games.tick()   # (19f.3)
             self.public_info = self.info()
             if self.router is not None and self.router.due():
                 threading.Thread(target=self.router.renew, name="upnp", daemon=True).start()
@@ -556,6 +564,7 @@ class Server:
         if player.status == "joined":
             self.shops.leaving(player, game=True)   # (16d: their shop closes; a customer leaves it)
             self.trades.leaving(player, game=True)  # (16e: their trade or request ends)
+            self.games.leaving(player)              # (19f.3: nor are they in a game any more)
             self._leave_room(player)
             self.log(f"[server] {player.name} left" + (f" ({reason})" if reason else ""))
             self._send_roster()
@@ -653,6 +662,7 @@ class Server:
         if self.link is not None:
             self.link.rules_changed()
         self.log(f"[server] the rules changed ({len(rules.rules)} written rules)")
+        self._send_roster()   # (19f.3: who steps aside)
         for player in [p for p in self.players.values() if p.status == "joined"]:
             status, reasons, wear = self._judge(player.own)
             if status == "blocked":
@@ -1037,10 +1047,11 @@ class Server:
         player.walking = player.running = False
         player.action = None
         player.moved_at = time.monotonic()
-        others = [p for p in self._in_room(room_id) if p is not player]
+        self.games.entered(player)   # (19f.3: a game at a sign isn't played everywhere)
+        others = [p for p in self._in_room(room_id) if p is not player and p.spot is None]   # (hiding: not told)
         player.conn.send({"t": "room", "room": room_id, "players": [p.snapshot() for p in others],
                           "npcs": self.npcs.get(room_id, {})})   # (19e: characters others' cutscenes moved)
-        for other in others:
+        for other in [p for p in self._in_room(room_id) if p is not player]:
             other.conn.send({"t": "appear", "player": player.snapshot()})
         self._send_roster()
 
@@ -1145,7 +1156,7 @@ class Server:
         (16d) (shop), (shopping), (16e) (trading)."""
         message = {"t": "status", "id": player.id, "battle": player.battle, "editing": player.editing is not None,
                    "shop": player.shop is not None, "shopping": player.shopping is not None,
-                   "trading": player.trading is not None}
+                   "trading": player.trading is not None, **self.games.show(player)}
         for other in self._in_room(player.room) if player.room else []:
             if other is not player:
                 other.conn.send(message)
@@ -1171,6 +1182,22 @@ class Server:
         """(16e) Trades between two players (trades.py)."""
         if player.agreed:
             self.trades.on_message(player, message)
+
+    def _on_game(self, player, message):
+        """(19f.3) Games at a sign: the dodge contest, musical chairs, hide and seek (games.py)."""
+        if player.agreed and player.room is not None:
+            self.games.on_message(player, message)
+
+    def hide_player(self, player):
+        """(19f.3) They're in a hiding spot: the others in the room don't see them any more."""
+        for other in self._in_room(player.room) if player.room else []:
+            if other is not player:
+                other.conn.send({"t": "vanish", "id": player.id})
+
+    def show_player(self, player):
+        for other in self._in_room(player.room) if player.room else []:
+            if other is not player:
+                other.conn.send({"t": "appear", "player": player.snapshot()})
 
     def _on_set_rules(self, player, message):
         """An admin changed the rules on the Rules screen."""
@@ -1212,7 +1239,7 @@ class Server:
     def _send_moves(self):
         rooms = {}
         for player in self.players.values():
-            if player.dirty and player.room is not None:
+            if player.dirty and player.room is not None and player.spot is None:
                 rooms.setdefault(player.room, []).append(player)
                 player.dirty = False
         for room_id, movers in rooms.items():
@@ -1221,15 +1248,25 @@ class Server:
                 if moves:
                     viewer.conn.send({"t": "moves", "players": moves})
 
+    def atlas(self):
+        """(19f.3) The world's areas, and which rooms have no battles (areas.py), with the
+        server's live layers; read again after one changes."""
+        if self._atlas is None:
+            self._atlas = areas.read(self.world.root, self.live.rooms)
+        return self._atlas
+
     def _roster(self):
-        return [{"id": p.id, "name": p.name, "room": p.room, "role": self.mod.role(p), "afk": p.afk,
+        # (19f.3: nobody's told which room a hider is in while hide and seek goes on)
+        return [{"id": p.id, "name": p.name, "room": None if self.games.hiding(p) else p.room, "role": self.mod.role(p), "afk": p.afk,
                  "version": p.version} for p in self.players.values() if p.status == "joined"]
 
     def send_roster(self):
         self._send_roster()
 
     def _send_roster(self):
-        roster = {"t": "roster", "players": self._roster()}
+        roster = {"t": "roster", "players": self._roster(),
+                  "gone": people.gone(self.rules.people, [p.player_id for p in self.players.values()   # (19f.3)
+                                                          if p.status == "joined"])}
         for player in self.players.values():
             if player.status == "joined":
                 player.conn.send(roster)

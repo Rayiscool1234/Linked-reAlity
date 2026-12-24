@@ -8,7 +8,7 @@
 <p align="center">
   <img alt="Python 3.13" src="https://img.shields.io/badge/python-3.13-3776AB?logo=python&logoColor=white">
   <img alt="pygame 2.6" src="https://img.shields.io/badge/pygame-2.6-2E8B57">
-  <img alt="Progress: step 19e of 20" src="https://img.shields.io/badge/progress-step%2019e%20of%2020-FFD700">
+  <img alt="Progress: step 19f of 20" src="https://img.shields.io/badge/progress-step%2019f%20of%2020-FFD700">
   <img alt="Status: in development" src="https://img.shields.io/badge/status-in%20development-orange">
 </p>
 
@@ -50,6 +50,8 @@ from other people are safe to play.
 | 🎨 **Pattern editor** | Make bullet patterns in the game: a timeline, a live preview, test them with your own heart, fairness warnings; use them as your own attacks |
 | 👾 **Enemy and battle editors** | Make a world's enemies (**Create > Enemies**): stats, looks (import a sprite sheet), attacks, words, ACTs with effects, item drops, sounds and music, balance warnings. Put them in battles (**Create > Battles**) with allies, a background, music and their own rules. Fight either straight away. A battle with no music of its own (nor its enemies) plays the game's battle music, or the world's own `music/battle` (19e fix 1) |
 | 🏠 **Room editor** | Fill a world's rooms in the game (**Create > Maps**, then a map's rooms): people with pages, choices and effects, signs, chests, doors (locked ones too), spawn points, triggers, enemies to bump into, walls and decorations. Drag them into place, pick looks from a sprite library, change what was made in Tiled without touching the map, and walk around the room to try it |
+| 🚪 **Travel doors** | A door that lists the world's areas, with how many players are in each, and takes you to that area's own door. An area is a group of rooms; doors can be locked, and a world picks whether areas you haven't been to are named or "???" (19f.3) |
+| 🎯 **Games at signs** | On a server, press **Z** at a game's sign to start one or join: a **dodge contest** (everyone's heart in one box, the same bullets, faster and faster), **musical chairs**, and **hide and seek** in a whole area, hiding in bushes or looking like a pot. Winners go on the sign's scoreboard (19f.3) |
 | 📍 **Live placing** | On a server, place things while you play: **/place** puts one in front of you, and staff can **Pause > Edit this room**. Everyone sees changes at once. **F** on a placed thing to edit, move, remove or report it, **/unstuck** if you're stuck, and each room's last 20 saves can be put back. The rules say who may place: off, staff, or everyone |
 | 🎒 **Items** | Make a world's items in the game (**Create > Items**): healing, weapons, armor and key items, what they're worth, and what using one does |
 | 🛒 **Shops** | DELTARUNE-style shops (**Create > Shops**): what they sell and for how much, stock that refills, what they buy back, talk topics and the shopkeeper's lines, a background and music. Put the shopkeeper in a room with the room editor, and try a shop as any character with pretend money |
@@ -59,7 +61,7 @@ from other people are safe to play.
 | 📥 **World downloads** | Join a server whose world you don't have and the game offers to download it (after a small change, only what changed). Downloaded worlds are kept apart from your own, checked before they're used, and listed in **Worlds**; hosts can turn sharing off in the rules |
 | 📦 **Sharing by hand** | One **Import** for everything (**Create > Import**, or drop the file on the window): worlds, characters, patterns, enemies, battles, shops and transitions are told apart by what's inside, and you're asked which of your worlds it goes into. Export a whole world as one `.zip`, or a shop with its items. **Worlds > Duplicate** makes any world (built-in or downloaded too) into one of your own to change |
 | 💬 **Chat** | In-character speech bubbles and text boxes, OOC, `/me`, whispers, private messages and dice rolls |
-| 🛡️ **Servers** | Rules players agree to, limits on looks, items, stats and battles, staff roles, reports, mutes, kicks and bans |
+| 🛡️ **Servers** | Rules players agree to, limits on looks, items, stats and battles, staff roles, reports, mutes, kicks and bans. When players act as the world's own characters, those can hide, or step aside while their player is online (19f.3) |
 
 ## ✦ Getting started
 
@@ -158,6 +160,7 @@ repo is public. Try a new one (or have someone try it) before sharing it.
 | **L** | Chat log | Chat log |
 | **C** | Character menu | |
 | **E** | Poses and forms (17c) | |
+| **Q** | Hide and seek: look like an object, or like yourself again (19f.3) | |
 | **F** | On a server: edit, move, remove or report the placed thing in front of you | |
 | **Esc** | Pause | Pause |
 
@@ -279,6 +282,10 @@ Every format is explained at the top of the file that reads it:
 | What the room editor places in rooms | [`placelib.py`](placelib.py) |
 | Rooms, tilesets and stamps made in the game | [`maplib.py`](maplib.py), [`stamplib.py`](stamplib.py) |
 | Placing things live on a server | [`liveplace.py`](liveplace.py) |
+| Areas, travel doors, and which battles a room has | [`areas.py`](areas.py), [`travelmenu.py`](travelmenu.py) |
+| Games at signs | [`games.py`](games.py), [`gamesplay.py`](gamesplay.py), [`contest.py`](contest.py) |
+| The world's characters players act as | [`people.py`](people.py) |
+| The "newer version" line on the title screen | [`updatenotice.py`](updatenotice.py) |
 | Scripts, conditions and actions | [`events.py`](events.py), [`gamestate.py`](gamestate.py) |
 | Dialogue, faces and voices | [`dialogue.py`](dialogue.py), [`textmarkup.py`](textmarkup.py) |
 | Items and stats | [`items.py`](items.py), [`stats.py`](stats.py) |
@@ -471,6 +478,9 @@ you get straight into that map). It uses the same master server as join codes (*
   and again when they change. Sharing again with the same name puts up a new version.
   Built-in things can't be shared, nor someone else's thing unchanged; a changed copy says
   whose it was based on.
+- **Did you make this? (19f.3)** Sharing asks. If it's someone else's, like sprites from
+  another game, say who made it: the library shows "Art by ..., shared by ...", and every
+  copy keeps that. It's fine to share as long as you credit it and don't call it yours.
 - **Limits:** 1 MB each, 50 things each, 10 shares a day (the server's owner can change
   these).
 - **Mine:** what you shared, how often it was got, **Update** and **Delete**. Something an
@@ -776,6 +786,42 @@ their price); and let ones over 100% be used at 100%. **Keep SOUL colours** keep
 the colour. In `rules.json` that's `"battles": {"built": {...}}` ([`serverrules.py`](serverrules.py)).
 A server needs 19f.2 for its limits and for keeping abilities, and a master server for its SOULs tab.
 
+### Travel doors, games and characters players act as (19f.3)
+
+**Areas and travel doors.** In the room editor's **Room** tab, give each room an **Area**
+("Field"); rooms with the same one belong together. Then put down **More > Travel door**. **Z** on
+it lists every area that has one, with how many players are there, and you come out at that
+area's own door. A door can need a flag before it opens. The Room tab also says, for the whole
+world, whether the list names every area or only the ones you've been to (the others are "???").
+Being somewhere sets the flag `been_<area>`.
+
+**Battles here** (the Room tab too): a tick each for enemies, friendly battles and battles a story
+starts. All are on until you untick them, and a server's rules still come first.
+
+**Games** are for servers, started and joined with **Z** at a **More > Game sign**; after 20 seconds
+(or when whoever started it says so) the game begins. No HP is lost and there's nothing to win but
+a place on the sign's scoreboard and a flag for stories (the sign's own, or `won_dodge`,
+`won_chairs`, `won_hide`).
+
+| Game | How it goes | What the room needs |
+|---|---|---|
+| Dodge contest | Everyone's heart in one box, the same bullets, faster and faster. Three hits and you're out; the last one left wins. You can also try it alone, without a server | A sign |
+| Musical chairs | Walk around while the music plays. When it stops, **Z** at a seat jumps onto it; there's one too few. Waiting right at a seat costs you a second | A sign and some **Seats** |
+| Hide and seek | One counts for 30 seconds while the others hide: behind things, in a **Hiding spot** (**Z** gets in and out), or as an object (**Q**). The seeker presses **Z** in front of someone to find them, and whoever is found seeks too. The last one hidden wins. It's played in the sign's whole area, and leaving it puts you out | A sign, and hiding spots if you like |
+
+While hide and seek runs, hiders have no name tag, and the player list doesn't say where they are.
+
+**Characters players act as.** On a server where someone plays, say, the shop's guide, **Rules >
+People** lists the world's characters: **Show**, **Hide**, or **Step aside** (gone while the player you
+pick is online). The rules can also turn travel doors and games off.
+
+**In Tiled:** a string property `area` or `no_battles` ("enemies, friendly") on the map, and
+objects of class `travel_door`, `game_sign`, `game_seat` and `game_spot`; the details are at the
+top of [`areas.py`](areas.py). A game older than 19f.3 leaves all of these out.
+
+**A newer version?** A released game looks once, when it starts, whether there's a newer one on the
+Releases page, and says so on the title screen with a button that opens it. Nothing is downloaded.
+
 ## ✦ Roadmap
 
 - [x] Worlds, rooms and scripting
@@ -811,6 +857,7 @@ A server needs 19f.2 for its limits and for keeping abilities, and a master serv
 - [x] Humans and monsters: SOUL abilities, magic by element, weaknesses and TIRED enemies (19f.1)
 - [x] Looks that carry their own faces, and looks from your worlds in the gallery (19f.1.5)
 - [x] Your own SOUL ability: the SOUL builder, Create > SOULs, and SOULs in the library (19f.2)
+- [x] The RP update: travel doors, games at signs, characters who step aside, battles per room, credit in the library, and a "newer version" line (19f.3)
 - [ ] The vessel maker (19g)
 - [ ] Parties: player parties, following, and companions (20)
 

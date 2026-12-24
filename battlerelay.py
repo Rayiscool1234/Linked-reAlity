@@ -46,6 +46,7 @@ it's over. Nobody can join a battle between players. Only players in the same ro
 import json
 import time
 
+from areas import NO_BATTLES
 from ownattacks import Limits, fit_me
 
 MAX_PLAYERS = 3                # players in one battle (world allies fill free spots)
@@ -180,6 +181,8 @@ class BattleRelay:
         refusal = None
         if not rules.pvp or rules.battles == "off":
             refusal = "Battles between players are off on this server."
+        elif player.room is not None and "friendly" in self.server.atlas().no_battles.get(player.room, ()):
+            refusal = NO_BATTLES["friendly"]   # (19f.3)
         elif target is None or target is player:
             refusal = "There's no one like that to challenge."
         elif player in self.of:
@@ -192,6 +195,8 @@ class BattleRelay:
             refusal = f"{target.name} is shopping right now."
         elif getattr(target, "trading", None) is not None:   # (16e)
             refusal = f"{target.name} is trading right now."
+        elif self.server.games.playing(player) or self.server.games.playing(target):   # (19f.3)
+            refusal = "You're in a game right now." if self.server.games.playing(player) else f"{target.name} is in a game right now."
         elif player.room is None or target.room != player.room:
             refusal = f"You need to be in the same room as {target.name}."
         elif not target.agreed:

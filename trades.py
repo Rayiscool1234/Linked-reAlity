@@ -120,6 +120,8 @@ class Trades:
             return f"{who}{are} busy with a customer."
         if player.trading is not None:
             return f"{who}{are} trading right now."
+        if self.server.games.playing(player):   # (19f.3)
+            return f"{who}{are} in a game right now."
         return None
 
     def _near(self, a, b):

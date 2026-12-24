@@ -444,6 +444,7 @@ class LiveRooms:
             self.rooms.pop(room_id, None)
         else:
             self.rooms[room_id] = checked
+        self.server._atlas = None   # (19f.3: travel doors, areas and a room's battles are read again)
         self.server.mod.note_live(player, f"{what} in {room_id}")
         self._want_looks(player, checked)
         self._broadcast(room_id)

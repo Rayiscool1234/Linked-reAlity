@@ -27,6 +27,6 @@
     "uploads_per_day": 10,
     "hide_after_reports": 3,
     "blocked_words": [],
-    "rules_version": 1
+    "rules_version": 2
   }
 }

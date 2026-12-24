@@ -9,6 +9,7 @@ import os
 import shutil
 import subprocess
 import sys
+import webbrowser   # (19f.3)
 from pathlib import Path
 
 
@@ -64,6 +65,17 @@ def open_file(path):
         print(f"[desktop] Couldn't open {path}: {err}")
         return False
     return True
+
+
+def open_page(url):
+    """(19f.3) Open a web page in the browser. Returns False if that failed."""
+    if not url.startswith("https://"):
+        return False
+    try:
+        return bool(webbrowser.open(url))
+    except (webbrowser.Error, OSError) as err:
+        print(f"[desktop] Couldn't open the browser: {err}")
+        return False
 
 
 def _clipboard_tools():

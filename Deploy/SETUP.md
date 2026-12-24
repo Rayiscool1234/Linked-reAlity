@@ -156,7 +156,7 @@ Then `sudo systemctl restart linked-reality-master`. The log says how many owner
 | `library.uploads_per_day` | 10 | Uploads one player may make in any 24 hours. |
 | `library.hide_after_reports` | 3 | Something is hidden after this many different players report it, until an owner looks. |
 | `library.blocked_words` | (empty) | Extra words names, tags and descriptions may not have. |
-| `library.rules_version` | 1 | Change the rules (a `rules` list of sentences) and raise this, and everyone is asked to agree again. |
+| `library.rules_version` | 2 | Change the rules (a `rules` list of sentences) and raise this, and everyone is asked to agree again. |
 
 The server keeps each uploader's player ID, the name they gave and when they uploaded. It
 doesn't keep IP addresses. Every removal is written to `library/log.txt`.
@@ -210,6 +210,17 @@ The master needs the new `library.py` (the library takes transitions now):
 server, if you run one). Copying by hand instead: put the new `library.py` over the old
 one, then `sudo systemctl restart linked-reality-master`. Until then, sharing a transition
 says the library doesn't take that kind of thing; everything else works.
+
+### Updating to 19f.3
+
+The master needs the new `library.py` (new rules, and who made something that isn't the
+uploader's own): `bash ~/linked-reality/Deploy/update.sh` copies it and restarts the master
+(and a world server, if you run one, which needs the new game files for travel doors and
+the games at signs). Your own `services.json` is never replaced, so change one line in it:
+`"rules_version": 2` in the `library` section (`sudo nano /opt/linked-reality/services.json`,
+then `sudo systemctl restart linked-reality-master`). Everyone is then asked to agree to the
+new rules once, before their next upload. If you wrote `rules` of your own there, they stay
+as they are.
 
 ## Optional: a world that's always online
 

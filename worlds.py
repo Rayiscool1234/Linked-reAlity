@@ -34,6 +34,15 @@ How a room is built in Tiled (custom properties are set in Tiled's Properties pa
     Class "trigger"     a rectangle that runs string "script" when the player steps in;
                         bool "once" = true runs it only the first time
     Map property        string "on_enter": a script to run each time the room is entered
+    Class "travel_door" (19f.3) a travel door (areas.py): Z lists the world's areas; string
+                        "locked" and "lock_text" as a door's. You come out just below it
+    Class "game_sign"   (19f.3) a sign where a game is started: string "game" = dodge, chairs
+                        or hide, optional "flag" and "patterns" (placelib.py, games.py)
+    Class "game_seat"   (19f.3) something to sit on; optional string "facing"
+    Class "game_spot"   (19f.3) somewhere to hide in hide and seek
+    Map property        string "area": the area the room is in, for travel doors
+    Map property        string "no_battles": battles that can't start here ("enemies, friendly,
+                        story"; see areas.py)
     Any object          string "if": a condition (see gamestate.py), e.g. "!gate_open".
                         While it's false the object isn't there: not drawn, not solid,
                         can't be talked to, and a warp or trigger in it does nothing.
@@ -56,15 +65,18 @@ from pathlib import Path
 
 import pygame
 
+import areas
+from areas import show_mode
 from assets import Checker, parse_rule
 from battle import BattleBook
 from dialogue import DEFAULT_VOICE, DialogueBook
-from events import Action, Page, walk
+from events import Action, Page, ScriptReader, walk
 from gamestate import ConditionError, GameState, compile_condition
 from items import ItemBook
 from paths import (BUILTIN_WORLDS_DIR, FACES_DIR, MUSIC_DIR, OBJECTS_DIR, SFX_DIR, SPRITES_DIR, VOICES_DIR,
                    WORLDS_DIR)
 from sprites import SpriteError, load_image_sheet, load_sheet
+from saves import write_json_atomic
 from stats import StatRules
 from textmarkup import parse as parse_markup
 from transitions import DEFAULTS as TRANSITION_DEFAULTS, MOMENTS as TRANSITION_MOMENTS, TransitionBook
@@ -104,6 +116,7 @@ class WorldInfo:
     downloaded: str = ""        # (17a) a downloaded copy: the server it came from ("" otherwise)
     based_on: str = ""          # (17b) a duplicate: the name of the world it was made from
     transitions: object = None  # (19b) the "transitions" defaults, as written (see transitions.py)
+    travel: str = "all"         # (19f.3) travel doors list "all" areas, or only "visited" ones by name
 
 
 @dataclass
@@ -149,6 +162,8 @@ def read_manifest(folder, builtin=False):
         "based_on": "Sandbox"         optional (17b): the world it's a duplicate of
         "characters": {...}           optional rules for looks and voices (see assets.py)
         "battles": {...}              optional: Game Over and respawning (see battle.py)
+        "travel": "visited"           optional (19f.3): travel doors say "???" for areas you
+                                      haven't been to ("all", the default: every area)
     }
     """
     folder = Path(folder)
@@ -202,7 +217,18 @@ def read_manifest(folder, builtin=False):
         battles=data.get("battles"),
         based_on=data["based_on"][:100] if isinstance(data.get("based_on"), str) else "",
         transitions=data.get("transitions"),
+        travel=show_mode(data.get("travel")),
     )
+
+
+def set_travel(root, mode):
+    """(19f.3) The world's switch for travel doors, in its manifest.json. Raises OSError."""
+    path = Path(root) / "manifest.json"
+    data = json.loads(path.read_bytes())
+    data.pop("travel", None)
+    if show_mode(mode) != "all":
+        data["travel"] = mode
+    write_json_atomic(path, data)
 
 
 def discover_worlds():
@@ -294,10 +320,18 @@ class World:
         self.maps = {}             # (18a) room id -> its map's JSON to use instead of rooms/<room>.tmj
                                    # (the room editor's unsaved tiles, for Walk around)
         self.tileset_data = {}     # (18a) a .tsj's resolved path -> its JSON (unsaved changes to it)
+        self._atlas = None         # (19f.3) its areas and travel doors, read when they're asked for
 
     def forget(self, room_id):
         """Load a room afresh next time (16c.5: its live layer changed)."""
         self._rooms.pop(room_id, None)
+        self._atlas = None
+
+    def atlas(self):
+        """(19f.3) The world's areas and travel doors (areas.py), read once."""
+        if self._atlas is None:
+            self._atlas = areas.read(self.root, self.live, self.placed)
+        return self._atlas
 
     def room_ids(self):
         rooms_dir = self.root / "rooms"
@@ -780,6 +814,7 @@ class Room:
         self.triggers = []
         self.conditions = {}                       # id(object) -> its compiled "if"
         self.problems = []                         # for World.check()
+        self.no_battles = areas.battles_off(tmap.properties.get("no_battles"))   # (19f.3)
         on_enter = tmap.properties.get("on_enter")
         self.on_enter = on_enter if isinstance(on_enter, str) and on_enter else None
 
@@ -850,6 +885,19 @@ class Room:
                 if pick is not None and not (isinstance(pick, str) and self.world.transition_book().has(pick)):
                     self.problems.append(f"{label}: transition {pick!r} isn't one of the world's or the "
                                          "game's; the world's for warps plays instead")
+        elif cls == areas.TRAVEL_CLASS:   # (19f.3)
+            self._add_travel(obj, label)
+        elif cls in areas.GAME_CLASSES:   # (19f.3) a game's sign, a seat, a hiding spot
+            thing, does = obj.properties.setdefault("ref", areas.ref(obj.id, "map")), areas.GAME_CLASSES[cls]
+            if does == "game" and obj.properties.get("game") not in areas.GAMES:
+                self.problems.append(f"{label}: \"game\" must be one of {', '.join(areas.GAMES)}")
+                return
+            name = f"{cls}-{self.id}-{obj.layer}-{obj.id}"[:64]
+            self.world.dialogue().scripts[name] = ScriptReader(self.problems).steps([{"do": does, does: thing}], label)[0]
+            obj.properties["dialogue"] = name
+            if does != "game":
+                obj.properties.setdefault("hint", False)   # (no Z over every chair; hide and seek shows its own)
+            self._add_thing(obj, label)
         elif cls == "effect":   # (19d) one of the game's effects, at a point, while you're here
             effect, placed = obj.properties.get("effect"), _placed()
             if effect not in placed.ROOM_EFFECTS:
@@ -871,9 +919,26 @@ class Room:
         else:
             self._add_thing(obj, label)
 
+    def _add_travel(self, obj, label):
+        """(19f.3) A travel door: its Z opens the list, and there's a spot to come out at in
+        front of it."""
+        props = obj.properties
+        locked, text = props.get("locked"), props.get("lock_text")
+        steps = [{"do": "travel"}]
+        if isinstance(locked, str) and locked:
+            steps = [{"if": locked, "then": steps, "else": [text if isinstance(text, str) and text else "* It's locked."]}]
+        name = f"travel-{self.id}-{obj.layer}-{obj.id}"[:64]
+        self.world.dialogue().scripts[name] = ScriptReader(self.problems).steps(steps, label)[0]
+        props["dialogue"] = name
+        spawn = props.get("travel_spawn") or areas.spawn_name(obj.id, "map")
+        self.spawns.setdefault(spawn, Spawn(spawn, obj.x + obj.width / 2, obj.y + obj.height + 10, "down"))
+        self._add_thing(obj, label)
+
     def active(self, obj, state):
         """Is this object here right now? (Its "if" condition holds, or it has none; a
         placed enemy that comes back after some minutes is back.)"""
+        if self.no_battles and "enemies" in self.no_battles and obj.properties.get("enemy") is True:
+            return False   # (19f.3: a room without enemies)
         if not state.check(self.conditions.get(id(obj))):
             return False
         if "again_flag" not in obj.properties:

@@ -1,0 +1,22 @@
+{
+    "name": "Crate",
+    "frame_size": [
+        20,
+        19
+    ],
+    "hitbox": [
+        18,
+        8
+    ],
+    "animations": {
+        "idle": {
+            "frames": [
+                [
+                    0,
+                    0
+                ]
+            ],
+            "fps": 3
+        }
+    }
+}

@@ -1,0 +1,22 @@
+{
+    "name": "Stool",
+    "frame_size": [
+        16,
+        12
+    ],
+    "hitbox": [
+        14,
+        6
+    ],
+    "animations": {
+        "idle": {
+            "frames": [
+                [
+                    0,
+                    0
+                ]
+            ],
+            "fps": 3
+        }
+    }
+}

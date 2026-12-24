@@ -1,0 +1,26 @@
+{
+    "name": "Game sign",
+    "frame_size": [
+        24,
+        17
+    ],
+    "hitbox": [
+        20,
+        8
+    ],
+    "animations": {
+        "idle": {
+            "frames": [
+                [
+                    0,
+                    0
+                ],
+                [
+                    1,
+                    0
+                ]
+            ],
+            "fps": 2
+        }
+    }
+}

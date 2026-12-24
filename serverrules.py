@@ -67,6 +67,11 @@ the file can also be written by hand:
     "trades": "everyone",            (16e) who may ask for a trade: "off", "staff" (anyone
                                      may accept a staff member's) or "everyone"; left out:
                                      "everyone"
+    "travel": true,                  (19f.3) false: travel doors don't open here
+    "games": true,                   (19f.3) false: games at signs (games.py) can't be started here
+    "people": {"susie": {"mode": "hide"}},   (19f.3) the world's characters players act as:
+                                     "hide", or "aside" (gone while "player" is online);
+                                     see people.py
     "soul_lock": false,              (19a) true: each player's SOUL colour is the one they first
                                      joined with (the server keeps it in souls.json)
     "kind_lock": false,              (19f.1) true: each player stays human, or a monster with the
@@ -85,6 +90,7 @@ import re
 from dataclasses import dataclass, field
 
 import builtabilities   # (19f.2)
+import people   # (19f.3)
 from abilities import ELEMENTS, SOUL_ABILITIES
 from assets import parse_rule
 from saves import read_json, write_json_atomic
@@ -163,6 +169,9 @@ class ServerRules:
     live_rooms: list = None                         # ...rooms players may place in (None: all)
     player_shops: str = "everyone"                  # (16d) "off", "staff" or "everyone"
     trades: str = "everyone"                        # (16e) "off", "staff" or "everyone"
+    travel: bool = True                             # (19f.3) travel doors work here
+    games: bool = True                              # (19f.3) games can be started at their signs
+    people: dict = field(default_factory=dict)      # (19f.3) characters who hide or step aside (people.py)
     soul_lock: bool = False                         # (19a) players keep the SOUL colour they joined with
     kind_lock: bool = False                         # (19f.1) players stay human or monster as they joined
     old_spells: bool = None                         # (19f.1) players' old spells work (None: the world decides)
@@ -181,6 +190,9 @@ class ServerRules:
                 **({"live": self.live_dict()} if not self.live_default else {}),
                 **({"shops": {"players": self.player_shops}} if self.player_shops != "everyone" else {}),
                 **({"trades": self.trades} if self.trades != "everyone" else {}),
+                **({"travel": False} if not self.travel else {}),
+                **({"games": False} if not self.games else {}),
+                **({"people": {k: dict(v) for k, v in self.people.items()}} if self.people else {}),
                 **({"soul_lock": True} if self.soul_lock else {}),
                 **({"kind_lock": True} if self.kind_lock else {}),
                 "editing": self.editing}
@@ -238,6 +250,9 @@ class ServerRules:
         data.pop("live", None)             # (16c.5: who may place; nothing to agree to)
         data.pop("shops", None)            # (16d: who may open a shop; likewise)
         data.pop("trades", None)           # (16e: who may ask for a trade; likewise)
+        data.pop("travel", None)           # (19f.3: travel doors; likewise)
+        data.pop("games", None)            # (19f.3: games at signs; likewise)
+        data.pop("people", None)           # (19f.3: who steps aside; likewise)
         data.pop("share_world", None)      # (17a: sharing the world; likewise)
         text = json.dumps(data, sort_keys=True, separators=(",", ":"))
         return hashlib.sha256(text.encode()).hexdigest()[:16]
@@ -474,6 +489,17 @@ def parse_rules(raw, world=None):
         result.kind_lock = lock
     else:
         problems.append('"kind_lock" must be true or false')
+    result.people = people.clean(raw.get("people"), problems)   # (19f.3)
+    travel = raw.get("travel", True)   # (19f.3)
+    if isinstance(travel, bool):
+        result.travel = travel
+    else:
+        problems.append('"travel" must be true or false')
+    games = raw.get("games", True)   # (19f.3)
+    if isinstance(games, bool):
+        result.games = games
+    else:
+        problems.append('"games" must be true or false')
     share = raw.get("share_world", True)   # (17a)
     if isinstance(share, bool):
         result.share_world = share

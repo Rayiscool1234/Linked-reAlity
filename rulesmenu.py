@@ -1,4 +1,4 @@
-"""The Rules screen: a server's rules in six tabs (Rules, Looks & Voices, Items, Stats,
+"""The Rules screen: a server's rules in tabs (Rules, Looks and voices, Items, Stats,
 Battles, and since 16c.5 Placing).
 
     screen = RulesScreen(panel, center, font, small_font)
@@ -17,6 +17,11 @@ doesn't have it (open(..., versions=False), for an admin on an older server).
 The Placing tab (16c.5) says who may place things in rooms while the server runs: nobody,
 staff (the default) or everyone, and for everyone how many things each and in which rooms.
 open(..., placing=False) greys it out on a server whose version doesn't have it.
+
+The People tab (19f.3) is for servers where players act as the world's own characters: each
+can be shown, hidden, or step aside while the player who acts as them is online (people.py;
+open(..., players=[(player id, name)]) says who can be picked). Travel doors are switched
+there too.
 """
 import math
 
@@ -25,6 +30,7 @@ import pygame
 from patterns import PatternBook
 from assets import LOOK, PORTRAITS, VOICE, Asset, Checker, character_portraits, list_looks, list_voices
 import builtabilities   # (19f.2)
+import people   # (19f.3)
 from abilities import ABILITIES, ELEMENT_NAMES, ELEMENTS, spell_for
 from battle import SPELLS
 from characters import list_characters
@@ -33,7 +39,7 @@ from ui import (GREY, WHITE, YELLOW, Button, Cycle, Label, ListBox, Menu, Row, T
                 Toggle, Widget, play_sound, wrap_text)
 from versions import MISSING as VERSION_MISSING
 
-TABS = ("Rules", "Looks & Voices", "Items", "Stats", "Battles", "Magic", "Placing")   # (Magic: 19f.1)
+TABS = ("Rules", "Looks", "Items", "Stats", "Battles", "Magic", "Placing", "People")   # (Magic: 19f.1; People: 19f.3)
 OLD_SPELL_NAMES = {None: "As the world says", True: "On", False: "Off"}
 LIVE_NAMES = {"off": "Off", "staff": "Staff only", "everyone": "Everyone"}
 LIVE_LIMITS = (1, 3, 5, 10, 20, 50)
@@ -193,14 +199,14 @@ class RulesScreen:
         self.callbacks = {}
         self.title = Label("Rules", font)
         self.note = TextBlock(small, 940, lines=2, align="center")
-        self.tab_buttons = [Button(name, font, (0, 0), lambda i=i: self.show_tab(i)) for i, name in enumerate(TABS)]
+        self.tab_buttons = [Button(name, font, (0, 0), lambda i=i: self.show_tab(i), padding=4) for i, name in enumerate(TABS)]
         self.body = Stack(BODY)
         self.agree_button = Button("I agree", font, (0, 0), self._agree)
         self.leave_button = Button("Leave", font, (0, 0), lambda: self._call("on_leave"))
         self.save_button = Button("Save", font, (0, 0), self._save)
         self.back_button = Button("Back", font, (0, 0), self.back)
         self.footer = Row([self.back_button], spacing=60)
-        for widget in (self.title, self.note, Row(self.tab_buttons, spacing=22), self.body, self.footer):
+        for widget in (self.title, self.note, Row(self.tab_buttons, spacing=16), self.body, self.footer):
             self.menu.add(widget)
         self._build_widgets()
 
@@ -212,7 +218,7 @@ class RulesScreen:
 
     def open(self, rules, world, mode="view", title="Rules", note=None, character_note=None,
              editable=True, versions=True, placing=True, shops=True, trades=True, share=True, magic=True, built=True,
-             **callbacks):
+             people=True, players=(), **callbacks):
         """callbacks: on_back(), on_agree(), on_leave(), on_save(rules) as the mode needs
         (on_save returns a problem to show, or None); live: what to say after saving.
         versions: False when the server's version has no rule for other versions."""
@@ -222,6 +228,10 @@ class RulesScreen:
         self.shops_ok = shops   # (16d) False: the server's version has no player shops
         self.trades_ok = trades   # (16e) False: ...nor trades
         self.magic_ok = magic     # (19f.1) False: ...nor SOUL abilities
+        self.people_ok = people   # (19f.3) False: ...nor the People tab
+        self.players = list(players)   # (19f.3) [(player id, name)] who can act as someone
+        self.cast = None               # (19f.3) the world's characters, once the tab asks
+        self.person = None             # (19f.3) the picked one's key
         self.built_ok = built     # (19f.2) False: ...nor limits for the ones players build
         self.share_ok = share and versions   # (17a) False: ...nor sharing its world (older than 16b.5 can't either)
         self.world = world
@@ -304,7 +314,7 @@ class RulesScreen:
             button.color = YELLOW if i == index else WHITE
         editing = self.mode == "edit"
         builder = (self._rules_tab, self._looks_tab, self._items_tab, self._stats_tab, self._battles_tab,
-                   self._magic_tab, self._placing_tab)[index]
+                   self._magic_tab, self._placing_tab, self._people_tab)[index]
         self.body.set_widgets(builder(editing))
         self.menu.layout()
 
@@ -337,6 +347,15 @@ class RulesScreen:
                                      {"all": "Every room", "only": "Only these"}, padding=4)
         self.live_room_list = ListBox(f, s, BODY[0], rows=3, on_select=self._toggle_live_room,
                                       empty_text="This world has no rooms")
+        # People (19f.3)
+        self.people_text = TextBlock(s, BODY[0], lines=2)
+        self.travel_mode = Cycle("Travel doors", s, [True, False], True, self._set_travel, {True: "On", False: "Off"}, padding=4)
+        self.games_mode = Cycle("Games at signs", s, [True, False], True, self._set_games, {True: "On", False: "Off"}, padding=4)
+        self.people_list = ListBox(s, s, BODY[0], rows=3, on_select=self._pick_person,
+                                   empty_text="This world has no characters with a name and a look")
+        self.person_mode = Cycle("They", s, list(people.MODES), "show", self._set_person,
+                                 {"show": "are shown", "hide": "are hidden", "aside": "step aside"}, padding=4)
+        self.person_player = Cycle("Played by", s, [None], None, self._set_person_player, {None: "Nobody yet"}, padding=4)
         # Looks & Voices
         self.looks_text = TextBlock(s, BODY[0], lines=12)
         self.use_world = Toggle("Use the world's own rules", s, True, self._toggle_world_rule)
@@ -456,6 +475,83 @@ class RulesScreen:
                 self._refresh_live_rooms()
                 widgets.append(self.live_room_list)
         return widgets
+
+    def _people_tab(self, editing):
+        """(19f.3) The world's characters, and whether they're here, and travel doors."""
+        rules = self.rules
+        if not self.people_ok:
+            self.people_text.set_lines([("This server's version doesn't have this.", GREY)])
+            return [self.people_text]
+        if self.cast is None:
+            self.cast = people.listed(self.world.root)
+        cast = [c for c in self.cast if editing or c.key in rules.people]
+        cast.sort(key=lambda c: c.key not in rules.people)   # (the ones that differ first; else as they come)
+        self.shown_cast = cast
+        rooms = lambda c: f"in {len(c.rooms)} room{'s' if len(c.rooms) != 1 else ''}"
+        self.people_list.set_items([(c.name, f"{people.says(rules.people.get(c.key))}  -  {rooms(c)}",
+                                     YELLOW if c.key in rules.people else WHITE) for c in cast],
+                                   next((i for i, c in enumerate(cast) if c.key == self.person), None))
+        if not editing:
+            lines = [(f"Travel doors are {'on' if rules.travel else 'off'} here, and games at signs are "
+                      f"{'on' if rules.games else 'off'}.", GREY)]
+            lines.append(("These characters are hidden, or step aside while a player acts as them:" if cast
+                          else "Every character of the world is here.", GREY))
+            self.people_text.set_lines(lines)
+            return [self.people_text] + ([self.people_list] if cast else [])
+        self.travel_mode.set_value(rules.travel)
+        picked = next((c for c in cast if c.key == self.person), None)
+        self.people_text.set_lines([("When players act as the world's characters: someone who steps aside is gone while "
+                                     "their player is online. Hiding someone can stop a story that needs them.", GREY)])
+        self.games_mode.set_value(rules.games)
+        widgets = [Row([self.travel_mode, self.games_mode], spacing=60), self.people_text, self.people_list]
+        if picked is None:
+            return widgets + [Label("Click a character to change them.", self.small, color=GREY, padding=4)]
+        entry = rules.people.get(picked.key, {"mode": "show"})
+        self.person_mode.set_value(entry["mode"])
+        row = [self.person_mode]
+        if entry["mode"] == "aside":
+            players = dict(self.players)
+            if entry.get("player"):
+                players.setdefault(entry["player"], entry["name"])
+            self.person_player.set_options([None] + list(players), entry.get("player"), {None: "Nobody yet", **players})
+            row.append(self.person_player)
+        return widgets + [Row(row, spacing=40)]
+
+    def set_players(self, players):
+        """(19f.3) Who can act as a character, once that's known (or someone came)."""
+        if list(players) != self.players:
+            self.players = list(players)
+            if TABS[self.tab] == "People":
+                self.show_tab(self.tab)
+
+    def _pick_person(self, index):
+        self.person = self.shown_cast[index].key
+        self.show_tab(self.tab)
+
+    def _set_travel(self, value):
+        self.rules.travel = value
+        self._changed()
+
+    def _set_games(self, value):
+        self.rules.games = value
+        self._changed()
+
+    def _set_person(self, mode):
+        if mode == "show":
+            self.rules.people.pop(self.person, None)
+        elif len(self.rules.people) < people.MAX_PEOPLE or self.person in self.rules.people:
+            self.rules.people[self.person] = {"mode": mode}
+        self._changed()
+        self.show_tab(self.tab)
+
+    def _set_person_player(self, player):
+        entry = {"mode": "aside"}
+        if player is not None:
+            name = dict(self.players).get(player) or self.rules.people.get(self.person, {}).get("name") or "?"
+            entry.update(player=player, name=name)
+        self.rules.people[self.person] = entry
+        self._changed()
+        self.show_tab(self.tab)
 
     def _set_live(self, _value):
         self.rules.live_placing = self.live_mode.value

@@ -21,7 +21,9 @@ import math
 import pygame
 
 import effects   # (19d)
+import people   # (19f.3)
 import ui   # (19d fix 1: ui.ANIMATIONS)
+from areas import NO_BATTLES, been_flag, clean_area
 from dialogue import DEFAULT_VOICE, pages_from_text
 from events import Page, ScriptRunner, color_rgb
 from tween import ease, lerp
@@ -55,6 +57,10 @@ TEXTBOX_TOP_BELOW = 470  # player's feet lower than this on screen -> text box g
 OPPOSITE = {"down": "up", "up": "down", "left": "right", "right": "left"}
 
 
+SEAT_FRONT = 7             # (19f.3) sitting on a seat: your feet are this far in front of its own
+HOP_TIME, HOP_HEIGHT = 0.24, 10
+
+
 class Player:
     """The player: where they stand and how they look (a sprites.Sheet). `anim` is the
     walking animation's clock; `action` a pose or emote a script started ("sit"), which
@@ -71,6 +77,9 @@ class Player:
         self.action = None
         self.action_time = 0.0
         self.form = None          # (17c) the form you've picked (None: Normal)
+        self.lift = 0.0           # (19f.3) pixels off the ground (jumping onto a seat)
+        self.mask = None          # (19f.3) hide and seek: the Sheet of what you look like instead
+        self.in_spot = False      # (19f.3) ...or in a hiding spot: not drawn at all
 
     def box(self, x=None, y=None):
         """Hitbox (left, top, right, bottom) with the feet at (x, y)."""
@@ -81,6 +90,8 @@ class Player:
 
     def frame(self):
         """The sprites.Frame to draw now (an image and the point that stands on the ground)."""
+        if self.mask is not None:
+            return self.mask.frame("idle", "down", 0)
         form = self.form
         if self.action:
             return self.sprite.frame(self.action, self.facing, self.action_time, form)
@@ -140,6 +151,10 @@ class RemotePlayer:
         self.shop = False         # (16d) their shop is open ("(shop)"), or they're in someone's
         self.shopping = False
         self.trading = False      # (16e) in a trade ("(trading)")
+        self.playing = None       # (19f.3) "dodge", "chairs" or "hide" ("(playing)")
+        self.hiding = False       # (19f.3) hiding, in hide and seek: no name tag, no Z
+        self.disguise = None      # (19f.3) ...as an object: its look's name
+        self.mask = None          # that look's Sheet (Overworld finds it)
         self.anim = self.action_time = self.idle_time = 0.0
         self.apply(data)
         self.draw_x, self.draw_y = self.x, self.y
@@ -164,6 +179,16 @@ class RemotePlayer:
         for key in ("shop", "shopping", "trading"):   # (16d, 16e)
             if key in data:
                 setattr(self, key, data[key] is True)
+        self.apply_game(data)
+
+    def apply_game(self, data):
+        """(19f.3) What a game at a sign makes of them."""
+        if "playing" in data:
+            self.playing = data["playing"] if isinstance(data["playing"], str) else None
+        if "hiding" in data:
+            self.hiding = data["hiding"] is True
+        if "disguise" in data:
+            self.disguise = data["disguise"] if isinstance(data["disguise"], str) else None
 
     def update(self, dt):
         dx, dy = self.x - self.draw_x, self.y - self.draw_y
@@ -180,6 +205,8 @@ class RemotePlayer:
         self.action_time += dt
 
     def frame(self):
+        if self.disguise and self.mask is not None:   # (19f.3)
+            return self.mask.frame("idle", "down", 0)
         form = self.form if self.form in self.sheet.forms else None   # (17c)
         if self.action and self.sheet.has(self.action, form):   # (19f.1.5: a form's own poses too)
             return self.sheet.frame(self.action, self.facing, self.action_time, form)
@@ -228,6 +255,14 @@ class Overworld:
         self.others = {}          # other players in this room (online), by their id
         self.on_battle = None     # on_battle(args, done): starts a script's battle (main.py)
         self.on_shop = None       # (16d) on_shop(args, done): opens a script's shop (main.py)
+        self.on_game = self.on_spot = None   # (19f.3) on_game(sign), on_spot(spot): gamesplay.py
+        self.on_seat = None       # (19f.3) on_seat(seat) -> True if a game used it (musical chairs)
+        self.playing = False      # (19f.3) in the middle of a game: Z is the game's, so no Z over anything
+        self.held = False         # (19f.3) you can't walk right now (a game says so)
+        self.away = set()         # (19f.3) things (their "ref") a game has taken out of the room
+        self.hop = None           # (19f.3) a jump onto a seat: [time, from, to, after]
+        self.gone = set()         # (19f.3) characters who aren't here on this server (people.key)
+        self.on_travel = None     # (19f.3) on_travel(done): a travel door's list (main.py)
         self.on_join = None       # on_join(other): Z on another player who's in a battle (co-op)
         self.on_player = None     # on_player(other): Z on another player who isn't (a challenge)
         self.name_font = name_font
@@ -302,6 +337,9 @@ class Overworld:
         self.player.walking = False
         self.player.action = None
         self.save_wanted = True
+        area = clean_area(room.properties.get("area"))   # (19f.3) travel doors know you've been here
+        if area and not self.state.get(been_flag(area)):
+            self.state.set(been_flag(area), True)
         self.actors = {id(obj): Actor(obj, sheet) for obj, sheet in room.npcs}
         self.talking_to = None
         self.others = {}          # the server sends who's in the new room
@@ -370,7 +408,12 @@ class Overworld:
         return self.runner is not None or self.transition is not None or bool(self.queue)
 
     def present(self, obj):
-        """Is this object here right now? (See the "if" property in worlds.py.)"""
+        """Is this object here right now? (See the "if" property in worlds.py; 19f.3: a
+        character the server's rules hide, or whose player is online, isn't.)"""
+        if self.away and obj.properties.get("ref") in self.away:
+            return False
+        if self.gone and "sprite" in obj.properties and obj.layer != "live" and people.key(obj.name) in self.gone:
+            return False
         return self.room.active(obj, self.state)
 
     def handle_event(self, evt):
@@ -464,6 +507,8 @@ class Overworld:
                  "left": (left - REACH, top, left, bottom),
                  "right": (right, top, right + REACH, bottom)}[self.player.facing]
         for other in self.others.values():
+            if other.hiding:   # (19f.3: it's just a pot...)
+                continue
             w, h = other.sheet.hitbox if other.sheet is not None else (12, 12)
             ol, ot, orr, ob = other.x - w / 2, other.y - h, other.x + w / 2, other.y
             if ol < reach[2] and reach[0] < orr and ot < reach[3] and reach[1] < ob:
@@ -521,6 +566,11 @@ class Overworld:
     def battle(self, args, done):
         """A script's {"do": "battle"}: the game shows it; done(outcome) when it's over."""
         self.player.walking = False
+        foe = self.talked is not None and self.talked.obj.properties.get("enemy") is True
+        if "story" in self.room.no_battles and not foe:   # (19f.3; enemies that are off aren't here at all)
+            self.report(NO_BATTLES["story"])
+            done(None)
+            return
         if self.on_battle is None:
             self.report("Battles can't start here")
             done(None)
@@ -535,6 +585,63 @@ class Overworld:
             done()
             return
         self.on_shop(args, done)
+
+    def travel(self, done):
+        """(19f.3) A script's {"do": "travel"}: the game lists the areas; done() once you've
+        picked and arrived, or closed it."""
+        self.player.walking = False
+        if self.on_travel is None:
+            self.report("Travel doors don't work here")
+            done()
+            return
+        self.on_travel(done)
+
+    def use_game(self, sign):
+        """(19f.3) Z on a game's sign: main.py shows it."""
+        if self.on_game is not None:
+            self.on_game(sign)
+
+    def use_seat(self, seat):
+        """(19f.3) Z on a seat: sit there (unless musical chairs decides who may)."""
+        if self.on_seat is None or not self.on_seat(seat):
+            self.sit_on(seat)
+
+    def use_spot(self, spot):
+        if self.on_spot is None or not self.on_spot(spot):
+            self.report("A good place to hide... during hide and seek.")
+
+    def thing_spot(self, ref):
+        """(19f.3) (x, y, facing) of a seat, a sign or a hiding spot in this room, or None."""
+        for obj in self.room.objects + self.room.talkables:
+            if obj.properties.get("ref") == ref:
+                facing = obj.properties.get("facing")
+                return obj.x + obj.width / 2, obj.y + obj.height, facing if facing in FACINGS else "down"
+        return None
+
+    def sit_on(self, seat, after=None):
+        """(19f.3) Jump onto a seat and sit there until you walk."""
+        spot = self.thing_spot(seat)
+        if spot is None:
+            return False
+        p = self.player
+        p.walking, p.action, p.facing = False, None, spot[2]
+        self.hop = [0.0, (p.x, p.y), (spot[0], spot[1] + SEAT_FRONT), after]
+        return True
+
+    def _tick_hop(self, dt):
+        self.hop[0] += dt
+        k = min(1.0, self.hop[0] / HOP_TIME)
+        (x0, y0), (x1, y1) = self.hop[1], self.hop[2]
+        p = self.player
+        p.x, p.y, p.lift = lerp(x0, x1, k), lerp(y0, y1, k), math.sin(k * math.pi) * HOP_HEIGHT
+        self.jumped = True
+        if k >= 1:
+            after, self.hop, p.lift = self.hop[3], None, 0.0
+            self.animate("player", "sit")
+            self.warp_lock = {id(w) for w in self._touching_warps()}
+            self.trigger_lock = {id(t) for t in self._touching_triggers()}
+            if after is not None:
+                after()
 
     def stop_scripts(self):
         """End whatever script is running, without it carrying on (after a Game Over)."""
@@ -630,6 +737,8 @@ class Overworld:
         for actor in self.actors.values():
             if actor.obj.name == name and self.present(actor.obj):
                 return actor
+        if people.key(name) in self.gone:   # (19f.3: not a mistake in the world)
+            return None
         self.report(f"There's no one called '{name}' in this room")
         return None
 
@@ -709,7 +818,7 @@ class Overworld:
         a shopkeeper) that you're close to, unless it hides its Z ("hint": false, for secrets).
         The one in front of you first, else the nearest close one. None while something
         else is going on."""
-        if self.runner is not None or self.transition is not None or self.textbox is None or self.busy \
+        if self.playing or self.runner is not None or self.transition is not None or self.textbox is None or self.busy \
                 or self.cutscene_busy():
             return None
         facing = self.facing_object()
@@ -758,6 +867,12 @@ class Overworld:
 
     def _move(self, dt, keys):
         p = self.player
+        if self.hop is not None:   # (19f.3)
+            self._tick_hop(dt)
+            return
+        if self.held:
+            p.walking, p.anim = False, 0.0
+            return
         dx = any(keys[k] for k in RIGHT_KEYS) - any(keys[k] for k in LEFT_KEYS)
         dy = any(keys[k] for k in DOWN_KEYS) - any(keys[k] for k in UP_KEYS)
         running = any(keys[k] for k in RUN_KEYS)
@@ -1253,7 +1368,7 @@ class Overworld:
         self._draw_effects(view, "under")   # (19d)
         # Characters stand on their feet: whoever is lower on screen is drawn in front
         hidden = self.hidden
-        standing = [] if "player" in hidden else [(round(p.y), round(p.y), round(p.x), p.frame())]
+        standing = [] if "player" in hidden or p.in_spot else [(round(p.y), round(p.y - p.lift), round(p.x), p.frame())]
         for obj, _sheet in room.npcs:
             if not self.present(obj) or id(obj) in hidden:
                 continue
@@ -1271,7 +1386,9 @@ class Overworld:
             standing.append((round(other.draw_y), round(other.draw_y), round(other.draw_x), frame))
             note = (" (in battle)" if other.battle else " (editing)" if other.editing else
                     " (trading)" if other.trading else " (shopping)" if other.shopping else
-                    " (shop)" if other.shop else "")
+                    " (shop)" if other.shop else " (playing)" if other.playing else "")
+            if other.hiding:   # (19f.3: no name over a hider)
+                continue
             tags.append((other.name + note,
                          round(other.draw_x),
                          round(other.draw_y) - frame.origin[1]))
@@ -1356,6 +1473,8 @@ class Overworld:
         heads = {you: ((p.x - cam_x) * ZOOM, (round(p.y) - p.frame().origin[1] - cam_y) * ZOOM - 4)}
         tag = self.name_font.get_height() + 10 if self.name_font is not None else 0
         for other in self.others.values():
+            if other.hiding:
+                continue
             top = round(other.draw_y) - other.frame().origin[1]
             heads[other.id] = ((round(other.draw_x) - cam_x) * ZOOM, (top - cam_y) * ZOOM - 4 - tag)
         return heads
@@ -1367,6 +1486,8 @@ class Overworld:
         cam_x, cam_y = self.camera
         tags = []
         for other in self.others.values():
+            if other.hiding:
+                continue
             width, height = self.name_font.size(other.name)
             tag = pygame.Rect(0, 0, width + 4, height + 4)
             tag.midbottom = ((round(other.draw_x) - cam_x) * ZOOM,
@@ -1387,9 +1508,16 @@ class Overworld:
     def set_others(self, entries):
         """Everyone else in this room: [(server data, sprites.Sheet), ...]."""
         self.others = {data.get("id"): RemotePlayer(data, sheet) for data, sheet in entries}
+        for other in self.others.values():
+            self.dress(other)
 
     def add_other(self, data, sheet):
-        self.others[data.get("id")] = RemotePlayer(data, sheet)
+        self.others[data.get("id")] = other = RemotePlayer(data, sheet)
+        self.dress(other)
+
+    def dress(self, other):
+        """(19f.3) Someone hiding as an object: its look, from the world or the game."""
+        other.mask = self.world.sheet(other.disguise)[0] if other.disguise else None
 
     def remove_other(self, player_id):
         self.others.pop(player_id, None)

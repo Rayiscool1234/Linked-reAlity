@@ -51,6 +51,15 @@ Actions:
                                                         script waits until you leave it.
                                                         "server": true for a server's own shop
 
+  {"do": "travel"}                                      (19f.3) the list of areas, like a travel
+                                                        door's (areas.py): picking one takes you
+                                                        to its door; the script waits
+
+  {"do": "game", "game": "t5"}                          (19f.3) a game sign's (games.py): it shows
+                                                        who's in and the winners, and starts or
+                                                        joins it. "seat" and "spot" likewise: sit
+                                                        there, hide there (in hide and seek)
+
 Cutscenes (19e). Spots are room pixels, [x, y], where feet stand:
   {"do": "move", "who": "guide", "to": [120, 96]}       walk someone (a character in the room,
       or "player", the default) to a spot, or "by": [dx, dy] from where they are, or along
@@ -165,6 +174,8 @@ ACTIONS = {
     "battle": {"battle": ("id", False), "enemies": ("ids", False), "won": ("steps", False),
                "spared": ("steps", False), "fled": ("steps", False), "lost": ("steps", False)},
     "shop": {"shop": ("id", True), "server": ("bool", False)},   # (16d)
+    "travel": {},   # (19f.3)
+    "game": {"game": ("id", True)}, "seat": {"seat": ("id", True)}, "spot": {"spot": ("id", True)},
     # (19e) cutscenes
     "move": {"who": ("id", False), "to": ("point", False), "by": ("point", False), "path": ("path", False),
              "seconds": ("move_seconds", False), "run": ("bool", False), "curve": ("curve", False),
@@ -590,6 +601,16 @@ class ScriptRunner:
                 return True
             shop(args, lambda: self._run() if not self.finished else None)
             return False
+        elif name == "travel":   # (19f.3)
+            travel = getattr(context, "travel", None)
+            if travel is None:
+                return True
+            travel(self._resume)
+            return False
+        elif name in ("game", "seat", "spot"):   # (19f.3)
+            use = getattr(context, "use_" + name, None)
+            if use is not None:
+                use(args[name])
         elif name == "end":
             self.stack = []
         return True

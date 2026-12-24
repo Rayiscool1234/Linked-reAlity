@@ -365,6 +365,7 @@ def remember(thing, item, server):
         made = None
     data[thing.key] = {"server": server, "id": item["id"], "name": item["name"], "version": item.get("version", 1),
                        "author": item["author"]["name"], "code": item["author"]["code"], "hash": made,
+                       "made_by": item.get("made_by") or "",   # (19f.3: whose work it is: kept with every copy)
                        "at": round(time.time())}
     data.setdefault("got", {})
     data["got"][f"{server}|{item['id']}"] = item.get("version", 1)

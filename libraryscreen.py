@@ -339,13 +339,15 @@ class LibraryScreen(EditorParts):
             kind = self.only[0]
         self.share = {"kind": kind, "things": libitems.things(kind), "pick": None, "name": "", "tags": "",
                       "description": "", "replaces": replaces, "origin": None, "unchanged": False,
-                      "author": self.author_name}
+                      "author": self.author_name, "mine": None, "made_by": ""}   # (19f.3: did you make it?)
         self.list_scroll = 0
         self.panel = "share"
         if replaces:
             self.share["name"] = replaces["name"]
             self.share["tags"] = " ".join(replaces.get("tags") or [])
             self.share["description"] = replaces.get("description") or ""
+            self.share["made_by"] = replaces.get("made_by") or ""
+            self.share["mine"] = not self.share["made_by"]
 
     def share_kind(self, step):
         kinds = list(self.only or library.KINDS)
@@ -366,6 +368,10 @@ class LibraryScreen(EditorParts):
             if thing.kind == "soul" and (not share["description"] or share.get("said") == share["description"]):
                 share["description"] = share["said"] = libitems.soul_words(thing)[:library.MAX_DESCRIPTION]   # (19f.2)
         share["origin"] = libitems.origin(thing)
+        if share["origin"] and share["origin"].get("made_by"):   # (19f.3: that credit stays)
+            share["mine"], share["made_by"] = False, share["origin"]["made_by"]
+        elif not share["replaces"]:
+            share["mine"], share["made_by"] = (True if share["origin"] else None), ""   # (changed: "based on" says whose)
         share["unchanged"] = False
         if share["origin"] and share["origin"].get("hash"):
             try:
@@ -387,6 +393,12 @@ class LibraryScreen(EditorParts):
         if not share["name"].strip():
             self._flash("Give it a name.", RED)
             return
+        if share["mine"] is None:   # (19f.3)
+            self._flash("Did you make this? Pick Yes or No.", RED)
+            return
+        if not share["mine"] and not share["made_by"].strip():
+            self._flash("Say who made it: it's shown with what you share.", RED)
+            return
         if not share["author"].strip():
             self._flash("Give your name: it's shown with what you share (with your code).", RED)
             return
@@ -407,8 +419,14 @@ class LibraryScreen(EditorParts):
         preview = libitems.preview(thing)
         import base64
         o = share["origin"]
+        made_by = "" if share["mine"] else share["made_by"].strip()[:library.MAX_MADE_BY]
+        description = share["description"].strip()
+        if made_by and not (self.welcome or {}).get("credit"):   # (a library older than 19f.3 has no place for it)
+            words = f"Art by {made_by}."
+            if words.lower() not in description.lower():
+                description = f"{words} {description}".strip()[:library.MAX_DESCRIPTION]
         offer = {"kind": share["kind"], "name": share["name"].strip(), "tags": share["tags"],
-                 "description": share["description"].strip(), "made_with": _version(), "size": len(blob),
+                 "description": description, "made": bool(share["mine"]), "made_by": made_by, "made_with": _version(), "size": len(blob),
                  "hash": digest, "replaces": share["replaces"]["id"] if share["replaces"] else None,
                  "based_on": {"id": o["id"], "name": o["author"], "code": o["code"]} if o else None,
                  "preview": base64.b64encode(preview).decode("ascii") if preview else "",
@@ -427,7 +445,7 @@ class LibraryScreen(EditorParts):
 
     def _start_typing(self, field):
         text = {"search": self.search}.get(field)
-        if self.share is not None and field in ("name", "tags", "description", "author"):
+        if self.share is not None and field in ("name", "tags", "description", "author", "made_by"):
             text = self.share[field]
         self.typing = {"field": field, "text": text or ""}
 
@@ -440,13 +458,13 @@ class LibraryScreen(EditorParts):
             if text != self.search:
                 self.search, self.page = text, 0
                 self._ask_list()
-        elif field in ("name", "tags", "description", "author") and self.share is not None:
+        elif field in ("name", "tags", "description", "author", "made_by") and self.share is not None:
             self.share[field] = text
         elif field == "reason":
             self.reason = text
 
     LIMITS = {"search": 60, "name": library.MAX_NAME, "tags": 100, "description": library.MAX_DESCRIPTION,
-              "reason": library.MAX_REASON, "author": 30}
+              "reason": library.MAX_REASON, "author": 30, "made_by": library.MAX_MADE_BY}
 
     def _type(self, evt):
         typing = self.typing
@@ -654,8 +672,8 @@ class LibraryScreen(EditorParts):
                 self._text(surface, _titled(item["kind"]), (box.centerx, box.centery - 10), DARK, center=True)
             self._text(surface, fit_text(self.small, self.filter_text(item["name"]), CARD_W - 12), (x + 6, y + 120),
                        YELLOW if chosen else WHITE)
-            author = item["author"]
-            by = f"by {self.filter_text(author['name'])} #{author['code']}" + (" (owner)" if author.get("owner") else "")
+            by = library.credit(item, self.filter_text, short=True) + \
+                (" (owner)" if item["author"].get("owner") and not item.get("made_by") else "")
             self._text(surface, fit_text(self.tiny, by, CARD_W - 12), (x + 6, y + 146), GREY, font=self.tiny)
             note = f"{item.get('downloads', 0)} downloads"
             if item.get("removed"):
@@ -702,8 +720,12 @@ class LibraryScreen(EditorParts):
         self._text(surface, fit_text(self.small, self.filter_text(item["name"]), width), (x, y), YELLOW)
         y += 28
         author = item["author"]
-        by = f"by {self.filter_text(author['name'])} #{author['code']}" + (" (owner)" if author.get("owner") else "")
-        self._text(surface, fit_text(self.small, by, width), (x, y), WHITE)
+        if item.get("made_by"):   # (19f.3) someone else's work, credited
+            self._text(surface, fit_text(self.small, library.credit(item, self.filter_text, short=True), width), (x, y), WHITE)
+            y += 24
+        by = ("shared " if item.get("made_by") else "") + f"by {self.filter_text(author['name'])} #{author['code']}" \
+            + (" (owner)" if author.get("owner") else "")
+        self._text(surface, fit_text(self.small, by, width), (x, y), GREY if item.get("made_by") else WHITE)
         y += 28
         facts = [f"{_titled(item['kind'])}, version {item.get('version', 1)}, {max(1, item.get('size', 0) // 1024)} KB, "
                  f"{item.get('downloads', 0)} downloads",
@@ -760,7 +782,7 @@ class LibraryScreen(EditorParts):
                                     enabled=not self.busy)
         if not item.get("mine"):
             self._small_button(surface, bx, y, "Report", self.report,
-                               "Tell the server's owner something's wrong with it (ripped, rude...).")
+                               "Tell the server's owner something's wrong with it (no credit, rude...).")
         if self.owner and not item.get("mine"):
             self._small_button(surface, x, y + 36, "Remove", self.remove, "Take it out of the library (you're the owner).")
 
@@ -830,6 +852,7 @@ class LibraryScreen(EditorParts):
         y = self._field(surface, x, y, width, "Tags", "tags", "A few words to find it by, like: kris grass castle.")
         y = self._field(surface, x, y, width, "Description", "description",
                         f"Optional: up to {library.MAX_DESCRIPTION} letters.", height=62)
+        y = self._made_row(surface, x, y, width)   # (19f.3)
         code = (self.welcome or {}).get("you", {}).get("code", "")
         y = self._field(surface, x, y, width, "Your name", "author",
                         f"Shown with what you share, with your code (#{code}), so nobody can pass as you.")
@@ -838,6 +861,28 @@ class LibraryScreen(EditorParts):
                                 "Put it in the library.", enabled=share["pick"] is not None and not self.busy)
         self._small_button(surface, bx, y, "Cancel", lambda: (setattr(self, "panel", None), setattr(self, "share", None)),
                            "Don't share anything.")
+
+    def _made_row(self, surface, x, y, width):
+        """(19f.3) "Did you make this?", and who did when it wasn't you."""
+        share = self.share
+        kept = bool(share["origin"] and share["origin"].get("made_by"))   # (someone else's from the library: it stays)
+        self._text(surface, "Did you make this?", (x, y + 4), GREY, font=self.tiny)
+        bx = x + self.tiny.size("Did you make this?")[0] + 12
+        for value, label in ((True, "Yes"), (False, "No")):
+            on = share["mine"] is value
+            w = self.tiny.size(label)[0] + 18
+            self._button(surface, (bx, y, w, 26), label, lambda v=value: share.update(mine=v),
+                         "You made it yourself." if value else "Someone else did: they get the credit, and you're "
+                         "shown as the one who shared it.", active=on, enabled=not kept, font=self.tiny)
+            bx += w + 8
+        y += 32
+        if share["mine"] is False:
+            if kept:
+                return self._lines(surface, [f"Made by {self.filter_text(share['made_by'])}: that credit stays with every copy."],
+                                   x, y, width, WHITE, font=self.tiny)
+            y = self._field(surface, x, y, width, "Made by", "made_by", "Who made it (an artist, a game, a site): shown as "
+                            "\"Art by ..., shared by ...\".")
+        return y
 
     def _draw_rules(self, surface):
         x, y, width = PANEL.x, PANEL.y, PANEL.width - 6

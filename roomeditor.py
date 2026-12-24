@@ -57,19 +57,22 @@ from types import SimpleNamespace
 import pygame
 
 import effects   # (19d)
+import contest   # (19f.3)
 import maplib
 import placelib as lib
 import worldfiles as wf
+from areas import BATTLE_NAMES, MAX_AREA, battles_off, clean_area
 from editorkit import DARK, HISTORY, OK, RED, WARN, History, Hot, held_ctrl, held_shift
 from formeditor import FormEditor
 from overworld import _object_box
+from patterns import PatternBook
 from pixeleditor import PixelEditor
 from paths import FONTS_DIR, MUSIC_DIR, VOICES_DIR
 from spritelib import SpriteLibrary
 from tiled import ObjectLayer
 from tilestab import TilesTab
 from ui import GREY, WHITE, YELLOW, fit_text
-from worlds import World, WorldError, read_manifest
+from worlds import World, WorldError, read_manifest, set_travel
 
 TOP = pygame.Rect(0, 0, 1280, 50)
 VIEW = pygame.Rect(0, 51, 766, 590)
@@ -85,6 +88,7 @@ ROW = 36
 ZOOMS = (1, 2, 3, 4)
 DRAFT_EVERY = 60.0
 AGAIN = (None, 1, 5, 10, 30, 60, 240)
+MORE_KINDS = ("travel", "game", "seat", "spot")   # (19f.3) on the bar's second row
 COLORS = {"door": (90, 150, 255), "trigger": (190, 110, 255), "wall": (255, 90, 90), "spawn": (120, 230, 140),
           "effect": (255, 230, 120)}   # (19d)
 NUMBERS = {
@@ -178,6 +182,8 @@ class Offer:
             self.transitions = world.transition_book().names()
         except Exception:   # (a world whose transitions can't be read still edits)
             self.transitions = []
+        own = PatternBook(root)   # (19f.3) attacks a dodge contest can mix in: the world's, if they're fair
+        self.own_patterns = sorted(n for n in own.names() if own.get(n).world and contest.fair(own.get(n)))
         self.spawns = {}
         for other in self.rooms:
             names = []
@@ -250,6 +256,7 @@ class RoomEditor(TilesTab, FormEditor):
         self.selected = None
         self.drag = None
         self.areas = []
+        self.more_kinds = False   # (19f.3) the bar shows the second row of kinds
 
     def _files(self):
         return LIVE_FILES if self.live is not None else FILES
@@ -331,6 +338,8 @@ class RoomEditor(TilesTab, FormEditor):
         self.room = self.world.room(self.room_id)
         self.tiled = [obj for layer in self.room.tmap.layers if isinstance(layer, ObjectLayer)
                       and layer.name != self.layer_name for obj in layer.objects]
+        self.map_off = battles_off(self.room.properties.get("no_battles"))   # (19f.3)
+        self.map_area = clean_area(self.room.properties.get("area"))   # (19f.3) what the map itself says
         self.offer = Offer(self.world, self.room_id, self.model)
         manifest = wf.read_json(root / "manifest.json") or {}
         self.world_format = manifest.get("format_version", 1) if isinstance(manifest, dict) else 1
@@ -1073,6 +1082,8 @@ class RoomEditor(TilesTab, FormEditor):
             sprite = self._enemy_look(thing)
         if kind == "chest" and not sprite:
             sprite = lib.CHEST_LOOK
+        if not sprite:   # (19f.3)
+            sprite = {"travel": lib.TRAVEL_LOOK, **lib.GAME_LOOKS}.get(kind)
         if kind in ("person", "shop") and not sprite:
             sprite = "player"
         if kind == "sign" and not sprite:
@@ -1173,15 +1184,21 @@ class RoomEditor(TilesTab, FormEditor):
         x, y = BAR.x + 6, BAR.y + 4
         self._text(surface, "Add:", (x, y + 4), GREY)
         x += self._width("Add:") + 8
-        for kind in lib.KINDS:
+        more = [k for k in lib.KINDS if k in MORE_KINDS]   # (19f.3: a second row of kinds)
+        for kind in more if self.more_kinds else [k for k in lib.KINDS if k not in MORE_KINDS]:
             label = {"spawn": "Spawn", "decoration": "Decor", "effect": "Effect"}.get(kind, lib.KIND_NAMES[kind])
             width = self._width(label, self.tiny) + 12
-            if x + width > BAR.right - 4:
-                x, y = BAR.x + 52, y + 32
             self._button(surface, (x, y, width, 28), label, lambda k=kind: self.add(kind=k),
                          f"Add {_a(lib.KIND_NAMES[kind].lower())} in the middle of the view.", enabled=not self.place.read_only,
                          font=self.tiny)
             x += width + 4
+
+        def turn():
+            self.more_kinds = not self.more_kinds
+        label = "< Back" if self.more_kinds else "More >"
+        self._button(surface, (x, y, self._width(label, self.tiny) + 12, 28), label, turn,
+                     "The other things you can add" + ("." if self.more_kinds else ": " + ", ".join(
+                         lib.KIND_NAMES[k].lower() + "s" for k in more) + "."), font=self.tiny)
         y = BAR.y + 40
         self._text(surface, "Walk as:", (BAR.x + 6, y + 2), GREY)
         x = BAR.x + 6 + self._width("Walk as:") + 6
@@ -1236,7 +1253,7 @@ class RoomEditor(TilesTab, FormEditor):
         rows.append(self._xy_row(path, kind in lib.RECT_KINDS))
         if kind in lib.RECT_KINDS:
             rows.append(self._wh_row(path))
-        if kind in ("person", "enemy", "spawn", "shop"):
+        if kind in ("person", "enemy", "spawn", "shop", "seat"):
             rows.append(self._choice_row("Facing", path + ("facing",), list(FACING_NAMES.items()),
                                          "Which way it faces.", default="down"))
         if kind in lib.HINT_KINDS:   # (19d fix 1)
@@ -1290,6 +1307,10 @@ class RoomEditor(TilesTab, FormEditor):
                                    f"{lib.MAX_ROOM_EFFECTS} effects a room)."))
         elif kind == "shop":
             rows += self._shop_rows(path, thing)
+        elif kind == "travel":
+            rows += self._travel_rows(path, thing)
+        elif kind in lib.GAME_LOOKS:   # (19f.3)
+            rows += self._game_rows(path, thing)
         if kind != "spawn":
             rows.append(self._condition_row(path))
         if self.only is not None:   # (16c.5: one thing: removing is F > Remove, in the world)
@@ -1387,6 +1408,84 @@ class RoomEditor(TilesTab, FormEditor):
                 rows.append(self._words_row("Locked says", path + ("lock_text",), "What it says while it's locked.",
                                             lib.MAX_TEXT))
         return rows
+
+    def _travel_rows(self, path, thing):
+        """(19f.3) A travel door: its look, its lock, and which areas the world's doors list."""
+        rows = [self._look_row(path + ("sprite",), lib.TRAVEL_LOOK, "Its look (an animated one can keep moving).")]
+        rows.append(self._flag_row("Locked until", path + ("locked",), "A flag: until it's set, the door doesn't open, "
+                                   "and nobody without it can come out here either (empty: never locked)."))
+        if thing.get("locked"):
+            rows.append(self._words_row("Locked says", path + ("lock_text",), "What it says while it's locked.", lib.MAX_TEXT))
+        area = self.model["room"].get("area", self.map_area)
+        rows.append(self._note(f"Z lists every area that has a travel door. Its own area is {area}." if area else
+                               "Z lists every area that has a travel door. This room is in no area yet (Room tab > Area), "
+                               "so the door goes by the room's name.", GREY if area else WARN))
+        if self.live is None:
+            rows.append(self._travel_switch())
+        return rows
+
+    def _game_rows(self, path, thing):
+        """(19f.3) A game's sign, a seat, or a hiding spot."""
+        kind = thing["kind"]
+        rows = [self._look_row(path + ("sprite",), lib.GAME_LOOKS[kind], "Its look.")]
+        if kind == "seat":
+            return rows + [self._note("Press Z to sit on it, any time. Musical chairs uses all the seats in the sign's room "
+                                      "(it takes one away each round).")]
+        if kind == "spot":
+            return rows + [self._note("In hide and seek, press Z to get in and out of it. A seeker presses Z on it to look "
+                                      "inside. The rest of the time it's just there.")]
+        rows.insert(0, self._choice_row("Game", path + ("game",), list(lib.GAME_NAMES.items()), "Which game starts here."))
+        rows.append(self._flag_row("Winning sets", path + ("flag",), "A flag the winner gets, for stories "
+                                   f"(empty: won_{thing['game']})."))
+        things = self.model["things"]
+        if thing["game"] == "chairs":
+            seats = sum(t["kind"] == "seat" for t in things)
+            rows.append(self._note(f"It uses the seats in this room: {seats} so far. With 5 players, 4 are used in the first "
+                                   "round." if seats else "It needs seats in this room: add some with the bar (More > Seat).",
+                                   GREY if seats else WARN))
+        elif thing["game"] == "hide":
+            area = clean_area(self.model["room"].get("area", self.map_area))
+            rows.append(self._note(f"It's played in the whole area: {area}." if area else "It's played in this room only, as it "
+                                   "has no area (Room tab > Area)."))
+            rows.append(self._note("Players hide behind things, in hiding spots, or as an object (a pot, a bush, or one of this "
+                                   "world's decorations)."))
+        else:
+            rows.append(self._note("Everyone dodges the same bullets, faster and faster. The last one left wins."))
+            fits = [p for p in self.offer.own_patterns]
+            if fits:
+                rows.append(self._note("Attacks of this world's to mix in (ones that don't aim at the SOUL):"))
+            for name in fits[:12]:
+                def draw(surface, x, y, name=name):
+                    picks = thing.get("patterns") or []
+
+                    def turn():
+                        new = [p for p in picks if p != name] if name in picks else (picks + [name])[:lib.MAX_PICKS]
+                        self._set(path + ("patterns",), new or None)
+                    self._button(surface, (x + 20, y, 300, 28), name, turn, "In or out.", active=name in picks,
+                                 enabled=not self.place.read_only)
+                rows.append((30, draw))
+        return rows
+
+    def _travel_switch(self):
+        names = {"all": "Every area", "visited": "Only visited (others \"???\")"}
+        help = "Which areas travel doors name, for the whole world. Saved straight away."
+
+        def step(_direction):
+            info = self.world.info
+            mode = "visited" if info.travel == "all" else "all"
+            try:
+                set_travel(self.place.world_root, mode)
+            except (OSError, ValueError) as err:
+                self._flash(f"Couldn't change it: {err}", RED)
+                return
+            info.travel = mode
+            self._flash("Saved for the whole world.", OK)
+
+        def draw(surface, x, y):
+            self._label(surface, x, y, "List shows", help)
+            self._cycle(surface, pygame.Rect(x + LABEL_W, y, PANEL.width - LABEL_W - 12, 30), self.world.info.travel, names,
+                        step, help, enabled=not self.place.read_only)
+        return (ROW, draw)
 
     def _enemy_rows(self, path, thing):
         rows = []
@@ -1857,6 +1956,22 @@ class RoomEditor(TilesTab, FormEditor):
             rows += self._history_rows()
         music = [(None, "The map's own"), ("", "Silence")] + [(t, t) for t in self.offer.tracks]
         rows.append(self._choice_row("Music", ("room", "music"), music, "What plays in this room."))
+        rows.append(self._words_row("Area", ("room", "area"), "The part of the world this room belongs to (Field, Castle "
+                                    "Town). Rooms with the same area are one place for travel doors and games.", MAX_AREA))
+        counts = {}
+        for room, area in self.world.atlas().areas.items():   # (19f.3: as saved)
+            if area and room != self.room_id:
+                counts[area] = counts.get(area, 0) + 1
+        if self.map_area and "area" not in self.model["room"]:
+            rows.append(self._note(f"The map says it's in {self.map_area}."))
+        if counts:
+            rows.append(self._note("Areas so far: " + ", ".join(f"{a} ({n} room{'s' if n != 1 else ''})" for a, n in
+                                                                sorted(counts.items(), key=lambda p: p[0].lower())) + "."))
+        rows.append(self._header("Battles here", "the server's rules still come first"))   # (19f.3)
+        for kind, help in (("enemies", "Enemies and random battles. Off: the room's enemies aren't there."),
+                           ("friendly", "Whether players can challenge each other in this room."),
+                           ("story", "Battles a story or a script starts here.")):
+            rows.append(self._toggle_row(BATTLE_NAMES[kind], ("room", "battles", kind), help, default=kind not in self.map_off))
         has_enter = "enter" in self.model["room"]
 
         def draw_enter(surface, x, y):
