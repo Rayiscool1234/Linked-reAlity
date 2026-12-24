@@ -20,13 +20,18 @@ What the server sends back:
     begin {game, in, players, ...}      it starts in "in" seconds. dodge: seed, picks, lives.
                               hide: seekers, hide_for, seek_for, props, rooms
     hearts {at}  gone {id, secs}                 dodge
-    music {seats, round}  stop {}  seated {seat, id}  early {}  round {out, left}     chairs
+    music {seats, round, still}  stop {}  seated {seat, id}  early {}  round {out, left, still}
+                              chairs. still: how long you may stand still while the music
+                              plays; in round: they're out because they did
     seek {left}  found {id, by}  nothing {}  hidden {spot, look}                      hide
-    over {winners, results}   and to a winner: won {game, flag}
+    over {winners, results, how, last}   and to a winner: won {game, flag}. hide: how is
+                              "found" (everyone was) or "time"; last: who hid the longest
 
 The dodge contest plays in everyone's own game from one seed (contest.py); the server keeps
 the order they went out in. In the other two the server decides everything: who got a
-seat, and who was found. While hide and seek runs, hiders have no name tag, whoever is in a
+seat, who stood still for too long, and who was found. Hide and seek: whoever is still hidden
+when the time is up wins; if everyone is found first, whoever counted wins, and with two or
+more hiders so does the one who hid the longest (19f.3 fix 2). While hide and seek runs, hiders have no name tag, whoever is in a
 spot isn't sent to anyone, and the roster doesn't say which room a hider is in.
 
 Winners go on the sign's scoreboard (games.json in the data folder) and get its flag, for
@@ -38,6 +43,7 @@ import re
 import time
 
 from saves import read_json, write_json_atomic
+from versions import has as version_has
 
 KINDS = ("dodge", "chairs", "hide")
 NAMES = {"dodge": "Dodge contest", "chairs": "Musical chairs", "hide": "Hide and seek"}
@@ -57,6 +63,10 @@ NEAR_SEAT = 64
 HUG = 34                  # closer than this to a seat while the music plays, for HUG_TIME...
 HUG_TIME = 1.5
 HUG_WAIT = 1.0            # ...and you have to wait this long when it stops
+STILL = 3.0               # (19f.3 fix 2) standing still this long while the music plays: out
+STILL_SLACK = 0.25        # ...and a bit more, for a step that's still on its way here
+STILL_START = 1.0         # ...and to get going when the music starts
+LAST_LOOK = 2.0           # one left: this long to read why the other one is out
 HIDE_TIME = 30.0
 SEEK_TIME = 240.0
 CHECK_EVERY = 0.35
@@ -274,6 +284,7 @@ class Games:
             count = 1 + len(game.players) // 7
             game.seekers = self.rng.sample(game.players, min(count, len(game.players) - 1))
             game.alive = [p for p in game.players if p not in game.seekers]
+            game.counted, game.hiders = list(game.seekers), len(game.alive)
             game.checked = {}
             more = {"seekers": [p.id for p in game.seekers], "hide_for": HIDE_TIME, "seek_for": SEEK_TIME,
                     "props": list(PROPS), "rooms": sorted(self._rooms(game.sign))}
@@ -285,7 +296,7 @@ class Games:
             self.server.send_status(player)
         self.server.send_roster()
 
-    def _win(self, game, winners):
+    def _win(self, game, winners, **more):
         """It's over: the scoreboard, the winners' flag, and everyone's told."""
         game.phase, game.until = "over", time.monotonic()
         board = self.scores.setdefault(f"{game.sign.room}/{game.sign.id}", {})
@@ -306,7 +317,7 @@ class Games:
             self.server.log(f"[games] couldn't save the scoreboard: {err}")
         names = [p.name for p in winners]
         self._all(game, "over", game=game.kind, results=results,
-                  winners=[{"id": p.id, "name": p.name} for p in winners] if len(game.names) > 1 else [])
+                  winners=[{"id": p.id, "name": p.name} for p in winners] if len(game.names) > 1 else [], **more)
         if len(game.names) > 1 and winners:
             for player in winners:
                 self._send(player, "won", game=game.kind, flag=game.sign.flag or f"won_{game.kind}")
@@ -400,6 +411,8 @@ class Games:
             self._all(game, "off", why="The seats are gone, so the game is over.")
             return self._end(game)
         if len(game.alive) <= 1:
+            if game.alive and game.phase == "between" and now < game.until - BETWEEN + LAST_LOOK:
+                return None
             for player in list(game.alive):
                 self._gone(game, player, now - game.began)
                 return self._win(game, [player])
@@ -410,8 +423,11 @@ class Games:
             game.active = self.rng.sample(sorted(seats), count)
             game.taken, game.near = {}, {}
             game.phase, game.until = "music", now + self.rng.uniform(*MUSIC)
-            self._all(game, "music", seats=game.active, round=game.round, alive=[p.id for p in game.alive])
+            game.stood = {p: (p.x, p.y, now + STILL_START) for p in game.alive if version_has(p.version, "chairs_timer")}
+            self._all(game, "music", seats=game.active, round=game.round, alive=[p.id for p in game.alive], still=STILL)
         elif game.phase == "music":
+            if self._stood_still(game, now):
+                return None
             for player in game.alive:   # (standing over a seat until it stops doesn't help)
                 close = any(math.hypot(player.x - seats[s].x, player.y - seats[s].y) < HUG for s in game.active if s in seats)
                 game.near[player] = (game.near.get(player) or now) if close else None
@@ -429,6 +445,26 @@ class Games:
             game.phase, game.until = "between", now + BETWEEN
             self._all(game, "round", out=[p.id for p in out], left=len(game.alive))
         return None
+
+    def _stood_still(self, game, now):
+        """Whoever hasn't taken a step for STILL seconds is out, and that ends the round (a
+        game from before 19f.3 fix 2 shows no timer, so it doesn't count there)."""
+        for player, (x, y, _since) in list(game.stood.items()):
+            if (player.x, player.y) != (x, y):
+                game.stood[player] = (player.x, player.y, now)
+        stood = {p: now - since for p, (_x, _y, since) in game.stood.items() if p in game.alive}
+        if not any(t >= STILL + STILL_SLACK for t in stood.values()):
+            return False
+        out = [p for p in game.alive if stood.get(p, 0) >= STILL + STILL_SLACK / 2]   # (both at once: both)
+        if len(out) == len(game.alive):
+            self._all(game, "off", why="Everyone stood still for too long, so nobody wins.")
+            self._end(game)
+            return True
+        for player in out:
+            self._gone(game, player, now - game.began)
+        game.phase, game.until = "between", now + BETWEEN
+        self._all(game, "round", out=[p.id for p in out], left=len(game.alive), still=True)
+        return True
 
     def _sit(self, player, game, message):
         seat = message.get("seat")
@@ -448,12 +484,16 @@ class Games:
 
     def _tick_hide(self, game, now):
         if not game.alive or not game.seekers:
-            # the last one hidden wins (nobody seeking any more: everyone still hidden does)
-            last = game.results[-1][3] if game.results else None
-            winners = list(game.alive) or ([last] if last in game.players else [])
+            # nobody seeking any more: everyone still hidden wins. Everyone found: whoever counted
+            # does, and the last one hidden too if there were others to outlast
+            winners, how, last = list(game.alive), "time", None
+            if not winners and game.phase == "seeking":
+                last = game.results[-1][3] if game.hiders > 1 and game.results[-1][3] in game.seekers else None
+                winners = [p for p in game.counted if p in game.players] + ([last] if last is not None else [])
+                how = "found"
             for player in list(game.alive):
                 self._gone(game, player, now - game.began)
-            return self._win(game, winners)
+            return self._win(game, winners, how=how, last=last.id if last is not None else None)
         if game.phase == "ready" and now >= game.began:
             game.phase, game.until = "hiding", now + HIDE_TIME
         elif game.phase == "hiding" and now >= game.until:
@@ -463,7 +503,7 @@ class Games:
             winners = list(game.alive)
             for player in winners:
                 self._gone(game, player, now - game.began)
-            return self._win(game, winners)
+            return self._win(game, winners, how="time")
         return None
 
     def _as(self, player, game, message):

@@ -806,8 +806,8 @@ a place on the sign's scoreboard and a flag for stories (the sign's own, or `won
 | Game | How it goes | What the room needs |
 |---|---|---|
 | Dodge contest | Everyone's heart in one box, the same bullets, faster and faster. Three hits and you're out; the last one left wins. You can also try it alone, without a server | A sign |
-| Musical chairs | Walk around while the music plays. When it stops, **Z** at a seat jumps onto it; there's one too few. Waiting right at a seat costs you a second | A sign and some **Seats** |
-| Hide and seek | One counts for 30 seconds while the others hide: behind things, in a **Hiding spot** (**Z** gets in and out), or as an object (**Q**). The seeker presses **Z** in front of someone to find them, and whoever is found seeks too. The last one hidden wins. It's played in the sign's whole area, and leaving it puts you out | A sign, and hiding spots if you like |
+| Musical chairs | Walk around while the music plays. When it stops, **Z** at a seat jumps onto it; there's one too few. Stand still for 3 seconds while the music plays and you're out: a timer over your head shows it as soon as you stop. Waiting right at a seat costs you a second | A sign and some **Seats** |
+| Hide and seek | One counts for 30 seconds while the others hide: behind things, in a **Hiding spot** (**Z** gets in and out), or as an object (**Q**). The seeker presses **Z** in front of someone to find them, and whoever is found seeks too. Whoever is still hidden after 4 minutes wins; if everyone is found first, whoever counted wins, and with two or more hiding, so does the one who hid the longest. It's played in the sign's whole area, and leaving it puts you out | A sign, and hiding spots if you like |
 
 While hide and seek runs, hiders have no name tag, and the player list doesn't say where they are.
 

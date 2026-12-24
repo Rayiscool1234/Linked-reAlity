@@ -35,10 +35,11 @@ from ui import GREY, WHITE, YELLOW, Button, Label, Menu, Row, TextBlock, fit_tex
 ABOUT = {
     "dodge": "Everyone's heart is in one box and dodges the same bullets, faster and faster. Three hits and you're out; "
              "the last one left wins. No HP is lost.",
-    "chairs": "Walk around while the music plays. When it stops, press Z at a seat to jump on it: there's one too few. "
-              "Whoever is left standing is out.",
+    "chairs": "Walk around while the music plays: stand still for 3 seconds and you're out. When it stops, press Z at a "
+              "seat to jump on it: there's one too few, and whoever is left standing is out.",
     "hide": "One of you counts while the others hide: behind things, in hiding spots, or as an object. The seeker presses Z "
-            "in front of someone to find them, and whoever is found seeks too. The last one hidden wins.",
+            "in front of someone to find them, and whoever is found seeks too. If everyone is found, the seeker wins; if not, "
+            "whoever is still hidden does.",
 }
 Z_KEYS = (pygame.K_z, pygame.K_RETURN)
 LOOK_KEY = pygame.K_q
@@ -77,6 +78,7 @@ class GamesPlay:
         self.results = None
         self.seekers, self.hidden, self.look, self.spot = set(), 0, None, None
         self.seats, self.seated, self.taken, self.alive = [], False, set(), set()
+        self.still_for, self.stood = 0.0, (0, 0, 0.0)    # chairs: how long you may stand still, and since when you do
         self.leaving_at = -9.0
         self.free_room()
 
@@ -260,8 +262,21 @@ class GamesPlay:
             self.results = {"winners": winners, "mine": mine, "until": self.time + RESULTS_FOR,
                             "rows": [r for r in m.get("results") or [] if isinstance(r, dict)][:8]}
             return
+        text = "You won!" if mine else f"{names} won!" if names else "It's over."
+        last, how = m.get("last"), m.get("how") if winners else None
+        if how == "found":     # (hide and seek: whoever counted won, and maybe who hid the longest)
+            seekers = " and ".join(str(w.get("name", "?"))[:20] for w in winners if w.get("id") != last)
+            longest = next((str(w.get("name", "?"))[:20] for w in winners if w.get("id") == last), None)
+            if mine:
+                text = "You won! You hid the longest." if last == self.you else "You won! Everyone's been found."
+            elif seekers:
+                text = f"{seekers} won: everyone's been found!" + (f" {longest} hid the longest and wins too." if longest else "")
+            else:
+                text = f"{longest} hid the longest and won!"
+        elif how == "time":
+            text = "You won! They didn't find you." if mine else f"{names} won: still hidden!"
         self.stop()
-        self.say("You won!" if mine else f"{names} won!" if names else "It's over.", YELLOW if mine else WHITE, 5)
+        self.say(text, YELLOW if mine else WHITE, 6)
 
     def _on_won(self, m):
         flag = m.get("flag")
@@ -456,6 +471,8 @@ class GamesPlay:
         self.phase, self.seated, self.taken = "music", False, set()
         self.seats = [s for s in m.get("seats") or [] if isinstance(s, str)]
         self.alive = set(m.get("alive") or self.alive)
+        self.still_for = min(60.0, max(0.0, float(m.get("still") or 0)))   # (0: a server from before 19f.3 fix 2)
+        self.stood = (*ow.snapshot()[1:3], self.time + 0.3)
         every = {o.properties["ref"] for o in ow.room.talkables if o.cls == "game_seat" and "ref" in o.properties}
         ow.away, ow.held = every - set(self.seats), False
         if ow.player.action == "sit":
@@ -488,13 +505,24 @@ class GamesPlay:
         out = set(m.get("out") or [])
         self.alive -= out
         self.phase = "between"
-        ow = self.hooks.overworld()
+        ow, still = self.hooks.overworld(), bool(m.get("still"))
         if self.you in out:
             ow.held = False
-            self.say("No seat left: you're out!", RED, 4)
+            self.sfx("hurt")
+            self.say("You stood still for too long: you're out!" if still else "No seat left: you're out!", RED, 4)
         elif out:
-            self.say(f"{' and '.join(self.names.get(i, '?') for i in sorted(out))} {'is' if len(out) == 1 else 'are'} out. "
+            self.say(f"{' and '.join(self.names.get(i, '?') for i in sorted(out))} "
+                     f"{'stood still for too long and ' if still else ''}{'is' if len(out) == 1 else 'are'} out. "
                      f"{m.get('left', 0)} left.", WHITE, 3)
+
+    @property
+    def stopped(self):
+        """Seconds you have left to take a step while the music plays, or None: you're
+        walking, or it doesn't matter now. The server keeps its own time (games.py)."""
+        if self.game != "chairs" or self.phase != "music" or not self.still_for or self.you not in self.alive:
+            return None
+        still = self.time - self.stood[2]
+        return max(0.0, self.still_for - still) if still > 0.15 else None
 
     def use_seat(self, seat):
         """Z on a seat, by itself: only the game says who may while it's on."""
@@ -610,6 +638,10 @@ class GamesPlay:
 
     def update(self, dt):
         self.time += dt
+        if self.game == "chairs" and self.phase == "music":
+            at = self.hooks.overworld().snapshot()[1:3]
+            if at != self.stood[:2]:
+                self.stood = (*at, self.time)
         if self.menu.visible and getattr(self, "count_label", None) is not None and self.sign is not None:
             names = (self.lobby or self.sign).get("names") or []
             self.count_label.set_text(self._count_text(names))
@@ -655,8 +687,24 @@ class GamesPlay:
                      "stop": "Find a seat! (Z)", "between": "The next round is coming"}.get(self.phase, "")
             if self.you not in self.alive:
                 words = "You're out: watch how it ends"
-            self._bar(screen, [(f"{words}  -  {len(self.alive)} left", YELLOW if self.phase == "stop" else WHITE)])
+            left = self.stopped
+            if left is not None:
+                words = "Keep walking, or you're out!"
+            self._bar(screen, [(f"{words}  -  {len(self.alive)} left", RED if left is not None else YELLOW if self.phase == "stop" else WHITE)])
+            if left is not None:
+                self._draw_stopped(screen, left)
         self._draw_note(screen)
+
+    def _draw_stopped(self, screen, left):
+        """The seconds you have left, over your head, and a line that runs out."""
+        x, top = self.hooks.overworld().heads(self.you)[self.you]
+        color = RED if left <= 1 else YELLOW
+        box = pygame.Surface((56, 58), pygame.SRCALPHA)
+        box.fill((0, 0, 0, 200))
+        at = (round(x) - 28, max(64, round(top) - 60))   # (clear of the line at the top)
+        screen.blit(box, at)
+        self._text(screen, str(math.ceil(left)), (at[0] + 28, at[1] + 6), color, self.font)
+        pygame.draw.rect(screen, color, (at[0] + 6, at[1] + 48, max(1, round(44 * left / self.still_for)), 4))
 
     def _draw_hide(self, screen, left):
         if self.you in self.seekers:
