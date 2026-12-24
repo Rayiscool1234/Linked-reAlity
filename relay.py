@@ -7,14 +7,15 @@ other directly. Runs on your VM next to the master (no window, no pygame):
 
 How it works: when hole punching fails, the master gives the host and the player the
 same token. Both connect here and send {"t": "pair", "token", "role"}. Once both have
-arrived, each gets {"t": "paired"} and from then on the relay just copies bytes between
-them (the game's own messages, which the relay doesn't read).
+arrived, each gets {"t": "paired", "kb_per_s": the speed limit, 0 for none} and from then
+on the relay just copies bytes between them (the game's own messages, which the relay
+doesn't read).
 
 Its budget (all in services.json, see Deploy/SETUP.md):
-    monthly_cap_gb       traffic the relay may send each calendar month (UTC)
+    monthly_cap_gb       traffic the relay may send each calendar month (UTC); 0: no cap
     stop_new_at_percent  past this much of the cap, new sessions are refused
-    session_kb_per_s     the most one player's session may use, each way
-    host_kb_per_s        the most all of one host's sessions may use together
+    session_kb_per_s     the most one player's session may use, each way; 0: no limit
+    host_kb_per_s        the most all of one host's sessions may use together; 0: no limit
 At 100% of the cap, open sessions are closed too, so the cap is never passed by much.
 Usage is kept in relay_usage.json beside services.json (written every minute and when
 stopping). The secret shared with the master is in relay_secret.txt, made on first run.
@@ -43,7 +44,7 @@ DEFAULTS = {
     "master": {"port": 7780, "relay_address": "", "relay_port": RELAY_PORT, "probe": True,
                "max_servers": 2000, "per_ip": 32},
     "relay": {"port": RELAY_PORT, "monthly_cap_gb": 800, "stop_new_at_percent": 95,
-              "session_kb_per_s": 32, "host_kb_per_s": 256, "max_sessions": 400,
+              "session_kb_per_s": 0, "host_kb_per_s": 0, "max_sessions": 400,
               "sessions_per_host": 32, "usage_file": "relay_usage.json"},
 }
 
@@ -126,7 +127,7 @@ class Usage:
     def __init__(self, path, cap_bytes, stop_new_fraction):
         self.path = Path(path)
         self.cap = cap_bytes
-        self.stop_new = cap_bytes * stop_new_fraction
+        self.stop_new = cap_bytes * stop_new_fraction   # (cap 0: never)
         self.month = _month()
         self.bytes_out = 0
         if self.path.exists():
@@ -147,6 +148,11 @@ class Usage:
     def fraction(self):
         return self.bytes_out / self.cap if self.cap else 0.0
 
+    @property
+    def full(self):
+        """Whether new sessions are refused until next month."""
+        return self.cap > 0 and self.bytes_out >= self.stop_new
+
     def save(self):
         try:
             write_json(self.path, {"month": self.month, "bytes_out": self.bytes_out,
@@ -155,6 +161,8 @@ class Usage:
             print(f"[relay] couldn't save usage: {err}")
 
     def text(self):
+        if not self.cap:
+            return f"{self.month}: {self.bytes_out / 1e9:.2f} GB (no monthly cap)"
         return (f"{self.month}: {self.bytes_out / 1e9:.2f} GB of {self.cap / 1e9:.0f} GB "
                 f"({self.fraction * 100:.1f}%)")
 
@@ -164,20 +172,23 @@ def _month():
 
 
 class Bucket:
-    """Allows `rate` bytes a second, in bursts of up to a second's worth."""
+    """Allows `rate` bytes a second, in bursts of up to a second's worth (0: no limit)."""
 
     def __init__(self, rate):
         self.rate = rate
-        self.tokens = rate
+        self.tokens = rate or CHUNK
         self.at = time.monotonic()
 
     def available(self, now):
+        if not self.rate:
+            return CHUNK
         self.tokens = min(self.rate, self.tokens + (now - self.at) * self.rate)
         self.at = now
         return int(self.tokens)
 
     def take(self, count):
-        self.tokens -= count
+        if self.rate:
+            self.tokens -= count
 
 
 # --- The relay ---
@@ -217,12 +228,12 @@ class Relay:
         settings = config["relay"]
         self.secret = config["secret"]
         self.port = int(settings["port"])
-        self.session_rate = int(settings["session_kb_per_s"] * 1024)
-        self.host_rate = int(settings["host_kb_per_s"] * 1024)
+        self.session_rate = max(0, int(settings["session_kb_per_s"] * 1024))   # (0: no limit)
+        self.host_rate = max(0, int(settings["host_kb_per_s"] * 1024))
         self.max_sessions = int(settings["max_sessions"])
         self.per_host = int(settings["sessions_per_host"])
         usage_file = Path(config.get("folder", ".")) / settings["usage_file"]   # (absolute stays so)
-        self.usage = Usage(usage_file, int(settings["monthly_cap_gb"] * 1e9),
+        self.usage = Usage(usage_file, max(0, int(settings["monthly_cap_gb"] * 1e9)),
                            settings["stop_new_at_percent"] / 100)
         self.log = log
         self.selector = None
@@ -368,7 +379,7 @@ class Relay:
         if checked is None or role not in ("host", "player"):
             return self._refuse(entry, "The relay didn't accept this connection (a bad or old token).")
         session, host = checked
-        if self.usage.bytes_out >= self.usage.stop_new:
+        if self.usage.full:
             if not self.warned_full:
                 self.warned_full = True
                 self.log(f"[relay] refusing new sessions: {self.usage.text()}")
@@ -390,9 +401,11 @@ class Relay:
     def _pair(self, host_entry, player_entry):
         del self.pending[host_entry.session]
         sides = []
+        limits = [rate for rate in (self.session_rate, self.host_rate) if rate]
+        speed = max(1, min(limits) // 1024) if limits else 0
         for entry in (host_entry, player_entry):
             del self.waiting[entry.conn.sock]
-            entry.conn.send({"t": "paired"})
+            entry.conn.send({"t": "paired", "kb_per_s": speed})
             side = Side(entry.conn.sock, entry.ip)
             side.outbox += entry.conn.outbox
             sides.append((entry, side))

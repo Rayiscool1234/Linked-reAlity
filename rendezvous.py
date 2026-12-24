@@ -166,6 +166,9 @@ def meet_at_relay(relay, master_host, role, seconds=RELAY_WAIT):
     if message["t"] != "paired":
         line.close()
         raise ConnectError("The relay answered oddly.")
+    speed = message.get("kb_per_s")   # (19f.3 fix 1; a relay from before doesn't say)
+    if isinstance(speed, int) and not isinstance(speed, bool) and speed >= 0:
+        line.conn.relay_kb = speed
     if line.waiting:   # the game's own messages arrived with it: put them back, unread
         line.conn.inbox[:0] = b"".join(encode(m) for m in line.waiting)
     return line.conn
@@ -395,7 +398,7 @@ class MasterLink:
             relay = message.get("relay")
             if isinstance(relay, dict):
                 conn = meet_at_relay(relay, self.address[0], "host")
-                conn.relayed = True   # (17a: world downloads through the relay are capped)
+                conn.relayed = True   # (17a: said to who downloads the world, for "about how long")
                 self.server.adopt(conn)
         except ConnectError:
             pass

@@ -37,7 +37,7 @@ from worlds import WorldError, read_manifest
 DOWNLOADS_DIR = USER_DIR / "downloads"
 KEEP = 3
 SPARE_BYTES = 50 * 1024 * 1024   # room left over on the disk after a download
-RELAY_SPEED = 30 * 1024          # bytes a second, for "about how long" through the relay
+RELAY_SPEED = 30 * 1024          # bytes a second, through a relay that doesn't say its limit (before 19f.3 fix 1)
 DIRECT_SPEED = 1024 * 1024       # (the server sends at most this; worldshare.RATE)
 
 
@@ -165,9 +165,15 @@ def prune(world_id, keep_root=None):
             delete_copy(entry)
 
 
-def about(size, relayed):
-    """"about 2 minutes": roughly how long size bytes take."""
-    seconds = size / (RELAY_SPEED if relayed else DIRECT_SPEED)
+def about(size, relayed, relay_kb=None):
+    """"about 2 minutes": roughly how long size bytes take. relay_kb: the relay's limit in
+    KB a second (0: none; None: it didn't say)."""
+    speed = DIRECT_SPEED
+    if relayed and relay_kb is None:
+        speed = RELAY_SPEED
+    elif relayed and relay_kb:
+        speed = min(DIRECT_SPEED, relay_kb * 1024)
+    seconds = size / speed
     if seconds < 10:
         return "a few seconds"
     if seconds < 90:
@@ -196,6 +202,7 @@ class WorldDownload:
         self.done_bytes = 0
         self.place = 0             # in line, while waiting
         self.relayed = False
+        self.relay_kb = None       # the relay's speed limit, if it said (about())
         self.root = None
         self.started = None
         self._wanted = []          # paths, in the order they come
@@ -251,6 +258,7 @@ class WorldDownload:
             return self._fail(f"The server's world can't be downloaded: {err}")
         self.files = files
         self.relayed = message.get("relayed") is True
+        self.relay_kb = getattr(self.client.conn, "relay_kb", None)
         try:
             self._prepare()
         except OSError as err:

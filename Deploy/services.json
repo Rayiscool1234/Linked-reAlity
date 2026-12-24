@@ -11,8 +11,8 @@
     "port": 7781,
     "monthly_cap_gb": 800,
     "stop_new_at_percent": 95,
-    "session_kb_per_s": 32,
-    "host_kb_per_s": 256,
+    "session_kb_per_s": 0,
+    "host_kb_per_s": 0,
     "max_sessions": 400,
     "sessions_per_host": 32,
     "usage_file": "relay_usage.json"

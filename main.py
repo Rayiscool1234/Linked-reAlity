@@ -3554,7 +3554,7 @@ def show_download():
             lines.append((problem, ERROR_COLOR))
         else:
             lines.append((f"{server} runs {world}, and you don't have the same copy. Download it "
-                          f"({size_text(fetch.need)}, {download_about(fetch.need, fetch.relayed)}) and join?", WHITE))
+                          f"({size_text(fetch.need)}, {download_about(fetch.need, fetch.relayed, fetch.relay_kb)}) and join?", WHITE))
             if fetch.reused:
                 lines.append((f"({size_text(fetch.reused)} of it is already on this computer.)", GREY))
             lines.append(("It's kept apart from your own worlds and checked before it's used.", GREY))

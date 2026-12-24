@@ -48,10 +48,10 @@ traffic a month:
 
 | Setting | Default | What it does |
 | --- | --- | --- |
-| `relay.monthly_cap_gb` | 800 | Traffic the relay may send each calendar month (UTC). Leaves 200 GB of the 1 TB spare. |
+| `relay.monthly_cap_gb` | 800 | Traffic the relay may send each calendar month (UTC). Leaves 200 GB of the 1 TB spare. `0` means no cap: only for a server whose traffic is unlimited or free. |
 | `relay.stop_new_at_percent` | 95 | Past this share of the cap, new relay sessions are refused with a message. Sessions already open keep going. |
-| `relay.session_kb_per_s` | 32 | The fastest one player's session may go, each way. Normal play needs a few KB/s. |
-| `relay.host_kb_per_s` | 256 | The fastest all of one host's relayed players may go together. |
+| `relay.session_kb_per_s` | 0 | The fastest one player's session may go, each way. `0` means no limit. Normal play needs a few KB/s; downloading a world uses up to 1 MB/s for as long as it takes. |
+| `relay.host_kb_per_s` | 0 | The fastest all of one host's relayed players may go together. `0` means no limit. |
 | `relay.max_sessions` | 400 | Relayed players at once, across all games. |
 | `relay.sessions_per_host` | 32 | Relayed players at once in one game. |
 | `master.relay_address` | (empty) | Where players find the relay. Empty means "the same address as the master". |
@@ -63,7 +63,8 @@ Hole punching and direct connections never use the VM's traffic, only the relay 
 
 A rough guide: a player in a busy room uses about 3–5 KB/s through the relay. 800 GB a
 month allows about 300 KB/s on average, so roughly 60–100 relayed players at any moment,
-all month long.
+all month long. A world that's downloaded through the relay counts too: 25 MB each time,
+for a big one, so 800 GB is about 32,000 of those.
 
 ## 3. Make the shared secret
 
@@ -221,6 +222,21 @@ the games at signs). Your own `services.json` is never replaced, so change one l
 then `sudo systemctl restart linked-reality-master`). Everyone is then asked to agree to the
 new rules once, before their next upload. If you wrote `rules` of your own there, they stay
 as they are.
+
+### Updating to 19f.3 fix 1
+
+Worlds of any size can be downloaded through the relay now (it stopped at 10 MB), and the
+relay has no speed limit unless you set one. `update.sh` copies the new `relay.py` and
+restarts the relay, but your own `services.json` still has the old limits, 32 and 256 KB a
+second. This sets both to 0 (none), and `rules_version` to 2 if you haven't yet:
+
+```
+sudo sed -i -E 's/("(session|host)_kb_per_s": *)[0-9.]+/\10/; s/("rules_version": *)1\b/\12/' /opt/linked-reality/services.json
+sudo systemctl restart linked-reality-master linked-reality-relay
+```
+
+Hosts need this version for worlds over 10 MB, since the host's game is what said no. Who
+joins can have an older one.
 
 ## Optional: a world that's always online
 

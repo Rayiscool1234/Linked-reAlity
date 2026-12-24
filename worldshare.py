@@ -22,7 +22,7 @@ fingerprint, before it keeps anything (downloads.py).
 
 At most MAX_ACTIVE downloads go at a time, each at most RATE bytes a second, so a host
 playing in the same game doesn't stutter; the rest wait in line, told their place.
-Through the relay (32 KB/s a player) at most RELAY_CAP bytes may be wanted.
+Through the relay it's the same, however big the world is (19f.3 fix 1; before, 10 MB at most).
 """
 import base64
 import time
@@ -34,7 +34,6 @@ MAX_ACTIVE = 2
 RATE = 1024 * 1024              # bytes a second, each download
 PIECE = 192 * 1024              # bytes of file in one message (256 KB once in base64)
 BACKLOG = 2 * PIECE             # unsent bytes allowed to wait in a connection before more
-RELAY_CAP = 10 * 1024 * 1024
 
 
 class Download:
@@ -94,12 +93,6 @@ class WorldShare:
         if not isinstance(paths, list) or not all(isinstance(p, str) and p in self.by_path for p in paths) \
                 or len(set(paths)) != len(paths):
             return self.server._refuse(player, "That isn't a list of the world's files.")
-        size = sum(self.by_path[p][0] for p in paths)
-        if getattr(player.conn, "relayed", False) and size > RELAY_CAP:
-            return self.server._refuse(player, (
-                f"Through the relay, worlds of up to {RELAY_CAP >> 20} MB can be downloaded, and this "
-                f"needs {_mb(size)}. Get {self.server.world.info.name} from whoever runs it, and "
-                "import it from the Worlds menu."))
         download = Download(player, list(paths))
         player.download = download
         if not paths:
@@ -180,7 +173,3 @@ class WorldShare:
 
 def server_hash(server):
     return server.world_hash
-
-
-def _mb(size):
-    return f"{size / (1024 * 1024):.1f} MB" if size >= 1024 * 1024 else f"{max(1, size // 1024)} KB"
