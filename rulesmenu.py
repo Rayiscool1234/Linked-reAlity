@@ -24,6 +24,7 @@ import pygame
 
 from patterns import PatternBook
 from assets import LOOK, PORTRAITS, VOICE, Asset, Checker, character_portraits, list_looks, list_voices
+import builtabilities   # (19f.2)
 from abilities import ABILITIES, ELEMENT_NAMES, ELEMENTS, spell_for
 from battle import SPELLS
 from characters import list_characters
@@ -44,6 +45,7 @@ ATTACK_MODES = {"any": "Any", "only": "Only these"}
 OWN_BULLETS = (50, 100, 150, 200, 300, 400)       # players' own attacks' limits (15b)
 OWN_SPEEDS = (250, 350, 450, 600, 800, 1000)
 OWN_LENGTHS = (4, 6, 8, 10, 15, 20)
+BUILT_MOST = (20, 30, 40, 50, 60, 70, 80, 90, 100)   # (19f.2) a built ability's highest price here
 AGREE_DELAY = 5.0
 BODY = (940, 390)
 NOT_ALLOWED_COLOR = (255, 140, 140)
@@ -209,7 +211,8 @@ class RulesScreen:
         return self.menu.visible
 
     def open(self, rules, world, mode="view", title="Rules", note=None, character_note=None,
-             editable=True, versions=True, placing=True, shops=True, trades=True, share=True, magic=True, **callbacks):
+             editable=True, versions=True, placing=True, shops=True, trades=True, share=True, magic=True, built=True,
+             **callbacks):
         """callbacks: on_back(), on_agree(), on_leave(), on_save(rules) as the mode needs
         (on_save returns a problem to show, or None); live: what to say after saving.
         versions: False when the server's version has no rule for other versions."""
@@ -219,6 +222,7 @@ class RulesScreen:
         self.shops_ok = shops   # (16d) False: the server's version has no player shops
         self.trades_ok = trades   # (16e) False: ...nor trades
         self.magic_ok = magic     # (19f.1) False: ...nor SOUL abilities
+        self.built_ok = built     # (19f.2) False: ...nor limits for the ones players build
         self.share_ok = share and versions   # (17a) False: ...nor sharing its world (older than 16b.5 can't either)
         self.world = world
         self.mode = mode if mode != "edit" or editable else "view"
@@ -385,8 +389,13 @@ class RulesScreen:
         self.old_spells_mode = Cycle("Players' old spells", s, [None, True, False], None, self._set_magic,
                                      OLD_SPELL_NAMES, padding=4)
         self.kind_lock_toggle = Toggle("Stay human or monster", s, False, self._set_magic, padding=4)
-        self.magic_note = TextBlock(s, BODY[0], lines=2)
-        self.magic_list = ListBox(s, s, BODY[0], rows=4, on_select=self._toggle_magic)
+        self.magic_note = TextBlock(s, BODY[0], lines=1)
+        self.magic_list = ListBox(s, s, BODY[0], rows=3, on_select=self._toggle_magic)
+        self.built_ok = True   # (19f.2) abilities players build for a SOUL of their own colour
+        self.built_toggle = Toggle("Built abilities", s, True, self._set_magic, padding=4)
+        self.built_duels_toggle = Toggle("Also between players", s, True, self._set_magic, padding=4)
+        self.built_most = Cycle("Highest cost", s, list(BUILT_MOST), 100, self._set_magic, {n: f"{n}% TP" for n in range(101)}, padding=4)
+        self.built_strong = Toggle("Over 100% works at 100%", s, False, self._set_magic, padding=4)
         self.attack_mode = Cycle("Attacks", s, list(ATTACK_MODES), "any", self._set_battles, ATTACK_MODES, padding=4)
         self.choose_time = Cycle("Time to choose", s, list(CHOOSE_TIMES), 30, self._set_battles,
                                  {t: f"{t} s" for t in CHOOSE_TIMES}, padding=4)
@@ -865,18 +874,44 @@ class RulesScreen:
                 (f"Players' old spells (Heal Prayer, Rude Buster, Ice Shock, Pacify): "
                  f"{ {None: 'as the world decides (usually off)', True: 'on', False: 'off'}[rules.old_spells]}.", WHITE),
                 ("Players stay human or monster, with their elements, as they first joined." if rules.kind_lock else
-                 "Players can change between human and monster (but not during a battle).", WHITE)])
+                 "Players can change between human and monster (but not during a battle).", WHITE)]
+                + [(words, WHITE) for words in self._built_words()])
             return [self.magic_text]
         self.old_spells_mode.set_value(rules.old_spells)
         self.kind_lock_toggle.set_value(rules.kind_lock)
-        self.magic_note.set_lines([("Click a SOUL ability or an element to turn it off or on. The old spells are the four "
-                                    "from before (the Battles tab says which of them).", GREY)])
+        self.magic_note.set_lines([("Click an ability, an element or a part of built ones to turn it off or on.", GREY)])
+        rows = [Row([self.old_spells_mode, self.kind_lock_toggle], spacing=40)]
+        if self.built_ok:   # (19f.2)
+            built = rules.built
+            self.built_toggle.set_value(built.on)
+            self.built_duels_toggle.set_value(built.duels)
+            self.built_most.set_options(sorted({*BUILT_MOST, built.most}), built.most)
+            self.built_strong.set_value(built.strong)
+            self.built_duels_toggle.enabled = self.built_most.enabled = self.built_strong.enabled = built.on
+            rows += [Row([self.built_toggle, self.built_duels_toggle], spacing=40),
+                     Row([self.built_most, self.built_strong], spacing=40)]
         self._refresh_magic()
-        return [Row([self.old_spells_mode, self.kind_lock_toggle], spacing=40), self.magic_note, self.magic_list]
+        return rows + [self.magic_note, self.magic_list]
+
+    def _built_words(self):
+        """(19f.2) A server's limits for abilities players built, in words."""
+        if not self.built_ok:
+            return ["This server's version doesn't know abilities players build: they don't travel through it."]
+        built = self.rules.built
+        if not built.on:
+            return ["Abilities players built for their SOUL don't work here."]
+        words = f"Abilities players built for their SOUL work here, up to {built.most}% TP"
+        words += (" (over 100% they work at 100%)" if built.strong else "") + ("." if built.duels else ", but not between players.")
+        off = [builtabilities.PARTS[p].name for p in built.off]
+        return [words] + ([f"Parts of them that don't: {', '.join(off)}."] if off else [])
 
     def _set_magic(self, _value=None):
         self.rules.old_spells = self.old_spells_mode.value
         self.rules.kind_lock = self.kind_lock_toggle.value
+        built = self.rules.built   # (19f.2)
+        built.on, built.duels = self.built_toggle.value, self.built_duels_toggle.value
+        built.most, built.strong = self.built_most.value, self.built_strong.value
+        self.built_duels_toggle.enabled = self.built_most.enabled = self.built_strong.enabled = built.on
         self._changed()
 
     def _refresh_magic(self):
@@ -889,10 +924,19 @@ class RulesScreen:
                 words = ABILITIES[ability_id].description
             rows.append((_magic_name(ability_id), ("On" if ok else "Off here") + f"  -  {words}",
                          WHITE if ok else NOT_ALLOWED_COLOR))
+        for part in builtabilities.PARTS.values() if self.built_ok else ():   # (19f.2)
+            ok = part.id not in self.rules.built.off
+            rows.append((f"Built: {part.name}", ("On" if ok else "Off here") + f"  -  {part.help}", WHITE if ok else NOT_ALLOWED_COLOR))
         self.magic_list.set_items(rows)
 
     def _toggle_magic(self, index):
         if self.mode != "edit":
+            return
+        if index >= len(CAN_TURN_OFF):   # (19f.2: a part of the ones players build)
+            part_id, built = list(builtabilities.PARTS)[index - len(CAN_TURN_OFF)], self.rules.built
+            built.off = tuple(p for p in builtabilities.PARTS if (p in built.off) != (p == part_id))
+            self._changed()
+            self._refresh_magic()
             return
         ability_id = CAN_TURN_OFF[index]
         off = set(self.rules.off) ^ {ability_id}

@@ -26,6 +26,7 @@ the checks each Import screen already makes, in this order (none of them overlap
 (18a) maps: a .zip with rooms/<room>.tmj (and its tilesets/)             a room template
     a .zip with only tilesets/ (a .tsj and its picture)                     a tileset
     a .zip with stamp.json at the top (made with a stamp's Export)          a stamp
+(19f.2) a .json with a SOUL's colour and its ability, or a .zip labelled so         a SOUL
 Anything else: "This isn't something Linked Reality can import."
 """
 import json
@@ -35,11 +36,11 @@ from pathlib import Path, PurePosixPath
 
 LABEL = ".linked-reality.json"
 KINDS = ("world", "character", "pattern", "enemy", "battle", "shop", "look", "room", "tileset", "stamp",
-         "voice", "portraits", "transition")   # (18c: a voice and a portrait set, shared from Create or the library)
+         "voice", "portraits", "transition", "soul")   # (18c: a voice and a portrait set, shared from Create or the library)
 NOUNS = {"world": "a world", "character": "a character", "pattern": "a bullet pattern", "enemy": "an enemy",
          "battle": "a battle", "shop": "a shop", "look": "a look", "pictures": "pictures for a look",
          "room": "a room template", "tileset": "a tileset", "stamp": "a stamp", "voice": "a voice",
-         "portraits": "a portrait set", "transition": "a transition"}
+         "portraits": "a portrait set", "transition": "a transition", "soul": "a SOUL"}
 MAX_JSON = 2 * 1024 * 1024   # bytes of a main .json read to tell what it is
 NOT_KNOWN = "This isn't something Linked Reality can import."
 GIF = ("That's a GIF: the game can only read its first frame. Save each frame as a PNG, "
@@ -214,6 +215,9 @@ def _by_shape(data):
     if is_look(data):   # (17c)
         return Found("look", _look_name(data, ""))
     name = data.get("name") if isinstance(data.get("name"), str) else ""
+    if isinstance(data.get("ability"), dict) and isinstance(data.get("soul"), str):   # (19f.2)
+        name = data["ability"].get("name")
+        return Found("soul", name if isinstance(name, str) else "")
     if isinstance(data.get("spawners"), list):
         return Found("pattern", name)
     if isinstance(data.get("layers"), list) and "length" in data and "swap" in data:   # (19c)

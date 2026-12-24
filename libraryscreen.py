@@ -42,7 +42,11 @@ TAB_GAP = 4
 TAB_SPEED = 14.0                                   # how quickly the strip glides to where it's going
 TAB_NAMES = dict(library.NAMES, mine="Mine", reports="Reports")
 NOUN = {"look": "look", "tileset": "tileset", "stamp": "stamp", "room": "room template", "voice": "voice",
-        "portraits": "portrait set", "pattern": "bullet pattern", "transition": "transition"}
+        "portraits": "portrait set", "pattern": "bullet pattern", "transition": "transition", "soul": "SOUL"}
+
+
+def _titled(kind):
+    return NOUN[kind] if NOUN[kind].isupper() else NOUN[kind].title()   # (SOUL stays SOUL)
 
 
 class LibraryScreen(EditorParts):
@@ -359,6 +363,8 @@ class LibraryScreen(EditorParts):
         share["pick"] = index
         if not share["replaces"]:
             share["name"] = thing.name[:library.MAX_NAME]
+            if thing.kind == "soul" and (not share["description"] or share.get("said") == share["description"]):
+                share["description"] = share["said"] = libitems.soul_words(thing)[:library.MAX_DESCRIPTION]   # (19f.2)
         share["origin"] = libitems.origin(thing)
         share["unchanged"] = False
         if share["origin"] and share["origin"].get("hash"):
@@ -627,6 +633,9 @@ class LibraryScreen(EditorParts):
                 words = {"mine": "You haven't shared anything here yet. Share something puts one of your things in.",
                          "reports": "Nothing's reported."}.get(self.tab, "Nothing here yet." if not self.search
                                                                else "Nothing matches that.")
+                known = (self.welcome or {}).get("kinds")   # (19f.2: a master server that isn't updated yet)
+                if isinstance(known, list) and self.tab in library.KINDS and self.tab not in known:
+                    words = f"This master server's version doesn't take {TAB_NAMES[self.tab]} yet: its owner can update it."
                 self._lines(surface, [words], GRID.x + 10, GRID.y + 10, GRID.width - 20)
             return
         for i, item in enumerate(self.items[:COLS * ROWS]):
@@ -642,7 +651,7 @@ class LibraryScreen(EditorParts):
                 image = _fit(picture, box.width, box.height)
                 surface.blit(image, (box.centerx - image.get_width() // 2, box.centery - image.get_height() // 2))
             else:
-                self._text(surface, NOUN[item["kind"]].title(), (box.centerx, box.centery - 10), DARK, center=True)
+                self._text(surface, _titled(item["kind"]), (box.centerx, box.centery - 10), DARK, center=True)
             self._text(surface, fit_text(self.small, self.filter_text(item["name"]), CARD_W - 12), (x + 6, y + 120),
                        YELLOW if chosen else WHITE)
             author = item["author"]
@@ -696,7 +705,7 @@ class LibraryScreen(EditorParts):
         by = f"by {self.filter_text(author['name'])} #{author['code']}" + (" (owner)" if author.get("owner") else "")
         self._text(surface, fit_text(self.small, by, width), (x, y), WHITE)
         y += 28
-        facts = [f"{NOUN[item['kind']].title()}, version {item.get('version', 1)}, {max(1, item.get('size', 0) // 1024)} KB, "
+        facts = [f"{_titled(item['kind'])}, version {item.get('version', 1)}, {max(1, item.get('size', 0) // 1024)} KB, "
                  f"{item.get('downloads', 0)} downloads",
                  f"Made with {item.get('made_with') or '?'}, {time.strftime('%d %b %Y', time.localtime(item.get('updated', 0)))}"]
         if item.get("tags"):

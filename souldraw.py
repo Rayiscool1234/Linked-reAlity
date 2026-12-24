@@ -38,9 +38,15 @@ def _shape(flip):
     return _shapes[flip]
 
 
-def draw_soul(surface, x, y, fill="red", outline=None, flip=False):
+def draw_soul(surface, x, y, fill="red", outline=None, flip=False, size=1.0):
     """The SOUL with its middle at (x, y). fill: a colour (a soulstates name, "#rrggbb" or an
-    RGB tuple); outline: the state's colour name, or None for none."""
+    RGB tuple); outline: the state's colour name, or None for none. size: next to usual (19f.2)."""
+    if size != 1.0:
+        whole = pygame.Surface((21, 21), pygame.SRCALPHA)
+        draw_soul(whole, 10, 10, fill, outline, flip)
+        side = max(7, round(21 * size))
+        surface.blit(pygame.transform.scale(whole, (side, side)), (round(x) - side // 2, round(y) - side // 2))
+        return
     fill_rgb = fill if isinstance(fill, tuple) else soulstates.rgb(fill)
     inside, ring = _shape(flip)
     left, top = round(x) - 7, round(y) - 7
@@ -120,7 +126,7 @@ def draw_over(surface, wave, fill="red", soul=True, flip=False):
         px, py = -math.sin(math.radians(angle)) * 13, math.cos(math.radians(angle)) * 13
         pygame.draw.line(surface, soulstates.COLOURS["green"], (cx - px, cy - py), (cx + px, cy + py), 4)
     if soul and (s.invincible <= 0 or int(s.invincible * 12) % 2 == 0):
-        draw_soul(surface, s.x, s.y, fill, outline=wave.state, flip=soul_flip(wave, flip))
+        draw_soul(surface, s.x, s.y, fill, outline=wave.state, flip=soul_flip(wave, flip), size=s.size)
 
 
 def soul_flip(wave, monster=False):

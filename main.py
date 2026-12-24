@@ -28,7 +28,7 @@ from characters import (MAX_BIO, MAX_CHARACTERS, MAX_NAME, OWN, CharacterImportE
                         check_name, clean_text, export_character, prepare_character_import,
                         delete_character, list_characters, mark_played, new_character,
                         save_character, DEFAULT_SPRITE, DEFAULT_VOICE)
-from battle import SPELLS, BattleDef, BattleError, Fight, Member
+from battle import SPELLS, BattleDef, BattleError, EnemyAttack, EnemyDef, Fight, Member
 import battlescreen   # (19d: COLOUR_NUMBERS, a Settings switch)
 from coop import ASK_TIME as JOIN_ASK_TIME, Coop, CoopBattleScreen, joiner_stats
 from duel import Duel, DuelScreen, side_from
@@ -68,7 +68,7 @@ from online import OnlineSession
 from masterfind import MasterFinder   # (19e fix 2)
 from rendezvous import InternetDialer, MasterQuery, master_address
 from rulesmenu import RulesScreen
-from paths import ASSETS_DIR, FONTS_DIR, USER_DIR, USER_SPRITES_DIR, USER_VOICES_DIR, WORLDS_DIR
+from paths import ASSETS_DIR, BUILTIN_WORLDS_DIR, FONTS_DIR, USER_DIR, USER_SPRITES_DIR, USER_VOICES_DIR, WORLDS_DIR
 from playersmenu import PlayersScreen
 from portraits import load_portraits
 from sharing import LIMITS as SHARE_LIMITS, ContentStore, Exchange, look_size, pack, size_text
@@ -103,11 +103,15 @@ from soulpicker import SoulPicker
 from pixeleditor import PixelEditor
 from lookshare import LookShareError, export_look, install as install_look, prepare_look_import   # (17c)
 from importmenu import ImportWhere
+import builtabilities   # (19f.2) abilities for a SOUL of your own colour
+import soullib
+from soulsmenu import SoulsScreen
+from souleditor import SoulEditor
 import patternlib
 from versions import (VERSION as GAME_VERSION, differs as version_differs,   # (16b.5)
                       mismatch as version_mismatch, shown as shown_version, FEATURES, has as versions_has)
 from wordfilter import WordFilter
-from worlds import World, WorldError, open_world, pin_world, read_manifest, unpin_worlds
+from worlds import World, WorldError, discover_worlds, open_world, pin_world, read_manifest, unpin_worlds
 from downloads import (DownloadEntry, WorldDownload, about as download_about, delete_copy, find_copy,
                        list_downloads, size_text, touch as touch_download)
 
@@ -200,8 +204,11 @@ class Game:
     editing = None              # the character being edited (None = making a new one)
     character = None            # who's playing right now
     soul_here = None            # (19a) the SOUL colour a server keeps for you (its rules lock it), or None
+    built_here = None           # (19f.2) ...and the ability built for it
     kind_here = None            # (19f.1) (kind, elements) a server keeps for you (likewise), or None
     edit_soul = "red"           # (19a) the SOUL colour, while editing a character
+    edit_built = None           # (19f.2) the ability built for it, likewise (None: the starter)
+    page_built = None           # ...and while its SOUL page is open
     play_time = 0.0             # seconds this character has spent in this world
     look_problems = set()       # look and voice problems already printed to the console
     pick_checker = None         # the rules of the world the picker is for (assets.Checker)
@@ -360,7 +367,8 @@ create_hub = CreateHub(panel, screen_center, font, small_font,   # * Create (16a
                        on_import=lambda: import_with_picker(), on_looks=lambda: open_create_looks(),   # (18c)
                        on_voices=lambda: open_create_voices(), on_portraits=lambda: open_portrait_sets(),
                        on_library=lambda: open_library("look", back=open_create),
-                       on_transitions=lambda: open_transitions())   # (19c)
+                       on_transitions=lambda: open_transitions(),   # (19c)
+                       on_souls=lambda: open_souls())   # (19f.2)
 pattern_screen = PatternScreen(panel, screen_center, font, small_font,   # Create > Patterns; patternmenu.py
                                on_edit=lambda *args: open_pattern_editor(*args), on_close=lambda: open_create())
 pattern_screen.on_library = lambda: open_library("pattern", back=lambda: pattern_screen.open())   # (19a)
@@ -392,6 +400,11 @@ face_editor = PixelEditor(font, small_font)   # (18c) drawing a face for a portr
 item_list = ItemList(panel, screen_center, font, small_font,   # Create > Items (16d); enemymenu.py
                      on_edit=lambda *args: open_item_editor(*args), on_close=lambda: open_create())
 item_editor = ItemEditor(font, small_font)   # the item editor; itemeditor.py
+souls_screen = SoulsScreen(panel, screen_center, font, small_font,   # (19f.2) Create > SOULs; soulsmenu.py
+                           on_edit=lambda *args: open_soul_editor(*args), on_close=lambda: open_create())
+souls_screen.on_library = lambda: open_library("soul", back=lambda: souls_screen.open())
+souls_screen.on_copied = lambda old, new: libitems.copy_origin("soul", old.id, new.id)
+soul_editor = SoulEditor(font, small_font)   # the SOUL builder; souleditor.py
 shop_list = ShopList(panel, screen_center, font, small_font,   # Create > Shops (16d); enemymenu.py
                      on_edit=lambda *args: open_shop_editor(*args), on_close=lambda: open_create())
 shop_editor = ShopEditor(font, small_font, panel)   # the shop editor; shopeditor.py
@@ -407,7 +420,7 @@ submenus = [join_menu, download_menu, host_menu, settings_menu, pause_menu, worl
             spell_menu, attack_menu, data_menu, rename_menu, portrait_sets_menu, set_pick_menu,
             soul_menu, kind_menu] + pattern_screen.menus + [create_hub.menu] + enemy_screen.menus \
     + battle_list.menus + transition_list.menus + map_list.menus + room_list.menus + [live_menu] \
-    + item_list.menus + shop_list.menus + [import_where.menu, world_name_menu]
+    + item_list.menus + shop_list.menus + souls_screen.menus + [import_where.menu, world_name_menu]
 
 
 def any_submenu_open():
@@ -430,6 +443,7 @@ def _screen_key():
     the list it's opened from) shows."""
     view = {"enemies": lambda: (enemy_editor.visible, enemy_editor.importer.visible),
             "battles": lambda: battle_editor.visible, "items": lambda: item_editor.visible,
+            "souls": lambda: soul_editor.visible,   # (19f.2)
             "shops": lambda: shop_editor.visible, "patterns": lambda: pattern_editor.visible,
             "rooms": lambda: room_editor.visible, "transitions": lambda: transition_editor.visible,
             "library": lambda: library_screen.visible, "lookimport": lambda: look_importer.visible}.get(game.state)
@@ -528,6 +542,9 @@ def go_back():
         return
     if item_list.visible:   # (16d)
         item_list.back()
+        return
+    if souls_screen.visible:   # (19f.2)
+        souls_screen.back()
         return
     if shop_list.visible:
         shop_list.back()
@@ -643,6 +660,7 @@ def begin_world(world_id, character, online=None):
             wear = online.welcome.get("wear") if isinstance(online.welcome.get("wear"), dict) else {}
             kept = online.welcome.get("soul")   # (19a) a server whose rules lock SOUL colours keeps yours
             game.soul_here = soulstates.clean(kept) if isinstance(kept, str) else None
+            game.built_here = builtabilities.clean(online.welcome.get("built"))   # (19f.2)
             if game.soul_here and game.soul_here != character.soul:
                 toast.show(f"This server keeps your SOUL {soulstates.name_of(game.soul_here)}: its rules lock SOUL "
                            "colours.")
@@ -789,6 +807,7 @@ def start_battle(args, done):
                             sprite=ally.sprite))
     fight = Fight(fight_def, enemies, party, flee=fight_def.flee, items=world.items(), state=state)
     fight.old_spells, fight.off = magic_here(rules, book)   # (19f.1)
+    you.built, fight.built_rules = built_now(), built_rules_here(rules)   # (19f.2)
     if rules is not None and rules.game_over is not None:
         game_over = rules.game_over
     elif fight_def.game_over is not None:
@@ -1011,7 +1030,7 @@ def ask_to_join(player_id, battle_id, name=None, asked=False):
             on_yes=lambda: ask_to_join(player_id, battle_id, name, asked=True))
         return True
     state = overworld.state
-    me = joiner_stats(state, game.character.name, game.character.spells, *kind_now())
+    me = joiner_stats(state, game.character.name, game.character.spells, *kind_now(), built_now())
     me["soul"] = soulstates.clean(soul_now())   # (19d: older games ignore it)
     session.send_coop("join", **{"with": player_id, "battle": battle_id, "me": me})
     toast.show(f"Asking {name} to let you in...")
@@ -1069,7 +1088,7 @@ CHALLENGE_TIME = 60.0   # seconds a challenge waits for your answer
 def my_fighter():
     """Your character as it is now, for a battle between players. Your own attacks go with
     it (their patterns), except those over the server's limits (greyed out in FIGHT)."""
-    me = joiner_stats(game.overworld.state, game.character.name, game.character.spells, *kind_now())
+    me = joiner_stats(game.overworld.state, game.character.name, game.character.spells, *kind_now(), built_now())
     me["soul"] = soulstates.clean(soul_now())   # (19f.1: it's their ability now)
     rules = game.session.rules
     me["attacks"], me["own"], game.duel_blocked = pack_own(game.character.attacks, Limits.of(rules),
@@ -1226,7 +1245,8 @@ def start_duel(opponent):
         session.send_coop("leave")
         return
     old_spells, off = magic_here(rules, world.battles())   # (19f.1)
-    duel = Duel(mine, theirs, allowed_spells=rules.spells, old_spells=old_spells, off=off)
+    duel = Duel(mine, theirs, allowed_spells=rules.spells, old_spells=old_spells, off=off,
+                built_rules=built_rules_here(rules))   # (19f.2)
     state = duel.snapshot()
     show_duel(opponent.get("id"), state, lead=True, duel=duel)
     session.send_coop("send", data={"k": "start", "state": state})
@@ -1981,6 +2001,7 @@ def show_session_rules():
                    trades=session.server_has("trades"),   # (16e: nor trades)
                    share=session.server_has("world_download"),   # (17a: nor sharing the world)
                    magic=session.server_has("abilities"),   # (19f.1: nor turning abilities off)
+                   built=session.server_has("built_abilities"),   # (19f.2: nor limits for built ones)
                    live="Sent. Everyone online gets the new rules once the server has them.")
     else:
         open_rules("view", session.rules, world, f"Rules of {name}", back_to=pause_menu)
@@ -2106,6 +2127,7 @@ def start_joining(character):
                            "voice": character.voice,
                            "voice_fp": own_voice.fingerprint if own_voice and own_voice.usable else None,
                            "soul": character.soul,   # (19a; older servers ignore it)
+                           **({"built": character.built} if character.built else {}),   # (19f.2, likewise)
                            "kind": character.kind, "elements": list(character.elements)}}   # (19f.1, likewise)
     if online.get("code"):   # across the internet, through the master server
         master = game.code_master
@@ -2211,6 +2233,7 @@ def open_editor(character=None):
     game.edit_spells = list(character.spells) if character else []
     game.edit_attacks = list(character.attacks) if character else []
     game.edit_soul = character.soul if character else "red"   # (19a)
+    game.edit_built = character.built if character else None   # (19f.2)
     game.edit_kind = character.kind if character else "human"   # (19f.1)
     game.edit_elements = tuple(character.elements) if character else DEFAULT_ELEMENTS
     edit_error.set_text("")
@@ -2258,7 +2281,8 @@ def show_edit_choices():
                               else "Portraits: none")
     monster = game.edit_kind == "monster"
     soul_button.set_text("SOUL: White" if monster else   # (19a; 19f.1: a monster's is white)
-                         f"SOUL: {'Custom' if soulstates.is_custom(game.edit_soul) else game.edit_soul.title()}")
+                         f"SOUL: {game.edit_soul.title()}" if not soulstates.is_custom(game.edit_soul) else
+                         f"SOUL: {(game.edit_built or builtabilities.STARTER)['name']}")   # (19f.2: a custom one goes by its ability)
     soul_button.enabled = not monster
     look_preview.set_sheet(load_look_file(look.path)[0] if look is not None and look.usable
                            else load_look("player")[0])
@@ -2342,13 +2366,17 @@ def show_kind():
         lines = [("MAGIC has these, and an Action that opens the enemy's ACTs:", GREY)]
     else:
         lines = [("The ACT list has these, below the enemy's own ACTs:", GREY)]
+    if not monster and soulstates.is_custom(game.edit_soul):   # (19f.2: the one built for it)
+        own = game.edit_built or builtabilities.clean(builtabilities.STARTER)
+        last = (f"{own['name']} ({builtabilities.cost(own)}% TP): "
+                f"{builtabilities.facts(own) or 'It does nothing yet.'}", WHITE)
     for ability_id in abilities_of(game.edit_kind, game.edit_soul, game.edit_elements):
         ability = ABILITIES[ability_id]
         lines.append((f"{ability.name} ({ability.tp}% TP): {ability.description}", WHITE))
     if monster:
         lines.append(("A monster's SOUL is white and upside down.", GREY))
     elif soulstates.is_custom(game.edit_soul):
-        lines.append(("A SOUL of your own colour has no ability of its own yet.", GREY))
+        lines += [last, ("That one is built for their SOUL: change it on the SOUL page.", GREY)]   # (19f.2)
     else:
         lines.append((f"{ability.name} comes from their SOUL's colour, {game.edit_soul}.", GREY))
     kind_words.set_lines(lines)
@@ -2466,6 +2494,7 @@ def finish_edit():
     else:
         character = new_character(name, bio, game.edit_look, game.edit_voice)
     character.soul = soulstates.clean(game.edit_soul)   # (19a)
+    character.built = builtabilities.clean(game.edit_built)   # (19f.2)
     character.kind, character.elements = clean_kind(game.edit_kind), clean_elements(game.edit_elements)   # (19f.1)
     character.spells = list(game.edit_spells)
     character.attacks = list(game.edit_attacks)
@@ -2932,22 +2961,167 @@ portrait_menu.add(portrait_for)
 portrait_menu.add(portrait_big, space_before=4)
 portrait_menu.add(portrait_strip)
 portrait_menu.add(portrait_details)
-soul_picker = SoulPicker(font, small_font)   # (19a) the character's SOUL
+soul_picker = SoulPicker(font, small_font, on_change=lambda value: soul_page_buttons())   # (19a) the character's SOUL
 soul_menu.add(Label("SOUL", font))
 soul_menu.add(Label("Your SOUL's colour: one of the seven (each has its own ability), or your own", small_font, color=GREY))
 soul_menu.add(soul_picker, space_before=6)
+build_button = Button("Build its ability", font, (0, 0), lambda: build_ability())   # (19f.2)
+my_souls_button = Button("My SOULs", font, (0, 0), lambda: pick_my_soul())
+keep_soul_button = Button("Save to My SOULs", font, (0, 0), lambda: save_to_my_souls())
+soul_menu.add(Row([build_button, my_souls_button, keep_soul_button], spacing=40))
+soul_note = TextBlock(small_font, 820, lines=1, align="center")
+soul_menu.add(soul_note)
 soul_menu.add(Row([Button("Done", font, (0, 0), lambda: keep_soul()), Button("Cancel", font, (0, 0), go_back)],
                   spacing=40))
 
 
 def open_soul():
-    soul_picker.set_value(game.edit_soul)
+    game.page_built = game.edit_built   # (19f.2)
+    show_soul_page(game.edit_soul)
+
+
+def show_soul_page(colour, note=None):
+    """(19f.2) The SOUL page as it is now: this colour, and the ability built for one of your own."""
+    soul_picker.ability = game.page_built or builtabilities.clean(builtabilities.STARTER)
+    soul_picker.set_value(colour)
+    soul_page_buttons()
+    soul_note.set_text(*(note or ("", GREY)))
     open_menu(soul_menu)
 
 
+def soul_page_buttons():
+    """An ability can be built for a colour of their own; the seven have theirs."""
+    build_button.enabled = keep_soul_button.enabled = soulstates.is_custom(soul_picker.value)
+
+
 def keep_soul():
-    game.edit_soul = soul_picker.value
+    game.edit_soul, game.edit_built = soul_picker.value, game.page_built
     return_to_editor()
+
+
+def build_ability():
+    """The SOUL page's Build its ability: the builder, on this character's."""
+    def keep(colour, ability):
+        soul_picker.set_value(colour)
+        game.page_built = ability
+        return "Kept.", True
+
+    def leave():
+        game.state = "menu"
+        show_soul_page(soul_picker.value, ("Done and then Save keep it.", OK_COLOR) if game.page_built is not before else None)
+    before = game.page_built
+    close_menu()
+    game.state = "souls"
+    who = name_field.text.strip() or "Kris"
+    look = edit_look_asset()
+    game.soul_tester = who, look
+    soul_editor.open(soullib.Soul("", soul_picker.value, soul_picker.ability), ask=souls_screen.ask, on_exit=leave,
+                     on_save=keep, on_try=try_soul, who=who, save_word="Use it", where=f"{who}'s SOUL")
+
+
+def pick_my_soul():
+    def use(one):
+        game.page_built = one.ability
+        show_soul_page(one.colour, (f"{one.name}: Done and then Save keep it.", OK_COLOR))
+    souls_screen.pick(on_pick=use, on_cancel=lambda: show_soul_page(soul_picker.value))
+
+
+def save_to_my_souls():
+    """This character's SOUL, as one of yours (to give to others, or share)."""
+    colour, ability = soul_picker.value, soul_picker.ability
+    same = next((s for s in soullib.list_souls() if not s.problem and s.name.lower() == ability["name"].lower()), None)
+
+    def go(soul_id=None):
+        try:
+            kept = ability if soul_id else dict(ability, name=soullib.free_name(ability["name"]))
+            one = soullib.save_soul(colour, kept, soul_id)
+        except (soullib.SoulError, OSError) as err:
+            soul_note.set_text(f"Couldn't save it: {err}", ERROR_COLOR)
+            return
+        soul_note.set_text(f"Saved {one.name}: it's in My SOULs and Create > SOULs.", OK_COLOR)
+    if same is not None and (same.colour, same.ability) == (colour, ability):
+        soul_note.set_text(f"{same.name} is in My SOULs already.", GREY)
+    elif same is not None:
+        ask(f"You have a SOUL called {same.name} already. Replace it, or keep both?", lambda: go(same.id), go,
+            back_to=soul_menu, yes="Replace", no="Keep both", third=("Cancel", lambda: None))
+    else:
+        go()
+
+
+# --- Create > SOULs (19f.2): the list (soulsmenu.py), the builder (souleditor.py) and Try it ---
+
+def open_souls(select=None, note=None):
+    close_menu()
+    souls_screen.open(select=select, note=note)
+
+
+def open_soul_editor(soul, new=False, saved=None, draft=False):
+    def keep(colour, ability):
+        one = soullib.save_soul(colour, ability, soul_editor.soul_id or None)
+        soul_editor.soul_id = one.id
+        soul_editor.where = f"{one.id}.json"
+        return f"Saved {one.name}.", False
+
+    def leave():
+        game.state = "menu"
+        souls_screen.open(select=soul_editor.soul_id)
+    close_menu()
+    game.state = "souls"
+    game.soul_tester = "Kris", None
+    soul_editor.open(soul, ask=souls_screen.ask, on_exit=leave, on_save=keep, on_try=try_soul,
+                     where=f"{soul.id}.json" if soul.id else "Not saved yet", new=new, saved=saved, draft=draft)
+
+
+def handle_souls_event(evt):
+    if evt.type == pygame.KEYDOWN and evt.key == pygame.K_ESCAPE and any_submenu_open():
+        go_back()   # (a question over the builder: Escape picks its last answer)
+        play_sound("click")
+        return
+    if evt.type == pygame.DROPFILE:
+        toast.show("SOULs are imported in Create > SOULs." if not any_submenu_open()
+                   else "Answer the question first, then drop the file again.")
+        return
+    if any_submenu_open():
+        send_to_open_menu(evt)
+    else:
+        soul_editor.handle_event(evt)
+
+
+def back_to_soul_editor():
+    close_menu()
+    game.state = "souls"
+    soul_editor.back()
+
+
+def try_soul(colour, ability):
+    """The builder's Try it: a battle with two dummies, the TP bar full every turn."""
+    worlds_here, _problems = discover_worlds()
+    infos = sorted(worlds_here.values(), key=lambda info: (info.id != "sandbox", info.root.parent != BUILTIN_WORLDS_DIR))
+    try:
+        if not infos:
+            raise WorldError("there's no world to fight in")
+        world = World(infos[0])
+    except WorldError as err:
+        back_to_soul_editor()
+        toast.show(f"Can't try it: {err}", ERROR_COLOR)
+        return
+    who, look = game.soul_tester
+    sheet = load_look_file(look.path)[0] if look is not None else load_look("player")[0]
+    member = Member(who, 60, 100, 10, 2, sheet=sheet, player=True, lv=1, kind="human")
+    member.soul, member.built = colour, ability
+    book = world.battles()
+    dressed = sorted((e for e in book.enemies.values() if e.sprite), key=lambda e: e.id != "dummy")
+    sprite, scale = (dressed[0].sprite, dressed[0].scale) if dressed else (None, 3)   # (the sandbox has a dummy)
+    patterns = book.patterns.patterns
+    attacks = [EnemyAttack(patterns[name], 1.0) for name in ("rain", "ring", "sweep") if name in patterns] \
+        or [EnemyAttack(next(iter(patterns.values())), 1.0)]
+    dummies = [EnemyDef(f"dummy{i}", f"Dummy {i}", hp=300, attack=8, defense=2, exp=0, money=0, attacks=attacks, sprite=sprite, scale=scale,
+                        check="A dummy to try things on.", flavor=["* The dummies wait for your next idea."]) for i in (1, 2)]
+    fight = Fight(BattleDef("test", [d.id for d in dummies]), dummies, [member], items=world.items(), state=world.new_state())
+    fight.tp, fight.practice = 100, True
+    fight.built_rules = builtabilities.Rules(strong=True)
+    battle_music(world, None)
+    start_test_fight(world, fight, back_to_soul_editor, souls_screen.ask, False)
 
 
 def kind_now():
@@ -2963,6 +3137,20 @@ def magic_here(rules, book):
     server's rules first, then the world's."""
     old = rules.old_spells if rules is not None and rules.old_spells is not None else book.settings.old_spells
     return old, frozenset(rules.off if rules is not None else ())
+
+
+def built_now():
+    """(19f.2) The ability of your SOUL right now, when it's a colour of your own: the one a server
+    keeps for you with its colour, else your character's (the starter until you build one)."""
+    if not soulstates.is_custom(soul_now()) or kind_now()[0] == "monster":
+        return None
+    own = game.built_here if game.soul_here else getattr(game.character, "built", None)
+    return own or builtabilities.clean(builtabilities.STARTER)
+
+
+def built_rules_here(rules):
+    """(19f.2) A server's limits for built abilities (none of them alone)."""
+    return rules.built if rules is not None else builtabilities.Rules()
 
 
 def soul_now():
@@ -3690,6 +3878,9 @@ def handle_menu_event(evt):
     if evt.type == pygame.DROPFILE and (item_list.visible or shop_list.visible):   # (items aren't; 17b: shops are)
         (item_list if item_list.visible else shop_list).drop(evt.file)
         return
+    if evt.type == pygame.DROPFILE and souls_screen.visible:   # (19f.2) a SOUL's .json or .zip
+        souls_screen.drop(evt.file)
+        return
     if evt.type == pygame.DROPFILE and portrait_sets_menu.visible:   # (18c) faces: a new set
         new_set_from(evt.file)
         return
@@ -3882,6 +4073,11 @@ def library_got(path, item, server):
         elif kind == "portraits":
             one = portraitsets.install_set(path)
             got_done("portraits", one.folder, item, server, f"the portrait set {name}: it's in Create > Portraits.")
+        elif kind == "soul":   # (19f.2) your own copy; who made it first stays with it
+            author = item["author"]
+            one = soullib.install_soul(path, credit="" if item.get("mine") else f"{author['name']} #{author['code']}")
+            got_done("soul", one.id, item, server, f"the SOUL {one.name}: it's in Create > SOULs, and any character's "
+                                                   "SOUL page can use it.")
         elif kind == "stamp":
             stamp = stamplib.import_stamp(path)
             got_done("stamp", stamp.folder, item, server, f"the stamp {name}: it's on the Stamps tab of any room's Tiles.")
@@ -3899,7 +4095,7 @@ def library_got(path, item, server):
             import_where.ask(importer_found(kind, name), places, settings["last_import_world"],
                              on_pick=lambda place: (close_menu(), library_into(kind, path, item, server, place)),
                              on_cancel=close_menu)
-    except (LookShareError, maplib.MapError, shared_library.LibraryError, portraitsets.PortraitError, OSError,
+    except (LookShareError, maplib.MapError, shared_library.LibraryError, portraitsets.PortraitError, soullib.SoulError, OSError,
             zipfile.BadZipFile) as err:
         library_screen._flash(f"Couldn't bring it in: {err}", ERROR_COLOR)
 
@@ -4492,6 +4688,14 @@ def import_anything(path, back=None):
         except (shared_library.LibraryError, portraitsets.PortraitError, OSError, zipfile.BadZipFile) as err:
             toast.show(f"Import failed: {err}", ERROR_COLOR)
         return
+    if found.kind == "soul":   # (19f.2: yours, for any character)
+        try:
+            one = soullib.install_soul(path)
+        except (soullib.SoulError, OSError) as err:
+            toast.show(f"Import failed: {err}", ERROR_COLOR)
+            return
+        toast.show(f"Imported the SOUL {one.name}: it's in Create > SOULs, and any character's SOUL page can use it.", OK_COLOR)
+        return
     if found.kind == "stamp":   # (18a: stamps are yours, for any map)
         try:
             stamp = stamplib.import_stamp(path)
@@ -4855,7 +5059,7 @@ def test_member(world, key):
     character = next((c for c in characters if c.id == key), None)
     state = world.new_state()
     name, spells, sheet = "Kris", ["heal_prayer", "rude_buster", "pacify"], load_look("player")[0]
-    kind, elements, soul = "human", DEFAULT_ELEMENTS, "red"   # (19f.1)
+    kind, elements, soul, built = "human", DEFAULT_ELEMENTS, "red", None   # (19f.1; built: 19f.2)
     if character is not None:
         try:
             progress = load_progress(character.id, world.info.id, repair=False)
@@ -4866,13 +5070,14 @@ def test_member(world, key):
         name, spells = character.name, list(character.spells)
         kind, elements = character.kind, character.elements
         soul = MONSTER_SOUL if kind == "monster" else character.soul
+        built = character.built or builtabilities.clean(builtabilities.STARTER)
         look = character_look(character)
         if look is not None:
             sheet = load_look_file(look.path)[0]
     state.stats["hp"] = state.stats["max_hp"]
     member = Member(name, state.stats["max_hp"], state.stats["max_hp"], state.stat("at"), state.stat("df"),
                     spells=spells, sheet=sheet, player=True, lv=state.stat("lv"), kind=kind, elements=elements)
-    member.soul = soul
+    member.soul, member.built = soul, built
     return state, member
 
 
@@ -5171,7 +5376,8 @@ def walk_room(layer, party, start):
         game.walk_back = (game.overworld, game.character)
     game.overworld = overworld
     game.character = SimpleNamespace(id=None, name=member.name, spells=list(member.spells), attacks=[],
-                                     kind=member.kind, elements=member.elements, soul=member.soul)   # (19f.1)
+                                     kind=member.kind, elements=member.elements, soul=member.soul,   # (19f.1)
+                                     built=member.built)   # (19f.2)
     game.last_saved = None
     game.state = "overworld"
     char_menu.name = member.name
@@ -6288,6 +6494,8 @@ while running:
             handle_rooms_event(event)
         elif game.state == "items":
             handle_items_event(event)
+        elif game.state == "souls":   # (19f.2)
+            handle_souls_event(event)
         elif game.state in ("shops", "liveshop"):
             handle_shops_event(event)
         elif game.state == "shoptest":
@@ -6419,13 +6627,13 @@ while running:
         chat.draw_ui(screen)
 
     elif game.state in ("patterns", "enemies", "battles", "testfight", "rooms", "liveedit", "items", "shops",
-                        "shoptest", "liveshop", "lookimport", "library", "drawface", "transitions"):
+                        "shoptest", "liveshop", "lookimport", "library", "drawface", "transitions", "souls"):
         asking = any_submenu_open()
         view = {"patterns": pattern_editor, "enemies": enemy_editor, "battles": battle_editor,
                 "testfight": battle_screen, "rooms": room_editor, "liveedit": room_editor,
                 "items": item_editor, "shops": shop_editor, "shoptest": shop_screen,
                 "liveshop": shop_editor, "lookimport": look_importer, "library": library_screen,
-                "drawface": face_editor, "transitions": transition_editor}[game.state]
+                "drawface": face_editor, "transitions": transition_editor, "souls": soul_editor}[game.state]
         if not asking:
             view.update(dt, pygame.key.get_pressed())
         if game.state == "enemies" and not (enemy_editor.visible or enemy_editor.importer.visible):
@@ -6473,6 +6681,8 @@ if game.state in ("patterns", "enemies", "battles", "testfight"):
     battle_editor.keep_draft()    # (16b: and the battle editor's)
 if game.state == "rooms" or game.walk_test:
     room_editor.keep_draft()      # (16c: the room editor's, also from Walk around)
+if game.state in ("souls", "testfight"):
+    soul_editor.keep_draft()      # (19f.2: the SOUL builder's, also from Try it)
 if game.state == "items":
     item_editor.keep_draft()      # (16d: the item editor's and the shop editor's, also from Try it)
 if game.state == "lookimport":

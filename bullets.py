@@ -140,6 +140,7 @@ class Soul:
         self.jumping = False    # blue: rising from a jump with the key held
         self.cool = 0.0         # yellow: until the next shot
         self.quick = 1.0        # (19f.1) how much faster it moves than usual (Grace)
+        self.size = 1.0         # (19f.2) how big it is, next to usual (a built ability can shrink it)
         self.touching = ()      # switches it's on (so each touch counts once)
 
 
@@ -246,7 +247,7 @@ class Wave:
                 self.blocks += 1
                 continue   # (19a) the shield stopped it
             harmful = b.kind == "normal" or (b.kind == "blue") == soul.moving
-            if distance <= b.r * HIT_SCALE + SOUL_RADIUS and harmful:
+            if distance <= b.r * HIT_SCALE + SOUL_RADIUS * soul.size and harmful:
                 if soul.invincible <= 0:
                     soul.invincible = INVINCIBLE
                     hits.append(Hit(b.source, b.target))

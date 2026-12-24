@@ -4,6 +4,7 @@ saturation and brightness bars), and a small box to try the SOUL in (the arrow k
     picker = SoulPicker(font, small, on_change=lambda value: ...)
     picker.set_value("cyan")        # or "#3fc8e0"
     picker.value                    # what's picked, as characters keep it (soulstates.clean)
+    picker.ability = {...}          # (19f.2) the ability built for a colour of their own
 
 A Menu widget (ui.Widget): it has a rect and draws and handles its own events.
 """
@@ -12,13 +13,14 @@ import time
 
 import pygame
 
+import builtabilities as ba   # (19f.2)
 import souldraw
 import soulstates
 from abilities import ABILITIES, SOUL_ABILITIES
 from textbox import HEART
-from ui import GREY, WHITE, YELLOW, Widget, wrap_text
+from ui import GREY, WHITE, YELLOW, Widget, fit_text, wrap_text
 
-WIDTH, HEIGHT = 820, 270
+WIDTH, HEIGHT = 820, 336   # (19f.2: room for a built ability's words)
 SWATCH = 98
 BIG = 6              # the swatches' hearts: 5 x 5 cells of this many pixels
 BAR_W = 300
@@ -41,6 +43,7 @@ class SoulPicker(Widget):
         self.on_change = on_change or (lambda value: None)
         self.rect = pygame.Rect(0, 0, WIDTH, HEIGHT)
         self.value = "red"
+        self.ability = ba.clean(ba.STARTER)
         self.custom = (0.55, 0.7, 0.9)   # hue, saturation, brightness of the custom colour
         self.mouse = (-1, -1)
         self.drag = None
@@ -148,8 +151,16 @@ class SoulPicker(Widget):
                     surface.fill((round(r * 255), round(g * 255), round(b * 255)), (bar.x + px, bar.y, 4, bar.height))
                 at = bar.x + round(self.custom[i] * bar.width)
                 surface.fill(WHITE, (at - 2, bar.y - 4, 4, bar.height + 8))
-            words = f"{self.value}: Unleash, but no ability of its own yet."   # (19f.1)
-            surface.blit(self.small.render(words, True, WHITE), (x, self.rect.y + 236))
+            price = ba.cost(self.ability)   # (19f.2: the one built for it)
+            title = f"{self.ability['name']} ({price}% TP{', too powerful' if price > ba.TOO_MUCH else ''})"
+            surface.blit(self.small.render(title, True, WHITE), (x, self.rect.y + 236))
+            facts = ba.facts(self.ability) or "It doesn't do anything yet."
+            lines = wrap_text(self.small, facts, 530)[:1]   # (beside the box's hint, then under both)
+            lines += wrap_text(self.small, facts[len(lines[0]):].strip(), WIDTH - 20)
+            if len(lines) > 3:
+                lines = lines[:2] + [fit_text(self.small, " ".join(lines[2:]), WIDTH - 20)]
+            for i, line in enumerate(lines):
+                surface.blit(self.small.render(line, True, GREY), (x, self.rect.y + 262 + i * 24))
         else:
             trait = soulstates.TRAITS[self.value]
             ability = ABILITIES[SOUL_ABILITIES[self.value]]   # (19f.1: what it can do in a battle)

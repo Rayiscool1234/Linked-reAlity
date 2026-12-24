@@ -34,6 +34,7 @@ import random
 import pygame
 
 from abilities import ABILITIES, BOOSTS, LASTING, action_name
+import builtabilities as ba   # (19f.2)
 from battle import SPELLS, TP_MAX, Foe, give_drops, lose, win
 import effects   # (19d)
 import souldraw   # (19a)
@@ -44,7 +45,7 @@ from textbox import HEART, HEART_RED, TextBox
 from transitions import LEFT_EDGE
 from tween import ease, lerp, lerp_colour
 import ui   # (19d fix 1: ui.ANIMATIONS, ui.GLIDE)
-from ui import DISABLED, GREY, WHITE, YELLOW, fit_text
+from ui import DISABLED, GREY, WHITE, YELLOW, fit_text, wrap_text
 
 CONFIRM = (pygame.K_z, pygame.K_RETURN, pygame.K_KP_ENTER)
 BACK = (pygame.K_x, pygame.K_LSHIFT, pygame.K_RSHIFT)
@@ -74,7 +75,17 @@ SIGNS = {
     "draw": (ABILITIES["draw"].colour, ("..XXX..", ".X...X.", "X..X..X", "X.XXX.X", "X..X..X", ".X...X.", "..XXX..")),
     "halved": (ABILITIES["draw"].colour, ("..XXX..", ".X...X.", "X..X..X", "X.XXX.X", "X..X..X", ".X...X.", "..XXX..")),
     "weakened": (TIRED_COLOUR, ("XXXXXXX", "....XX.", "...XX..", "..XX...", ".XX....", "XX.....", "XXXXXXX")),
+    # (19f.2) what built abilities leave
+    "shield": ((170, 220, 255), ("XXXXXXX", "X.....X", "X..X..X", "X.XXX.X", "X..X..X", ".X...X.", "..XXX..")),
+    "hurt": ((255, 90, 90), ("X.....X", ".X...X.", "..X.X..", "...X...", "..X.X..", ".X...X.", "X.....X")),
 }
+for _name, _colour, _shape in (("power", (255, 170, 60), SIGNS["attack"][1]), ("guard", (120, 200, 255), SIGNS["defence"][1]),
+                               ("weaken", (190, 140, 255), SIGNS["attack"][1][::-1]), ("swift", (100, 140, 255), SIGNS["grace"][1]),
+                               ("expose", (255, 120, 120), ("XXX.XXX", "XX.XXXX", "XXX.XXX", "XX.XXXX", ".XX.XX.", "..X.X..", "...X...")),
+                               ("regen", (110, 255, 110), ("..XXX..", "..XXX..", "XXXXXXX", "XXXXXXX", "XXXXXXX", "..XXX..", "..XXX..")),
+                               ("tiny", (255, 130, 220), (".......", ".......", "..X.X..", "..XXX..", "...X...", ".......", "......."))):
+    SIGNS.update({f"{_name}{_step}": (_colour, _shape) for _step in (1, 2, 3)})
+SHIELD_COLOUR = SIGNS["shield"][0]
 FACE_RIGHT = "right"
 # (17c) Battle poses (sprites.BATTLE_POSES): which plan shows which, how long the ones that
 # don't say (a repeating pose) last, and the ones held until they're cleared
@@ -171,6 +182,7 @@ class BattleScreen:
         self.vanished = set()     # (19d fix 1) foes whose dust or sparkles have played
         self.tally = None         # (19d fix 1) (when, EXP, money, its name): counting up at a win
         self.last_hp = {id(m): m.hp for m in fight.party}
+        self.last_shields = {}   # (19f.2)
         self.bars = {}            # id(member) or "tp" -> [shown, lag, wait]
         self.nudges = {}          # command index -> how far up it is
         self.box_anim = None      # (when, from rect, to rect)
@@ -192,6 +204,9 @@ class BattleScreen:
         """Show lines one after another (Z moves on), then call then()."""
         self.phase = "messages"
         self.queue = [line for line in lines if line]
+        words = getattr(self.world, "text_filter", None)
+        if words is not None and any(getattr(one, "built", None) for one in list(self.fight.party) + list(self.fight.foes)):
+            self.queue = [words(line) for line in self.queue]   # (19f.2: a built ability says what its maker wrote)
         self.after = then
         self._next_message()
 
@@ -297,6 +312,7 @@ class BattleScreen:
         self.resolved_poses = []
         self.spell_hits = []   # (19d) [party index, foe index, damage]: co-op shows the others
         self.spell_pops = []   # (19f.1) [foe index, what, amount]: WEAK!, RESIST, TIRED
+        self.built_shown = []  # (19f.2) [party index, foe index or None]: who used a built ability
         for index, member in enumerate(fight.party):
             if member.down:
                 continue
@@ -325,6 +341,9 @@ class BattleScreen:
                 spell_id, target = plan[1], plan[2]
                 if fight.can_cast(member, spell_id, self.allowed) and not getattr(target, "gone", False):
                     before = target.hp if isinstance(target, Foe) else None
+                    if spell_id == ba.BUILT_ID:   # (19f.2)
+                        lines += self._use_built(index, member, target)
+                        continue
                     colour = getattr(fight.spell(member, spell_id), "colour", None) if member.kind == "monster" else None
                     lines += fight.cast(member, spell_id, target, *plan[3:4])
                     if before is not None:
@@ -345,6 +364,53 @@ class BattleScreen:
                 fight.defend(member)
                 lines.append(f"* {member.name} is defending.")
         self._after_resolve(lines)
+
+    def _use_built(self, index, member, target):
+        """(19f.2) A built ability: it may hit every enemy, so each one's HP is looked at. Its lines."""
+        fight = self.fight
+        before = {foe.index: (foe.hp, foe.gone) for foe in fight.foes}
+        lines = fight.cast(member, ba.BUILT_ID, target)
+        for foe in fight.foes:
+            hp, gone = before[foe.index]
+            if foe.hp < hp or foe.gone != gone:
+                self._react(foe)
+            if foe.hp < hp:
+                self.number_on_foe(foe, hp - foe.hp, member)
+                self.spell_hits.append([index, foe.index, hp - foe.hp])
+        self._show_pops()
+        self.built_shown.append([index, target.index if isinstance(target, Foe) else None])
+        self.show_built_by(member, self.built_shown[-1][1])
+        return lines
+
+    def show_built_by(self, member, foe_index):
+        """(19f.2) What a member's built ability looks and sounds like, on everyone it's for."""
+        built = ba.clean(member.built)
+        if built is None:
+            return
+        fight, on = self.fight, []
+        for part in built["parts"]:
+            if not ba.PARTS[part["part"]].foe:
+                on += fight.standing if part.get("all") else [member]
+            elif part.get("all"):
+                on += fight.foes
+            elif type(foe_index) is int and 0 <= foe_index < len(fight.foes):
+                on.append(fight.foes[foe_index])
+        foes = [one for one in on if isinstance(one, Foe)]
+        self.show_built(built, foes or on or [member])
+
+    def show_built(self, built, on):
+        """(19f.2) An ability's effect and sound. on: the Foes or Members it shows on."""
+        kind = built["effect"]
+        if kind == "flash":
+            self.screen_flash = (self.time, 0.25, (255, 255, 255))
+        elif kind == "shake":
+            self.screen_shake = (self.time, 0.35, 7)
+        elif kind != "none":
+            for i, one in enumerate(dict.fromkeys(on)):
+                x, y = self._foe_spot(one) if isinstance(one, Foe) else self._member_spot(one)
+                self.spots.append([kind, x, y - 45, self.time + i * 0.08, effects.SCREEN])
+        if built["sound"] != "none":
+            self._sound(built["sound"])
 
     def _after_resolve(self, lines):
         """The actions' lines, then the FIGHT bars (co-op also tells the others)."""
@@ -423,6 +489,7 @@ class BattleScreen:
         you = self._you()
         if wave is not None and you is not None:
             wave.soul.quick = you.soul_speed
+            wave.soul.size = you.soul_size   # (19f.2)
 
     def _end_bullets(self):
         self.lock(False)
@@ -620,6 +687,15 @@ class BattleScreen:
                 if member is self._you() and -change >= member.max_hp * BIG_HIT:
                     self.screen_shake = (self.time,) + SCREEN_SHAKE
         self.last_hp = seen
+        shields = {}
+        for one in list(self.fight.party) + list(self.fight.foes):   # (19f.2) a shield that took a hit
+            key = id(one)
+            shields[key] = (getattr(one, "buffs", None) or {}).get("shield", 0)
+            if self.phase == "bullets" and shields[key] < self.last_shields.get(key, 0):
+                x, y = self._foe_spot(one) if isinstance(one, Foe) else self._member_spot(one)
+                self.numbers.append(effects.Number("BLOCKED", SHIELD_COLOUR, x - 20, self._free_y(x - 20, y - 70), self.time, drift=0))
+                self._sound("intro_blip")
+        self.last_shields = shields
 
     def _slide(self, key, target, top, dt, ease_up=False):
         """A bar's shown value and its lighter strip, moving toward `target`. With `ease_up` (TP), a
@@ -802,6 +878,9 @@ class BattleScreen:
         if spell_id == "action":
             return (action_name(member.name), "", True)
         spell = self.fight.spell(member, spell_id) or SPELLS[spell_id]
+        if spell_id == ba.BUILT_ID and self.fight.why_not(member, spell):   # (19f.2: the line below says why)
+            used = "once" in spell.drawbacks and member.built_used and not spell.reason
+            return (spell.name, "used" if used else "", False)
         return (spell.name, f"{spell.tp}% TP", self.fight.can_cast(member, spell_id, self.allowed))
 
     def _cells(self, count):
@@ -1316,6 +1395,9 @@ class BattleScreen:
             surface.blit(image, (x - ox * scale, y - oy * scale))
             if fade >= 1:
                 self._draw_flash(surface, ("foe", foe.index), image, (x - ox * scale, y - oy * scale))
+                if foe.buffs and not self.fight.between_players:   # (19f.2) what's lasting on it, below its feet
+                    signs = sum(k in SIGNS for k in foe.buffs)
+                    self._draw_buffs(surface, pygame.Rect(x - 100, y + 16, 108 + signs * 12, 1), foe)
 
     def _draw_flash(self, surface, key, image, spot):
         """(19d) Someone just hit: white all over, fading."""
@@ -1449,15 +1531,23 @@ class BattleScreen:
                 self._draw_foe_name(surface, foes[i], x, y)
                 self._draw_foe_bars(surface, foes[i], x + 330, y)
             else:
+                d = self.small.render(detail, True, GREY if enabled else DISABLED) if detail else None
+                if columns > 1:   # (19f.2: a name of your own can be long)
+                    label = fit_text(self.font, label, col_w - 48 - (d.get_width() + 8 if d is not None else 0))
                 surface.blit(self.font.render(label, True, colours[i] if enabled else DISABLED), (x, y))
-                if detail:
-                    d = self.small.render(detail, True, GREY if enabled else DISABLED)
+                if d is not None:
                     surface.blit(d, (x + (col_w - 40 if columns > 1 else 400) - d.get_width(), y + 6))
             if i == self.cursor:   # (19d fix 1: it glides from one to the next)
                 _heart(surface, *ui.GLIDE.at((id(self), "list", self.mode), x - 34, y + 8))
         words = self._note()
-        if words:
-            surface.blit(self.small.render(words, True, GREY), (rect.x + 70, rect.bottom - 40))
+        if words:   # (19f.2: a built ability's can be long: two lines, where there's room)
+            room = max((r for _c, r in cells[:12]), default=0) <= 2
+            said = wrap_text(self.small, words, rect.width - 110)
+            if len(said) > (2 if room else 1):
+                said = said[:1] + [" ".join(said[1:])] if room else [" ".join(said)]
+            for i, line in enumerate(said):
+                surface.blit(self.small.render(fit_text(self.small, line, rect.width - 110), True, GREY),
+                             (rect.x + 70, rect.bottom - 40 - (len(said) - 1 - i) * 22))
 
     def _option_colours(self, options):
         """The colour of each option's name: white, a human's abilities in their SOUL's colour and a
@@ -1484,7 +1574,14 @@ class BattleScreen:
         return self._describe(spell)
 
     def _describe(self, spell):
+        if isinstance(spell, ba.Built):   # (19f.2)
+            return self.fight.why_not(self.fight.party[self.member], spell) or self._built_words(spell)
         return spell.description
+
+    @staticmethod
+    def _built_words(built):
+        """What it really does, then its maker's own words (when there's room)."""
+        return f"{built.description} {built.words}" if built.words else built.description
 
     def _draw_foe_name(self, surface, foe, x, y):
         """An enemy's name in a list: yellow when it can be spared, blue when it's TIRED (19f.1), half
@@ -1636,8 +1733,8 @@ def _fire(keys):
 
 def plan_look(plan, member):
     """(19f.1) The kind of a plan as its pose goes: a human's abilities are ACTs, not magic."""
-    if plan[0] == "spell" and getattr(member, "kind", None) == "human" and ABILITIES.get(plan[1]) is not None \
-            and ABILITIES[plan[1]].element is None:
+    if plan[0] == "spell" and getattr(member, "kind", None) == "human" and (plan[1] == ba.BUILT_ID or (
+            ABILITIES.get(plan[1]) is not None and ABILITIES[plan[1]].element is None)):
         return "act"
     return plan[0]
 

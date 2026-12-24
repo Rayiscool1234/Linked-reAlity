@@ -38,10 +38,11 @@ from other people are safe to play.
 | 🖌️ **Map maker** | Make rooms without Tiled (**Create > Maps**): open a map (one of your worlds), **New room** with a name and a size (empty, or a copy of any room), then paint it on the room editor's **Tiles** tab: layers (one can block the way or be drawn over the player), a tileset palette, Pencil, Rectangle, Fill, Eraser and Pick up (right-click), **Solid** for invisible walls (shown in red), always-solid tiles like water, and dragging an edge to change the room's size. Add tilesets from a picture or another map, keep areas of tiles as **stamps** for any map, and share stamps, tilesets and rooms as `.zip` files. Rooms stay Tiled files, so they open in both |
 | ✏️ **Sprite maker** | Draw looks and tiles pixel by pixel in the game: **Draw** in the Look gallery (a look from nothing) or in the look importer (every facing of what's picked, battle poses too), and **Draw** by a tile in the map maker (or **Add tileset > Draw one**). Pencil, eraser, fill, line, rectangle, colour picker, select and move, mirror drawing, the last frame shown faintly, a picture to trace, frames to copy, zoom, undo, and the animation playing as you draw; pens of any size, square or round, with up to 8 saved; a palette saved with each look or tileset |
 | 🧍 **Characters** | Your own characters with looks, voices, portraits and a bio; progress is saved per character and per world; export a character as a `.zip` to share it. Your looks, voices and portrait sets have a place of their own in **Create** too (18c) |
-| 📚 **Library** | Share looks, tilesets, stamps, room templates, voices, portrait sets, bullet patterns and transitions with everyone on your master server, and get what others shared (**Create > Library**, or **Library** in the Look gallery, the voice list and a room's Tiles tab): search, newest or most downloaded, previews, Update when there's a newer version, credit to whoever made it, reports, and tools for the server's owner (18c) |
+| 📚 **Library** | Share looks, tilesets, stamps, room templates, voices, portrait sets, bullet patterns, transitions and SOULs with everyone on your master server, and get what others shared (**Create > Library**, or **Library** in the Look gallery, the voice list and a room's Tiles tab): search, newest or most downloaded, previews, Update when there's a newer version, credit to whoever made it, reports, and tools for the server's owner (18c) |
 | ⚔️ **Battles** | FIGHT, ACT or MAGIC, ITEM, SPARE and DEFEND with a timing bar, TP and mercy; bullet patterns as files, including blue and orange bullets. Hits flash and shake, damage pops out in the attacker's SOUL colour, HP and TP bars slide, and big hits shake the screen (19d) |
 | ❤️ **The SOUL** | Your SOUL in one of seven colours or your own (**SOUL** in the character editor). Attacks can put it in a state: blue (gravity and jumping), green (a shield), yellow (shooting), magenta (lines), orange (can't stop) or cyan (hops), shown by its outline, with platforms and switches in the box (19a) |
 | ✨ **Humans and monsters** | Every character is one or the other. Humans have **Unleash** and the ability of their SOUL's colour, one for each of the seven; monsters pick two elements out of nine for their **MAGIC**, and their SOUL is white and upside down. Enemies can be weak to elements or resist them, and get **TIRED** (19f.1) |
+| 💜 **SOUL builder** | Pick a colour of your own for your SOUL and build the ability that goes with it: healing, damage, attack and defence, TIRED and mercy, a faster, smaller or shielded SOUL, for one or for everyone, with drawbacks that make it cheaper. The game works out what it costs. Keep SOULs in **Create > SOULs**, try them on two dummies, and share them (19f.2) |
 | 🎥 **Cutscenes** | Scripts and the room editor's pages walk people about (online, everyone in the room sees them), move the camera, fade, flash and shake the screen, play transitions and effects, and each door or warp can pick its own transition (19e) |
 | 🎬 **Transitions** | The screen changes with style: battles start the DELTARUNE way (the party jumps to its spots, the enemy you walked into slides in) or the UNDERTALE way (the heart blinks on you and flies to FIGHT), and end by jumping back. Fades, a closing circle, blinds, diamonds and pixelating for warps. Each world picks its own, a battle can pick another (19b), and you can make your own in the game (**Create > Transitions**): layers on a timeline, keys you drag, curves, pictures and sounds, played between the world's own rooms and battles as you work (19c) |
 | ✨ **Effects** | Sparkles, dust and smoke: placed in rooms (going on for everyone there), played in transitions, and set in bullet patterns along with screen shakes and flashes (19d). Menus slide in and fade out with a heart gliding to the button you point at, messages and speech bubbles pop in, screens fade into each other, and a bobbing Z shows what you can talk to (19d fix 1). **Settings > Animations** turns the motion off |
@@ -289,6 +290,7 @@ Every format is explained at the top of the file that reads it:
 | Making a release, and crash reports | [`release/build_release.py`](release/build_release.py), [`crashlog.py`](crashlog.py) |
 | Enemies and battles | [`battle.py`](battle.py) |
 | Humans, monsters and their abilities | [`abilities.py`](abilities.py) |
+| Abilities you build, what they cost, and SOULs | [`builtabilities.py`](builtabilities.py), [`soullib.py`](soullib.py), [`souleditor.py`](souleditor.py), [`soulsmenu.py`](soulsmenu.py) |
 | Bullet patterns | [`patterns.py`](patterns.py) |
 | The SOUL's colours and states, platforms and switches | [`soulstates.py`](soulstates.py), [`bullets.py`](bullets.py) |
 | Transitions, and the curves things move along | [`transitions.py`](transitions.py), [`tween.py`](tween.py) |
@@ -476,6 +478,8 @@ you get straight into that map). It uses the same master server as join codes (*
 - **Report** asks why. Something three players report is hidden until an owner looks.
 - **Patterns (19a):** bullet patterns can be shared too (the **Patterns** tab, or **Library** in
   Create > Patterns). Get asks whether it goes into your patterns or one of your worlds.
+- **SOULs (19f.2):** a colour and the ability built for it (the **SOULs** tab, or **Library** in
+  Create > SOULs). Get puts a copy in Create > SOULs that says who made it.
 - **Owners** (player IDs listed in the server's `services.json`) get a **Reports** tab:
   **Remove** (with a reason), **Put back**, and stopping or letting someone upload.
 
@@ -487,7 +491,8 @@ something takes it out of the library; people who already got it keep their copy
 **SOUL** in the character editor picks your SOUL's colour: red, orange, yellow, green, cyan,
 blue or magenta, or **Custom** (hue, colour and light bars; its code, like `#3fc8e0`, can be
 typed in by others). A small box lets you try it. Others see it in co-op and friendly
-battles. Each of the seven has its own ability in battles (below); a custom colour has none yet.
+battles. Each of the seven has its own ability in battles (below); for a custom colour you build
+one yourself (**Build its ability**, 19f.2, further down).
 
 An attack can put the SOUL in a **state** for the whole attack. The outline shows which (red
 while it's free), and a line above the box says what it does (**Settings > SOUL hints** turns
@@ -730,6 +735,47 @@ is. With **Settings > Animations** off, shakes are a gentle nudge and flashes a 
 The room editor's pages take them too (**Add an effect**, up to 12 a page): Walk, Camera,
 Fade, Flash, Shake, Transition, Sparkles etc. and Wait, played in turn after the page.
 
+### Building a SOUL's ability (19f.2)
+
+A SOUL of your own colour has an ability you build. Until you do, it has a small one,
+**Glimmer** (24% TP: heals you by a quarter of your HP and makes your SOUL a bit faster for a
+turn). Only humans have one: a monster has its two elements.
+
+- **On a character:** **SOUL > Custom > Build its ability**, then **Use it**, **Done** and
+  **Save**. **My SOULs** puts one you made earlier on them, and **Save to My SOULs** keeps this one
+  for others. Each character has their own copy, so changing a SOUL later doesn't change them.
+- **In Create > SOULs:** New, Edit, Duplicate, Delete, Export, Import and the library.
+
+The builder has three tabs. **Parts** says what it does: each part once, as many as you like.
+Every part has three strengths; some last 1 to 3 turns; and it's for you or the enemy you pick, or
+(for more TP) your whole side or every enemy.
+
+| Group | Parts |
+|---|---|
+| Stats | Attack up, Defence up, Enemy attack down, Enemy defence down |
+| Healing | Heal (right away), Heal over time (at the end of each turn) |
+| SOUL | Faster, Smaller, Shield (the first 1 to 3 hits of the turn do nothing) |
+| Enemies | Damage (plain: nothing is weak to it), TIRED, Mercy |
+
+**Drawbacks** make it cheaper: it costs a fifth of your max HP, you take 50% more damage until
+your next turn ends, or it works once per battle. **Look** sets its colour, an effect, a sound, the
+line the battle says and your own words about it (battles still say what it really does first).
+
+The game works out the price as you go, and shows how it adds up. Nothing costs less than 10% TP.
+Over 100% it's too powerful to use, unless a server allows that. **Try it** is a battle with two
+dummies and a full TP bar every turn; nothing from it is kept.
+
+In **friendly battles**, TIRED and Mercy make your opponent's attacks weaker for the turn instead.
+
+**Sharing:** Export makes a small file, Import takes it back, and the library has a **SOULs** tab.
+What you get is your own copy to change; it goes on saying who made it first.
+
+**Servers:** the Rules screen's **Magic** tab can turn built abilities off, or off between players
+only; set the highest cost; turn single parts off (an ability goes on without them, and without
+their price); and let ones over 100% be used at 100%. **Keep SOUL colours** keeps the ability with
+the colour. In `rules.json` that's `"battles": {"built": {...}}` ([`serverrules.py`](serverrules.py)).
+A server needs 19f.2 for its limits and for keeping abilities, and a master server for its SOULs tab.
+
 ## ✦ Roadmap
 
 - [x] Worlds, rooms and scripting
@@ -764,7 +810,8 @@ Fade, Flash, Shake, Transition, Sparkles etc. and Wait, played in turn after the
 - [x] The master server found by itself, copy and paste wherever you type, and a Copy join code button (19e fix 2)
 - [x] Humans and monsters: SOUL abilities, magic by element, weaknesses and TIRED enemies (19f.1)
 - [x] Looks that carry their own faces, and looks from your worlds in the gallery (19f.1.5)
-- [ ] Making your own SOUL ability (19f.2), and the vessel maker (19g)
+- [x] Your own SOUL ability: the SOUL builder, Create > SOULs, and SOULs in the library (19f.2)
+- [ ] The vessel maker (19g)
 - [ ] Parties: player parties, following, and companions (20)
 
 ## ✦ Credits

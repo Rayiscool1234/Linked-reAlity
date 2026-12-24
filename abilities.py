@@ -13,7 +13,8 @@ A monster has two different elements. The first gives "<Element> Buster" (50% TP
 "<Element> Shock" (32%); Heal gives Heal Prayer and Sleep gives Pacify instead, in either
 place. An enemy can be weak to elements (1.5 times the damage) or resist them (half).
 
-A SOUL of a custom colour has Unleash only (until custom abilities, 19f.2).
+A SOUL of a custom colour has Unleash and the ability its owner built for it ("built",
+19f.2: builtabilities.py has those).
 
     abilities_of("human", soul="cyan")               ["unleash", "parry"]
     abilities_of("monster", elements=("fire", "heal"))   ["fire_buster", "heal_prayer"]
@@ -122,14 +123,14 @@ def spell_for(element, first):
     return f"{element}_{'buster' if first else 'shock'}"
 
 
-def abilities_of(kind, soul="red", elements=DEFAULT_ELEMENTS):
-    """The ids of what a character can do. soul: a SOUL colour (soulstates); a custom one
-    has no ability of its own yet."""
+def abilities_of(kind, soul="red", elements=DEFAULT_ELEMENTS, built=False):
+    """The ids of what a character can do. soul: a SOUL colour (soulstates). built: a custom one
+    has an ability built for it (19f.2; its id is "built")."""
     if kind == "monster":
         first, second = clean_elements(elements)
         return [spell_for(first, True), spell_for(second, False)]
     if kind == "human":
-        own = SOUL_ABILITIES.get(soul)
+        own = SOUL_ABILITIES.get(soul) or ("built" if built else None)
         return ["unleash"] + ([own] if own else [])
     return []
 
@@ -151,6 +152,16 @@ def action_name(name):
 
 BUFF_TURNS = {"courage": 3, "grace": 3, "attack": 2, "defence": 2, "parry": 1, "weakened": 9, "halved": 9}
 LASTING = ("weakened", "halved")   # (between players) until the next attack, not for so many turns
+# (19f.2) The lasting parts of built abilities, at their three strengths: "power1" to "power3"...
+BUILT = {"power": (1.25, 1.5, 1.8),    # your AT, this many times
+         "guard": (0.8, 0.65, 0.5),    # the damage you take
+         "weaken": (0.8, 0.65, 0.5),   # an enemy's (or a player's) attack
+         "expose": (1.2, 1.35, 1.5),   # the damage an enemy takes
+         "regen": (0.08, 0.14, 0.2),   # of max HP, at the end of each turn
+         "swift": (1.2, 1.4, 1.6),     # the SOUL's speed
+         "tiny": (0.8, 0.65, 0.5)}     # the SOUL's size
+HURT = 1.5                 # the "hurt" drawback: the damage you take
+BUFF_TURNS.update({f"{name}{step}": 1 for name in BUILT for step in (1, 2, 3)}, shield=1, hurt=2)   # (shield: hits, not turns)
 BUFF_WORDS = {"courage": "Courage", "grace": "Grace", "attack": "Attack up", "defence": "Defence up",
               "parry": "Parry", "weakened": "Weaker", "halved": "Draw"}
 ATTACK_UP = 1.5            # Boost: your AT, this many times
@@ -169,10 +180,32 @@ class Buffed:
     .defending."""
     buffs = None
 
-    def give(self, buff):
+    def give(self, buff, turns=None):
         if self.buffs is None:
             self.buffs = {}
-        self.buffs[buff] = BUFF_TURNS[buff]
+        self.buffs[buff] = BUFF_TURNS[buff] if turns is None else turns
+
+    def give_built(self, name, step, turns):
+        """(19f.2) A lasting part of a built ability. A weaker one doesn't take a stronger one's place."""
+        for other in (1, 2, 3):
+            if self.has(f"{name}{other}"):
+                if other > step:
+                    return
+                self.drop(f"{name}{other}")
+        self.give(f"{name}{step}", turns)
+
+    def best(self, name):
+        """(19f.2) What a built ability's part does to them now: its factor (BUILT), or None."""
+        return next((BUILT[name][step - 1] for step in (3, 2, 1) if self.has(f"{name}{step}")), None)
+
+    def block(self):
+        """(19f.2) A shield takes this hit. True if there was one."""
+        if not self.has("shield"):
+            return False
+        self.buffs["shield"] -= 1
+        if self.buffs["shield"] <= 0:
+            self.drop("shield")
+        return True
 
     def has(self, buff):
         return bool(self.buffs) and self.buffs.get(buff, 0) > 0
@@ -182,17 +215,40 @@ class Buffed:
             self.buffs.pop(buff, None)
 
     def tick(self):
-        """A turn is over: everything has one turn less left."""
-        self.buffs = {k: n - 1 for k, n in (self.buffs or {}).items() if n > 1}
+        """A turn is over: everything has one turn less left (and a shield is gone)."""
+        self.buffs = {k: n - 1 for k, n in (self.buffs or {}).items() if n > 1 and k != "shield"}
 
     @property
     def power(self):
-        """AT as it is right now (Boost raises it)."""
-        return round(self.at * ATTACK_UP) if self.has("attack") else self.at
+        """AT as it is right now (Boost raises it, and so can a built ability: the most counts)."""
+        up = max(ATTACK_UP if self.has("attack") else 1.0, self.best("power") or 1.0)
+        return round(self.at * up) if up != 1.0 else self.at
 
     @property
     def soul_speed(self):
-        return GRACE if self.has("grace") else 1.0
+        return max(GRACE if self.has("grace") else 1.0, self.best("swift") or 1.0)
+
+    @property
+    def soul_size(self):
+        return self.best("tiny") or 1.0
+
+    @property
+    def weakening(self):
+        """(19f.2) What a built ability does to the damage of their attacks."""
+        return self.best("weaken") or 1.0
+
+    @property
+    def opening(self):
+        """(19f.2) ...and to the damage they take, when they're the enemy."""
+        return self.best("expose") or 1.0
+
+    def regrow(self):
+        """(19f.2) At the end of a turn: what a built ability's healing gives back. The HP gained."""
+        share, before = self.best("regen"), self.hp
+        if share is None or self.hp <= 0:
+            return 0
+        self.hp = min(self.max_hp, self.hp + max(1, round(self.max_hp * share)))
+        return self.hp - before
 
     def taken(self, damage):
         """What's left of a hit's damage after DEFEND, Courage and Boost (at least 1)."""
@@ -200,6 +256,9 @@ class Buffed:
             damage = max(1, damage // 2)
         for buff, times in (("courage", COURAGE), ("defence", DEFENCE_UP), ("halved", 0.5)):
             if self.has(buff):
+                damage = max(1, round(damage * times))
+        for times in (self.best("guard"), self.best("expose"), HURT if self.has("hurt") else None):   # (19f.2)
+            if times is not None:
                 damage = max(1, round(damage * times))
         return damage
 

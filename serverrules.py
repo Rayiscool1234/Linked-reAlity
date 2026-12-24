@@ -28,6 +28,13 @@ the file can also be written by hand:
                                      those (the world's allies and players alike)
         "off": [],                   (19f.1) SOUL abilities ("unleash", "parry"...) and monsters'
                                      elements ("fire"...) that don't work here (abilities.py)
+        "built": {                   (19f.2) abilities players build for a SOUL of their own colour
+            "on": true,              (builtabilities.py); false: they don't work here
+            "most": 100,             the highest price that may be used, in % TP (10 to 100)
+            "off": ["heal"],         parts that don't work here (the rest of an ability does)
+            "duels": true,           false: not in battles between players
+            "strong": false          true: ones over 100% TP may be used, at 100%
+        },
         "coop": true,                false: nobody can join someone else's battle
         "choose_time": 30,           co-op: seconds to pick an action (10 to 300); who's
                                      still picking then DEFENDs
@@ -77,6 +84,7 @@ import json
 import re
 from dataclasses import dataclass, field
 
+import builtabilities   # (19f.2)
 from abilities import ELEMENTS, SOUL_ABILITIES
 from assets import parse_rule
 from saves import read_json, write_json_atomic
@@ -159,6 +167,7 @@ class ServerRules:
     kind_lock: bool = False                         # (19f.1) players stay human or monster as they joined
     old_spells: bool = None                         # (19f.1) players' old spells work (None: the world decides)
     off: list = field(default_factory=list)         # (19f.1) abilities and elements that don't work here
+    built: object = field(default_factory=builtabilities.Rules)   # (19f.2) limits for built abilities
     editing: bool = True
 
     def to_dict(self):
@@ -188,7 +197,8 @@ class ServerRules:
     def battles_default(self):
         return (self.battles == "all" and self.game_over is None and self.rewards and self.spells is None
                 and self.coop and self.choose_time == CHOOSE_TIME and self.pvp and self.attacks is None
-                and self.own_default and self.pvp_states and self.old_spells is None and not self.off)
+                and self.own_default and self.pvp_states and self.old_spells is None and not self.off
+                and self.built.default)
 
     @property
     def own_default(self):
@@ -212,6 +222,8 @@ class ServerRules:
             out["old_spells"] = self.old_spells
         if self.off:
             out["off"] = list(self.off)
+        if not self.built.default:         # (19f.2)
+            out["built"] = self.built.to_dict()
         if not self.own_default:
             out["own_attacks"] = {"on": self.own_attacks, "bullets": self.own_bullets, "speed": self.own_speed,
                                   "length": self.own_length}
@@ -429,6 +441,7 @@ def parse_rules(raw, world=None):
         result.off = [a for a in CAN_TURN_OFF if a in off]
     else:
         problems.append('"battles": "off" must be a list of abilities and elements')
+    result.built = builtabilities.rules_from(battles.get("built"), problems)   # (19f.2)
     attacks = battles.get("attacks")
     if attacks is not None:
         if isinstance(attacks, list) and all(isinstance(a, str) and _ID.fullmatch(a) for a in attacks):

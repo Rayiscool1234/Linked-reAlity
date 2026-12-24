@@ -78,6 +78,7 @@ os.environ.setdefault("PYGAME_HIDE_SUPPORT_PROMPT", "1")   # no pygame greeting 
 import identity
 import soulstates   # (19a)
 from abilities import clean_elements, clean_kind   # (19f.1)
+import builtabilities   # (19f.2)
 from battlerelay import BattleRelay
 from chat import ChatService
 from moderation import Moderation
@@ -183,6 +184,7 @@ class Player:
         self.download = None       # (17a) worldshare.Download
         self.version = None        # their game's version, as their hello said (16b.5)
         self.soul = "red"          # (19a) their SOUL colour (kept by the server when its rules lock it)
+        self.built = None          # (19f.2) the ability built for their SOUL (kept with its colour when locked)
         self.kind = None           # (19f.1) {"kind", "elements"}: what their character is (likewise)
 
     def snapshot(self):
@@ -254,6 +256,11 @@ class Server:
         except (OSError, ValueError):
             souls = None
         self.souls = {k: soulstates.clean(v) for k, v in souls.items()} if isinstance(souls, dict) else {}
+        try:   # (19f.2) the abilities that go with them
+            built = read_json(self.data_dir / "soul_abilities.json", 16 * 1024 * 1024)
+        except (OSError, ValueError):
+            built = None
+        self.souls_built = {k: builtabilities.clean(v) for k, v in built.items()} if isinstance(built, dict) else {}
         try:   # (19f.1) what players are, when the rules lock it
             kinds = read_json(self.data_dir / "kinds.json", 4 * 1024 * 1024)
         except (OSError, ValueError):
@@ -857,6 +864,7 @@ class Server:
         player.own = {"look_fp": fp, "voice_fp": voice_fp, "look": look_name, "voice": player.voice,
                       "portraits": portraits}
         player.soul = soulstates.clean(character.get("soul"))   # (19a)
+        player.built = builtabilities.clean(character.get("built"))   # (19f.2)
         player.kind = _kind_of(character)   # (19f.1)
         status, reasons, wear = self._judge(player.own)
         if status == "blocked":
@@ -877,11 +885,16 @@ class Server:
             return None
         if player.player_id not in self.souls:
             self.souls[player.player_id] = getattr(player, "soul", "red")
+            if player.built:   # (19f.2: its ability is part of it)
+                self.souls_built[player.player_id] = player.built
             try:
                 write_json_atomic(self.data_dir / "souls.json", self.souls)
+                if player.built:
+                    write_json_atomic(self.data_dir / "soul_abilities.json", self.souls_built)
             except OSError as err:
                 self.log(f"[server] couldn't keep {player.name}'s SOUL colour: {err}")
         player.soul = self.souls[player.player_id]
+        player.built = self.souls_built.get(player.player_id)
         return player.soul
 
     def _kept_kind(self, player):
@@ -982,7 +995,7 @@ class Server:
         progress = self._load_progress(player)
         kept, kind = self._kept_soul(player), self._kept_kind(player)   # (19a, 19f.1)
         player.conn.send({"t": "welcome", "you": player.id, "server": self.info(),
-                          **({"soul": kept} if kept else {}),
+                          **({"soul": kept, "built": player.built} if kept else {}),   # (built: 19f.2)
                           **({"kind": kind} if kind else {}),   # (19f.1)
                           "player_id": player.player_id, "progress": progress,
                           "players": self._roster(), "rules": self.rules.to_dict(),

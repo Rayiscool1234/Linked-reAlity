@@ -36,6 +36,7 @@ from pathlib import Path, PurePosixPath
 import importer
 import soulstates
 from abilities import DEFAULT_ELEMENTS, clean_elements, clean_kind
+import builtabilities   # (19f.2)
 from paths import CHARACTERS_DIR, SAVES_DIR, USER_VOICES_DIR, VOICES_DIR
 from saves import read_json, write_json_atomic
 
@@ -81,12 +82,15 @@ class Character:
     soul: str = "red"           # (19a) the SOUL's colour: one of soulstates.NAMES, or "#rrggbb"
     kind: str = "human"         # (19f.1) "human" or "monster" (abilities.py): what they can do in battles
     elements: tuple = DEFAULT_ELEMENTS   # a monster's two elements (kept while they're human)
+    built: dict = None          # (19f.2) the ability built for a SOUL of their own colour (builtabilities.py;
+                                # kept while it's one of the seven), or None: the starter
 
     def to_dict(self):
         return {"format": FORMAT, "id": self.id, "name": self.name, "bio": self.bio,
                 "sprite": self.sprite, "voice": self.voice, "portrait": self.portrait,
                 "spells": list(self.spells), "attacks": list(self.attacks), "created": self.created, "last_played": self.last_played,
-                "soul": self.soul, "kind": self.kind, "elements": list(self.elements)}
+                "soul": self.soul, "kind": self.kind, "elements": list(self.elements),
+                **({"built": self.built} if self.built else {})}
 
     @property
     def portraits_dir(self):
@@ -277,6 +281,7 @@ def _from_dict(data, file_id=None):
     character.soul = soulstates.clean(data.get("soul"))   # (19a; older characters: red)
     character.kind = clean_kind(data.get("kind"))         # (19f.1; older characters: human)
     character.elements = clean_elements(data.get("elements"))
+    character.built = builtabilities.clean(data.get("built"))   # (19f.2)
     if isinstance(data.get("spells"), list):
         character.spells = [s for s in data["spells"] if isinstance(s, str) and _ASSET.fullmatch(s)][:4]
     if isinstance(data.get("attacks"), list):

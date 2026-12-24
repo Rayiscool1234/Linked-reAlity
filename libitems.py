@@ -12,7 +12,7 @@ again as someone else's and a changed one says whose it's based on.
 
 A thing's ref: a look's .json path; a tileset (world key, tileset key); a stamp's folder;
 a room (world key, room id); a voice's file; a portrait set's folder; a pattern or (19c) a
-transition (place key, id).
+transition (place key, id); (19f.2) a SOUL's id.
 """
 import io
 import json
@@ -103,6 +103,11 @@ def things(kind):
                 if entry.usable:
                     out.append(Thing("pattern", (place.key, entry.id), entry.name or entry.id,
                                      place.name if place.is_world else None))
+    elif kind == "soul":   # (19f.2) ones that do something, and that can be used
+        import builtabilities
+        import soullib
+        out = [Thing("soul", one.id, one.name) for one in soullib.list_souls()
+               if not one.problem and 0 < builtabilities.cost(one.ability)]
     elif kind == "transition":   # (19c) your worlds' own (the game's are everyone's already)
         import transitionlib
         for place in transitionlib.writable_places():
@@ -180,6 +185,12 @@ def export_bytes(thing):
             with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as archive:
                 archive.writestr(LABEL, label("pattern"))
                 archive.writestr(made.name, made.read_bytes())
+        elif kind == "soul":   # (19f.2)
+            import soullib
+            try:
+                return soullib.export_bytes(soullib.load_soul(ref))
+            except soullib.SoulError as err:
+                raise library.LibraryError(str(err)) from None
         elif kind == "transition":   # (19c) its .json, the pictures it uses and the world's sounds it plays
             import transitionlib
             return transitionlib.export_bytes(*_transition(ref))
@@ -267,8 +278,34 @@ def transition_picture(transition, size=(320, 180)):
     return pygame.transform.scale(full, size)
 
 
+def soul_words(thing):
+    """(19f.2) What a SOUL's ability costs and does: what sharing one says about it, until you do."""
+    import builtabilities
+    import soullib
+    try:
+        ability = soullib.load_soul(thing.ref).ability
+    except (soullib.SoulError, OSError):
+        return ""
+    return f"{builtabilities.cost(ability)}% TP. {builtabilities.facts(ability)}"
+
+
+def _heart(colour, cell=12):
+    """(19f.2) A SOUL's picture: its heart, in its colour."""
+    from textbox import HEART
+    import soulstates
+    surface = pygame.Surface((cell * 7, cell * 7), pygame.SRCALPHA)
+    for row, pattern in enumerate(HEART):
+        for col, dot in enumerate(pattern):
+            if dot == "X":
+                surface.fill(soulstates.rgb(colour), ((col + 1) * cell, (row + 1) * cell, cell, cell))
+    return surface
+
+
 def _preview_surface(thing):
     kind, ref = thing.kind, thing.ref
+    if kind == "soul":   # (19f.2)
+        import soullib
+        return _heart(soullib.load_soul(ref).colour)
     if kind == "transition":   # (19c)
         import transitions
         place, entry = _transition(ref)
@@ -332,6 +369,15 @@ def remember(thing, item, server):
     data.setdefault("got", {})
     data["got"][f"{server}|{item['id']}"] = item.get("version", 1)
     _save(data)
+
+
+def copy_origin(kind, old, new):
+    """(19f.2) A copy of something from the library: it came from there too."""
+    data = _origins()
+    found = data.get(Thing(kind, old, "").key)
+    if isinstance(found, dict):
+        data[Thing(kind, new, "").key] = dict(found)
+        _save(data)
 
 
 def origin(thing):

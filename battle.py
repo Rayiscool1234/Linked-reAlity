@@ -118,6 +118,8 @@ from pathlib import Path
 
 from abilities import (ABILITIES, BOOSTS, CHARGE_POWER, DAMAGE_ELEMENTS, DEFAULT_ELEMENTS, ELEMENT_NAMES, GENTLER,
                        RAMBLE_MERCY, RAMBLE_TIRED, RESIST, TIRED_MAX, WEAK, WEAKENED, Buffed, abilities_of)
+import builtabilities as ba   # (19f.2)
+import soulstates
 from patterns import PatternBook
 
 MAX_FILE_BYTES = 64 * 1024
@@ -673,6 +675,8 @@ class Member(Buffed):
         self.kind = kind          # (19f.1) "human", "monster" or None (the old spells)
         self.elements = tuple(elements)   # a monster's two
         self.buffs = {}           # what lasts a while on them: abilities.BUFF_TURNS
+        self.built = None         # (19f.2) the ability built for a SOUL of their own colour (builtabilities.py)
+        self.built_used = False   # ...and used already, when it works once per battle
         self.drawing = None       # Draw: the index of the only enemy that attacks (and only them)
         self.charging = None      # Charge: the index of the enemy they hit after its turn
 
@@ -681,8 +685,8 @@ class Member(Buffed):
         return self.hp <= 0 or self.left
 
 
-class Foe:
-    """An enemy in this fight."""
+class Foe(Buffed):
+    """An enemy in this fight (Buffed, 19f.2: built abilities can weaken it for a while)."""
 
     def __init__(self, enemy, index):
         self.enemy = enemy
@@ -694,6 +698,7 @@ class Foe:
         self.defeated = False
         self.attacks_used = 0     # (for "attack_order": "order")
         self.tiredness = 0        # (19f.1) 0 to TIRED_MAX
+        self.buffs = {}
 
     @property
     def gone(self):
@@ -742,11 +747,15 @@ class Fight:
         self.flee_tries = 0
         self.turn = 0
         self.invincible = False     # the enemy editor's test battle: hits do no damage
+        self.practice = False       # (19f.2) the SOUL builder's: the TP bar is full every turn
         self.remote_effects = []    # co-op leader: [(player id, [(kind, value)])] for others' games
         self.old_spells = False     # (19f.1) players' old spells work too (the world's or server's say)
         self.off = frozenset()      # abilities and elements a server turned off
+        self.built_rules = ba.Rules()   # (19f.2) a server's limits for built abilities
+        self.between_players = False    # a copy of a battle between players (duel.py)
         self.pops = []              # [(foe, "weak" / "resist" / "tired" / "mercy", amount)]: words to pop up
         self.parried = []           # [(member, foe, damage, line or None)]: hits that went back
+        self.blocked = []           # (19f.2) [member]: whose shields took a hit (co-op tells the others)
 
     # --- Who's still in it ---
 
@@ -773,7 +782,12 @@ class Fight:
         if accuracy is None:
             return 0
         base = max(1, member.power - foe.enemy.defense)
-        return max(1, round(base * (0.5 + 1.7 * max(0.0, min(1.0, accuracy))) + self.rng.randint(0, 2)))
+        return self.opened(foe, max(1, round(base * (0.5 + 1.7 * max(0.0, min(1.0, accuracy))) + self.rng.randint(0, 2))))
+
+    @staticmethod
+    def opened(foe, damage):
+        """(19f.2) What a hit does to an enemy whose defence is down."""
+        return max(1, round(damage * foe.opening)) if foe.opening != 1.0 else damage
 
     def strike(self, foe, damage):
         """Hurt an enemy. Returns the line to show if it's defeated, else None."""
@@ -834,8 +848,15 @@ class Fight:
         the server turned off."""
         if not member.player:
             return []
-        return [a for a in abilities_of(member.kind, member.soul or "red", member.elements)
-                if a not in self.off and ABILITIES[a].element not in self.off]
+        ids = abilities_of(member.kind, member.soul or "red", member.elements, self.built_of(member) is not None)
+        return [a for a in ids if a not in self.off and (a == ba.BUILT_ID or ABILITIES[a].element not in self.off)]
+
+    def built_of(self, member):
+        """(19f.2) The ability a player built for their SOUL, as it works here (builtabilities.Built), or
+        None: only a human's SOUL of a colour of its own has one."""
+        if member.built is None or member.kind != "human" or not soulstates.is_custom(member.soul or "red"):
+            return None
+        return ba.make(member.built, self.built_rules, soulstates.rgb(member.soul), self.between_players)
 
     def old_ones(self, member, allowed=None):
         """The ids of the old spells someone can use: a world's ally, a player on an older
@@ -849,19 +870,36 @@ class Fight:
     def spell(self, member, spell_id):
         """The Ability or Spell this member knows by that id, or None."""
         if spell_id in self.own_abilities(member):
-            return ABILITIES[spell_id]
+            return self.built_of(member) if spell_id == ba.BUILT_ID else ABILITIES[spell_id]
         return SPELLS.get(spell_id) if spell_id in self.old_ones(member) else None
 
     def can_cast(self, member, spell_id, allowed=None):
         spell = self.spell(member, spell_id)
+        if spell_id == ba.BUILT_ID and self.why_not(member, spell):
+            return False
         return (spell is not None and self.tp >= spell.tp
                 and (allowed is None or spell_id in allowed or spell_id in self.own_abilities(member)))
+
+    @staticmethod
+    def why_not(member, built):
+        """(19f.2) Why someone can't use their built ability now, besides its TP ("" if they can)."""
+        if built is None:
+            return "It doesn't work here."
+        if built.reason:
+            return built.reason
+        if "once" in built.drawbacks and member.built_used:
+            return "It works once per battle, and you've used it."
+        if "hp" in built.drawbacks and member.hp <= math.ceil(member.max_hp * ba.HP_SHARE):
+            return "It costs HP, and you don't have enough."
+        return ""
 
     def cast(self, member, spell_id, target, extra=None):
         """target: a Member (for allies), a Foe, or None (for nobody in particular). extra: which
         stat Boost raises (abilities.BOOSTS)."""
         spell = self.spell(member, spell_id) or ABILITIES.get(spell_id) or SPELLS[spell_id]
         self.tp = max(0, self.tp - spell.tp)
+        if spell_id == ba.BUILT_ID:
+            return self._built(member, spell, target)
         if spell.id in ABILITIES and spell is ABILITIES[spell.id]:
             return self._ability(member, spell, target, extra)
         lines = [f"* {member.name} cast {spell.name.upper()}!"]
@@ -872,7 +910,7 @@ class Fight:
             lines.append(f"* {target.name} recovered {target.hp - max(before, 0)} HP.")
         elif spell.kind == "damage":
             power = 2.6 if spell_id == "rude_buster" else 1.3
-            damage = max(1, round(member.power * power + 4 - target.enemy.defense))
+            damage = self.opened(target, max(1, round(member.power * power + 4 - target.enemy.defense)))
             lines.append(f"* {target.name} took {damage} damage.")
             defeated = self.strike(target, damage)
             if defeated:
@@ -919,7 +957,7 @@ class Fight:
                 [f"* {name}'s SOUL shone its power on {target.name}!"]
             defense = target.enemy.defense if kind == "damage" else 0
             damage = max(1, round(member.power * ability.power + 4 - defense))
-            damage = self.element_damage(target, ability.element or kind, damage)
+            damage = self.opened(target, self.element_damage(target, ability.element or kind, damage))
             lines.append(f"* {target.name} took {damage} damage.")
             defeated = self.strike(target, damage)
             return lines + ([defeated] if defeated else [])
@@ -966,6 +1004,71 @@ class Fight:
             return lines
         return []
 
+    def _built(self, member, built, target):
+        """(19f.2) An ability someone built: every part of it, on whoever each is for. The lines to show."""
+        enemy = target if isinstance(target, Foe) else None
+        lines = [ba.battle_line(built.data, member.name, enemy.name if enemy is not None else "everyone")]
+        said, lost = [], []
+        if "hp" in built.drawbacks:
+            member.hp = max(1, member.hp - math.ceil(member.max_hp * ba.HP_SHARE))
+        if "hurt" in built.drawbacks:
+            member.give("hurt", ba.HURT_TURNS)
+        member.built_used = True
+        for part in built.parts:
+            what, i, turns, every = ba.PARTS[part["part"]], part["step"] - 1, part.get("turns", 1), part.get("all", False)
+            if not what.foe:
+                who = self.standing if every else [member]
+                name = "Everyone" if len(who) > 1 else who[0].name
+                said += self._help(what, i, turns, who, name)
+                continue
+            foes = list(self.foes_left) if every else [enemy] if enemy is not None and not enemy.gone else []
+            for foe in foes:
+                said += self._harm(member, what, i, turns, foe, lost)
+        return lines + ba.pages(said) + lost
+
+    @staticmethod
+    def _help(what, i, turns, who, name):
+        """One of a built ability's parts for your side. What to say about it."""
+        if what.id == "heal":
+            got = 0
+            for one in who:
+                before = max(one.hp, 0)
+                one.hp = min(one.max_hp, before + max(1, round(one.max_hp * ba.HEAL[i])))
+                got += one.hp - before
+            return [f"{name} recovered HP." if name == "Everyone" else f"{name} recovered {got} HP."]
+        if what.id == "shield":
+            for one in who:
+                one.give("shield", ba.SHIELD[i])
+            return [f"{name} has a shield."]
+        for one in who:
+            one.give_built(what.id, i + 1, turns + (1 if what.after else 0))
+        their = "Everyone's" if name == "Everyone" else f"{name}'s"
+        return [{"power": f"{their} attack went up.", "guard": f"{their} defence went up.",
+                 "regen": f"{name} will heal a little each turn.", "swift": f"{their} SOUL feels light.",
+                 "tiny": f"{their} SOUL shrank."}[what.id]]
+
+    def _harm(self, member, what, i, turns, foe, lost):
+        """One of a built ability's parts for one enemy. What to say; lost: the lines of the ones it beat."""
+        if foe.gone:
+            return []
+        if what.id == "damage":
+            damage = self.opened(foe, max(1, round(member.power * ba.DAMAGE[i] + 4 - foe.enemy.defense)))
+            beaten = self.strike(foe, damage)
+            if beaten:
+                lost.append(beaten)
+            return [f"{foe.name} took {damage} damage."]
+        if what.id == "tired":
+            if not foe.enemy.tires:
+                return [f"{foe.name} never gets tired."]
+            return [line[2:] for line in self._tire(foe, ba.TIRED[i])] or [f"{foe.name} looks sleepier."]
+        if what.id == "mercy":
+            was = foe.sparable
+            foe.mercy = max(0, min(100, foe.mercy + ba.MERCY[i]))
+            self.pops.append((foe, "mercy", ba.MERCY[i]))
+            return [f"{foe.name} doesn't want to fight any more."] if foe.sparable and not was else []
+        foe.give_built(what.id, i + 1, turns + (1 if what.after else 0))
+        return [f"{foe.name}'s {'attack' if what.id == 'weaken' else 'defence'} went down."]
+
     def release_charges(self):
         """(19f.1) After the enemies' turn: everyone who used Charge hits. Returns
         [(member, foe, damage, [lines])]."""
@@ -975,7 +1078,7 @@ class Fight:
             if index is None or member.down or not self.foes_left:
                 continue
             foe = self.foes[index] if not self.foes[index].gone else self.foes_left[0]
-            damage = max(1, round(member.power * CHARGE_POWER + 4 - foe.enemy.defense))
+            damage = self.opened(foe, max(1, round(member.power * CHARGE_POWER + 4 - foe.enemy.defense)))
             defeated = self.strike(foe, damage)
             out.append((member, foe, damage, [f"* {member.name} struck back! {foe.name} took {damage} damage."]
                         + ([defeated] if defeated else [])))
@@ -1100,15 +1203,18 @@ class Fight:
         if parrying is not None and self.foes_left:
             parrying.drop("parry")
             foe = source or max(self.foes_left, key=lambda f: f.enemy.attack)
-            damage = max(1, round(parrying.power * 1.2) + foe.enemy.attack)
+            damage = self.opened(foe, max(1, round(parrying.power * 1.2) + foe.enemy.attack))
             self.parried.append((parrying, foe, damage, self.strike(foe, damage)))
             return []
         members = standing if target == "all" else [self.rng.choice(standing)]
-        power = source.enemy.attack if source is not None else \
-            max((f.enemy.attack for f in self.foes_left), default=1)
+        power = source.enemy.attack * source.weakening if source is not None else \
+            max((f.enemy.attack * f.weakening for f in self.foes_left), default=1)   # (19f.2: it can be weakened)
         out = []
         for member in members:
-            damage = member.taken(max(1, power - member.df // 5))   # (19f.1: DEFEND, Courage, Boost)
+            if member.block():   # (19f.2) their shield took it
+                self.blocked.append(member)
+                continue
+            damage = member.taken(max(1, round(power) - member.df // 5))   # (19f.1: DEFEND, Courage, Boost)
             if self.invincible:
                 damage = 0
             member.hp -= damage
@@ -1121,8 +1227,13 @@ class Fight:
     def new_turn(self):
         """Before you choose again: guards drop, and the fallen get back up a little."""
         self.turn += 1
+        if self.practice:
+            self.tp = TP_MAX
+        for foe in self.foes:
+            foe.tick()   # (19f.2)
         for member in self.party:
             member.defending = False
+            member.regrow()   # (19f.2)
             member.tick()   # (19f.1)
             member.drawing = member.charging = None
             if member.down:

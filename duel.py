@@ -12,7 +12,9 @@ DEFEND).
     ACT      Check: what they're like. Humans: Unleash and their SOUL's ability (19f.1,
              abilities.py), which cost TP; the ones made for enemies do something else here:
              Ramble (and a monster's Pacify) weakens their next attack, Draw halves the damage
-             the next one does to you, Boost raises your own attack
+             the next one does to you, Boost raises your own attack. A SOUL of your own colour
+             has the ability built for it (19f.2, builtabilities.py), where the server lets those
+             into battles between players
     MAGIC    monsters: their two spells, and their Action (Check). The old spells (Heal Prayer
              heals you; Rude Buster and Ice Shock hurt them) only where they're allowed
     SPARE    offer a draw (it's a draw when you both do in the same turn), or give up
@@ -34,6 +36,7 @@ import random
 import pygame
 
 from abilities import ABILITIES, CHARGE_POWER, DEFAULT_ELEMENTS, WEAKENED, Buffed, abilities_of, clean_buffs
+import builtabilities as ba   # (19f.2)
 from battle import DEFEND_TP, GRAZE_TP, SPELLS, TP_MAX, BattleDef, EnemyDef, Fight, Member
 from battlescreen import (BACK, BOX_SHAKE, LAG_COLOUR, PARRY_COLOUR, BattleScreen, _fire, _heart, _move,
                           plan_look)
@@ -73,12 +76,15 @@ class Side(Buffed):
         self.kind, self.soul, self.elements = kind, soul, tuple(elements)   # (19f.1; kind None: an older game)
         self.buffs = {}
         self.charging = False
+        self.built = None         # (19f.2) the ability built for their SOUL, as builtabilities.clean() keeps it
+        self.built_used = False
 
     def to_dict(self):
         return {"pid": self.pid, "name": self.name, "hp": self.hp, "max_hp": self.max_hp, "at": self.at,
                 "df": self.df, "lv": self.lv, "spells": self.spells, "attacks": self.attacks, "tp": self.tp,
                 "defending": self.defending, "buffs": dict(self.buffs), "charging": self.charging,
-                **({"kind": self.kind, "soul": self.soul, "elements": list(self.elements)} if self.kind else {})}
+                **({"kind": self.kind, "soul": self.soul, "elements": list(self.elements)} if self.kind else {}),
+                **({"built": self.built, "built_used": self.built_used} if self.built else {})}
 
 
 def side_from(pid, me, patterns=None, allowed=None, own=None):
@@ -119,10 +125,12 @@ def usable_attacks(attacks, patterns=None, allowed=None, own=None):
 class Duel:
     """The rules of a battle between two players (the challenger's game runs it)."""
 
-    def __init__(self, a, b, seed=None, allowed_spells=None, old_spells=False, off=()):
+    def __init__(self, a, b, seed=None, allowed_spells=None, old_spells=False, off=(), built_rules=None):
         """old_spells: players' old spells work too; off: abilities and elements the server
-        turned off (19f.1)."""
+        turned off (19f.1); built_rules: its limits for built ones (19f.2)."""
         self.old_spells, self.off = old_spells, frozenset(off)
+        self.built_rules = built_rules or ba.Rules()
+        self.built_shown = []     # [pid]: who used a built ability this turn (what it looks like shows)
         self.hits = []        # [(pid, damage)] of the last turn's spells and abilities
         self.parried = None   # (pid, damage): a bullet that went back, from the last hit()
         self.sides = {a.pid: a, b.pid: b}
@@ -138,7 +146,7 @@ class Duel:
         """Everyone's picked. Returns (lines, attackers [(pid, pattern)], ending or None);
         ending is ("won", winner pid), ("gave_up", winner pid) or ("draw", None)."""
         lines, attackers, gave_up = [], [], None
-        self.hits = []
+        self.hits, self.built_shown = [], []
         for side in self.sides.values():
             side.draw = False
         for pid in self.order:
@@ -175,18 +183,54 @@ class Duel:
 
     def own_abilities(self, side):
         """(19f.1) The ids of what a side's kind can do, less what the server turned off."""
-        return [a for a in abilities_of(side.kind, side.soul, side.elements)
-                if a not in self.off and ABILITIES[a].element not in self.off]
+        ids = abilities_of(side.kind, side.soul, side.elements, self.built_of(side) is not None)
+        return [a for a in ids if a not in self.off and (a == ba.BUILT_ID or ABILITIES[a].element not in self.off)]
+
+    def built_of(self, side):
+        """(19f.2) The ability built for a side's SOUL, as it is between players here, or None."""
+        if side.built is None or side.kind != "human" or not soulstates.is_custom(side.soul):
+            return None
+        return ba.make(side.built, self.built_rules, soulstates.rgb(side.soul), duel=True)
 
     def can_cast(self, side, spell_id):
         if not isinstance(spell_id, str):
             return False
         if spell_id in self.own_abilities(side):
+            if spell_id == ba.BUILT_ID:
+                built = self.built_of(side)
+                return not Fight.why_not(side, built) and side.tp >= built.tp
             return side.tp >= ABILITIES[spell_id].tp
         spell = SPELLS.get(spell_id)
         return (spell is not None and spell_id in side.spells and side.tp >= spell.tp
                 and (side.kind is None or self.old_spells)
                 and (self.allowed_spells is None or spell_id in self.allowed_spells))
+
+    def _built(self, side):
+        """(19f.2) A built ability between players: healing and the like on yourself, the rest on them."""
+        built, other = self.built_of(side), self.other(side.pid)
+        side.tp -= built.tp
+        self.built_shown.append(side.pid)
+        if "hp" in built.drawbacks:
+            side.hp = max(1, side.hp - math.ceil(side.max_hp * ba.HP_SHARE))
+        if "hurt" in built.drawbacks:
+            side.give("hurt", ba.HURT_TURNS)
+        side.built_used, said = True, []
+        for part in built.parts:
+            what, i, turns = ba.PARTS[part["part"]], part["step"] - 1, part.get("turns", 1)
+            if not what.foe:
+                said += Fight._help(what, i, turns, [side], side.name)
+            elif what.id == "damage":
+                damage = other.taken(max(1, round(side.power * ba.DAMAGE[i] + 4 - other.df)))
+                other.hp -= damage
+                self.hits.append((other.pid, damage))
+                said.append(f"{other.name} took {damage} damage.")
+            elif what.id == "expose":
+                other.give_built("expose", i + 1, turns + 1)
+                said.append(f"{other.name}'s defence went down.")
+            else:   # (weaken, and what TIRED and mercy do between players)
+                other.give_built("weaken", i + 1, turns if what.id == "weaken" else 1)
+                said.append(f"{other.name}'s attack went down.")
+        return [ba.battle_line(built.data, side.name, other.name)] + ba.pages(list(dict.fromkeys(said)))
 
     def _ability(self, side, ability):
         """(19f.1) What a SOUL ability, Unleash or a monster's magic does between players."""
@@ -236,7 +280,7 @@ class Duel:
 
     def cast(self, side, spell_id):
         if spell_id in self.own_abilities(side):   # (19f.1)
-            return self._ability(side, ABILITIES[spell_id])
+            return self._built(side) if spell_id == ba.BUILT_ID else self._ability(side, ABILITIES[spell_id])
         spell = SPELLS[spell_id]
         side.tp -= spell.tp
         lines = [f"* {side.name} cast {spell.name.upper()}!"]
@@ -271,7 +315,9 @@ class Duel:
             attacker.hp -= damage
             self.parried = (attacker.pid, damage)
             return 0
-        damage = defender.taken(max(1, attacker.power - defender.df // 5))
+        if defender.block():   # (19f.2) their shield took it
+            return 0
+        damage = defender.taken(max(1, round(attacker.power * attacker.weakening) - defender.df // 5))
         defender.hp -= damage
         return damage
 
@@ -303,11 +349,13 @@ class Duel:
         self.turn += 1
         for side in self.sides.values():
             side.defending = False
+            side.regrow()   # (19f.2)
             side.tick()   # (19f.1)
 
     def snapshot(self):
         return {"sides": [self.sides[pid].to_dict() for pid in self.order], "turn": self.turn,
-                "old_spells": self.old_spells, "off": sorted(self.off)}   # (19f.1)
+                "old_spells": self.old_spells, "off": sorted(self.off),   # (19f.1)
+                "built_rules": self.built_rules.to_dict()}   # (19f.2)
 
 
 class DuelScreen(BattleScreen):
@@ -378,6 +426,7 @@ class DuelScreen(BattleScreen):
         fight = self.fight
         fight.old_spells = state.get("old_spells") is True   # (19f.1; an older game says nothing)
         fight.off = frozenset(a for a in _list(state.get("off")) if isinstance(a, str))
+        fight.built_rules, fight.between_players = ba.rules_from(state.get("built_rules")), True   # (19f.2)
         for data in _list(state.get("sides")):
             if not isinstance(data, dict):
                 continue
@@ -401,6 +450,7 @@ class DuelScreen(BattleScreen):
                     if type(data.get(key)) is int:
                         setattr(foe, key, data[key])
                 foe.hp = max(0, foe.hp)
+                take_kind(foe, data)   # (19f.2: what their built ability looks like)
                 foe.buffs = clean_buffs(data.get("buffs"))   # (19f.1: the signs on their box)
                 foe.charging = 0 if data.get("charging") is True else None
                 enemy = foe.enemy
@@ -460,6 +510,8 @@ class DuelScreen(BattleScreen):
         return [(name, ok and name != "ITEM") for name, ok in super()._commands(member)]
 
     def _describe(self, spell):
+        if isinstance(spell, ba.Built):   # (19f.2)
+            return super()._describe(spell)
         return getattr(spell, "duel", "") or spell.description
 
     def _pattern(self, attacker, pattern_id):
@@ -553,9 +605,21 @@ class DuelScreen(BattleScreen):
         self.ready, self.accuracy = set(), {}
         bars = [pid for pid, _p in attackers]
         hits = [list(hit) for hit in self.duel.hits]
-        self._send("resolve", lines=lines, bars=bars, hits=hits)
+        built = list(self.duel.built_shown)   # (19f.2)
+        self._send("resolve", lines=lines, bars=bars, hits=hits, built=built)
+        self._show_built(built)
         self._read(lines, bars)
         self._show_hits(hits)
+
+    def _show_built(self, pids):
+        """(19f.2) What a built ability looks and sounds like, on whoever it's for."""
+        me, foe = self.fight.party[0], self.fight.foes[0]
+        for pid in pids[:2]:
+            user = me if pid == self.you else foe if pid == self.opponent_id else None
+            built = ba.clean(getattr(user, "built", None))
+            if built is not None:
+                theirs = any(ba.PARTS[p["part"]].foe for p in built["parts"])
+                self.show_built(built, [foe if (user is me) == theirs else me])
 
     def _show_hits(self, hits):
         """(19f.1) What spells and abilities did to them: a number (yours comes from your HP)."""
@@ -724,7 +788,12 @@ class DuelScreen(BattleScreen):
 
     def _was_hit(self, pid):
         """Leader: a bullet hit someone; or they parried it (19f.1)."""
+        shields = (self.duel.sides[pid].buffs or {}).get("shield", 0)
         damage = self.duel.hit(pid)
+        if (self.duel.sides[pid].buffs or {}).get("shield", 0) < shields:   # (19f.2: a shield took it)
+            self._sync()
+            self._send("shield", pid=pid)
+            return
         if self.duel.parried is None:
             return self._hurt(pid, damage)
         back, damage = self.duel.parried
@@ -836,6 +905,7 @@ class DuelScreen(BattleScreen):
         elif kind == "resolve":
             self.clock_until = None
             self._read([line for line in _list(data.get("lines")) if isinstance(line, str)], _list(data.get("bars")))
+            self._show_built(_list(data.get("built")))   # (19f.2)
             self._show_hits(_hits(data))
         elif kind == "charge":   # (19f.1)
             self._cut_short()
@@ -980,7 +1050,7 @@ class DuelScreen(BattleScreen):
                 souldraw.draw_bullet(surface, b)
         if self.ghost is not None:   # (19a: their SOUL, in their colour, with the state's outline)
             souldraw.draw_soul(surface, self.ghost[0], self.ghost[1], self.ghost[3] if len(self.ghost) > 3 else "red",
-                               outline=self.wave.state,
+                               outline=self.wave.state, size=self.fight.foes[0].soul_size,   # (19f.2)
                                flip=souldraw.soul_flip(self.wave, len(self.ghost) > 4 and self.ghost[4]))
         label = self.small.render(f"{self.fight.foes[0].name} is dodging your attack!", True, GREY)
         surface.blit(label, label.get_rect(midtop=(left + width // 2, top + height + 14)))
