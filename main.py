@@ -271,7 +271,7 @@ class Game:
     edit_kind = "human"         # (19f.1) human or monster, and a monster's elements
     edit_elements = DEFAULT_ELEMENTS
     invite = None               # co-op: {"battle", "from"} someone near asked you to join
-    music_before = None         # (19f.3) what was playing before a game at a sign
+    sign_music = None           # (19f.3) what was playing before a game at a sign: a track or None
     challenge = None            # 14c: {"id", "from", "name", "at"} someone challenged you
     challenge_shown = False
     duel_with = None            # the player whose challenge you're in (their id)
@@ -1496,6 +1496,7 @@ def return_to_title(save=True):
     game.invite, game.invite_shown = None, False
     game.challenge, game.challenge_shown = None, False
     game.battle_done = None
+    game.music_before = game.sign_music = None   # (19f.3 fix 3: left in the middle of a battle or a game)
     leave_online()
     close_menu()
     textbox.close()
@@ -5687,7 +5688,7 @@ def games_music(always=False):
     overworld = game.overworld
     music = overworld.world.music_for(overworld.room)
     if music is None:
-        music = game.music_before
+        music = game.sign_music   # (19f.3 fix 3: its own name; it was music_before, the battles')
     if music:
         audio.play_music(music)
     elif always:
@@ -5702,7 +5703,7 @@ def handle_games():
         if game.walk_test or game.state != "overworld":
             continue
         if message.get("do") == "begin":
-            game.music_before = audio.wanted
+            game.sign_music = audio.wanted
             if game.overworld.runner is not None:
                 game.overworld.stop_scripts()
         games_play.message(message)
