@@ -23,7 +23,7 @@ import pygame
 import effects   # (19d)
 import people   # (19f.3)
 import ui   # (19d fix 1: ui.ANIMATIONS)
-from areas import NO_BATTLES, been_flag, clean_area
+from areas import NO_BATTLES, been_flag, clean_area, clean_side
 from dialogue import DEFAULT_VOICE, pages_from_text
 from events import Page, ScriptRunner, color_rgb
 from tween import ease, lerp
@@ -272,6 +272,7 @@ class Overworld:
         self.transition = None    # (19b) a transitions.Run: changing rooms, or walking into the world
         self.pending = None       # the warp waiting for its transition's swap
         self.warp_lock = set()    # warps the player is standing in and must leave first
+        self.side = None          # (19g.1) the world you're in, by the rooms' marks: "light", "dark" or None
         self.arrived = None       # (16c.5) the spawn point the player came into this room by
         self.refresh_wanted = False   # (16c.5) the room's live things changed: refresh once free
         self.carrying = None      # (16c.5) F > Move: (sheet or None, size) shown where it'll go
@@ -340,6 +341,7 @@ class Overworld:
         area = clean_area(room.properties.get("area"))   # (19f.3) travel doors know you've been here
         if area and not self.state.get(been_flag(area)):
             self.state.set(been_flag(area), True)
+        self._dress(room)
         self.actors = {id(obj): Actor(obj, sheet) for obj, sheet in room.npcs}
         self.talking_to = None
         self.others = {}          # the server sends who's in the new room
@@ -354,6 +356,17 @@ class Overworld:
         elif music is not None:
             self.audio.play_music(music)
         self._update_camera()
+
+    def _dress(self, room):
+        """(19g.1) Coming into the Light World or the Dark World: your look's outfit for it, if it has one.
+        Only on the way from one to the other, so a form you pick by hand stays until then."""
+        side = clean_side(room.properties.get("world"))
+        if side is None or side == self.side:
+            return
+        self.side = side
+        found, form = self.player.sprite.side_form(side, self.player.form)
+        if found:
+            self.set_form(form)
 
     def _start_warp(self, warp, transition=None):
         """Go through a warp: the world's warp transition (or `transition`, a name), with the
@@ -1256,6 +1269,7 @@ class Overworld:
         self._put_back_moved()
         self.movers = [m for m in self.movers if m.who == "player"]
         self.room = room
+        self._dress(room)
         self.actors = {id(obj): Actor(obj, sheet) for obj, sheet in room.npcs}
         self.place_npcs(dict(self.npc_spots))   # (19e: moved characters stay where they ended)
         self.talking_to = None

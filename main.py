@@ -112,6 +112,10 @@ import builtabilities   # (19f.2) abilities for a SOUL of your own colour
 import soullib
 from soulsmenu import SoulsScreen
 from souleditor import SoulEditor
+import vessels
+from vesselmaker import VesselMaker
+from vesselset import SetError
+from vesselsteps import VesselSteps
 import patternlib
 from versions import (VERSION as GAME_VERSION, differs as version_differs,   # (16b.5)
                       mismatch as version_mismatch, shown as shown_version, FEATURES, has as versions_has)
@@ -271,6 +275,7 @@ class Game:
     edit_kind = "human"         # (19f.1) human or monster, and a monster's elements
     edit_elements = DEFAULT_ELEMENTS
     invite = None               # co-op: {"battle", "from"} someone near asked you to join
+    vessel_made = None          # (19g.1) (vessel, name) for a new character, on its way out of the maker
     sign_music = None           # (19f.3) what was playing before a game at a sign: a track or None
     challenge = None            # 14c: {"id", "from", "name", "at"} someone challenged you
     challenge_shown = False
@@ -417,6 +422,8 @@ souls_screen = SoulsScreen(panel, screen_center, font, small_font,   # (19f.2) C
 souls_screen.on_library = lambda: open_library("soul", back=lambda: souls_screen.open())
 souls_screen.on_copied = lambda old, new: libitems.copy_origin("soul", old.id, new.id)
 soul_editor = SoulEditor(font, small_font)   # the SOUL builder; souleditor.py
+vessel_maker = VesselMaker(font, small_font)   # (19g.1) a character from parts; vesselmaker.py
+vessel_steps = VesselSteps(font, small_font)   # ...and the first time, step by step; vesselsteps.py
 shop_list = ShopList(panel, screen_center, font, small_font,   # Create > Shops (16d); enemymenu.py
                      on_edit=lambda *args: open_shop_editor(*args), on_close=lambda: open_create())
 shop_editor = ShopEditor(font, small_font, panel)   # the shop editor; shopeditor.py
@@ -456,6 +463,7 @@ def _screen_key():
     view = {"enemies": lambda: (enemy_editor.visible, enemy_editor.importer.visible),
             "battles": lambda: battle_editor.visible, "items": lambda: item_editor.visible,
             "souls": lambda: soul_editor.visible,   # (19f.2)
+            "vessel": lambda: vessel_maker.visible, "vesselsteps": lambda: vessel_steps.visible,   # (19g.1)
             "shops": lambda: shop_editor.visible, "patterns": lambda: pattern_editor.visible,
             "rooms": lambda: room_editor.visible, "transitions": lambda: transition_editor.visible,
             "library": lambda: library_screen.visible, "lookimport": lambda: look_importer.visible}.get(game.state)
@@ -573,7 +581,8 @@ def go_back():
     if settings_menu.visible:
         keep_master_setting()
     if confirm_menu.visible:
-        answer(False)
+        cancel = confirm_third_button in confirm_row.widgets and confirm_third_button.text == "Cancel"
+        answer("third" if cancel else False)   # (19g.1: Escape is Cancel wherever there's a Cancel)
     elif players_screen.visible:
         players_screen.back()
     elif chat_settings_menu.visible or data_menu.visible:
@@ -2520,6 +2529,8 @@ def return_to_editor():
         return
     show_edit_choices()
     open_menu(edit_menu)
+    if not name_field.text:
+        name_field.focus()   # (19g.1: a new character: the look came first)
 
 
 def finish_edit():
@@ -2873,7 +2884,7 @@ character_list = ListBox(font, small_font, 820, rows=3, on_select=show_character
                          empty_text="No characters yet")
 character_details = TextBlock(small_font, 820, lines=4)
 pick_play = Button("Play", font, (0, 0), play_selected_character)
-pick_new = Button("New", font, (0, 0), lambda: open_editor(None))
+pick_new = Button("New", font, (0, 0), lambda: ask_new_character())   # (19g.1: a vessel, or a look you have)
 pick_edit = Button("Edit", font, (0, 0), lambda: open_editor(selected_character()))
 pick_delete = Button("Delete", font, (0, 0), delete_selected_character)
 pick_menu.add(Label("Choose a character", font))
@@ -2962,7 +2973,8 @@ rename_look_button = Button("Rename", font, (0, 0), lambda: rename_selected("loo
 delete_look_button = Button("Delete", font, (0, 0), lambda: delete_selected("look"))
 gallery_menu.add(Row([choose_look_button, own_look_button, copy_look_button, rename_look_button, delete_look_button,
                       Button("Back", font, (0, 0), go_back)], spacing=24))
-gallery_menu.add(Row([Button("Import", font, (0, 0), lambda: import_look_with_dialog()),
+gallery_menu.add(Row([Button("Vessel", font, (0, 0), lambda: new_vessel_look()),   # (19g.1)
+                      Button("Import", font, (0, 0), lambda: import_look_with_dialog()),
                       Button("Draw", font, (0, 0), lambda: draw_new_look()), edit_look_button,   # (18b)
                       export_look_button, Button("Library", font, (0, 0),   # (18c)
                                                  lambda: open_library("look", back=lambda: open_look_gallery())),
@@ -3089,6 +3101,140 @@ def save_to_my_souls():
             back_to=soul_menu, yes="Replace", no="Keep both", third=("Cancel", lambda: None))
     else:
         go()
+
+
+# --- Vessels (19g.1): a character put together from parts (vessels.py) ---
+
+def ask_new_character():
+    """The character picker's New: a vessel, or a look you have."""
+    ask("Make a vessel, put together from parts? Or pick a look you already have?", start_vessel_steps,
+        lambda: (open_editor(None), open_look_gallery()), back_to=pick_menu, yes="Make a vessel", no="Pick a look",
+        third=("Cancel", None))
+
+
+def open_vessel_draft(when_none, on_open):
+    """Work on a new vessel that wasn't kept (the window closed): open that one, or start again."""
+    found = vessels.find_draft()
+    if found is None:
+        when_none()
+        return
+    vessel, name, when = found
+    ask(f"You were making {name or 'a vessel'} when the game closed ({time.strftime('%d %b, %H:%M', time.localtime(when))}). "
+        "Open that one?", lambda: on_open(vessel, name), lambda: (vessels.drop_draft(), when_none()),
+        back_to=gallery_menu if gallery_menu.visible else pick_menu, yes="Open it", no="Start again", third=("Cancel", None))
+
+
+def start_vessel_steps():
+    """A new character's vessel: step by step, with the voice (vesselsteps.py)."""
+    open_vessel_draft(_start_vessel_steps, lambda vessel, name: open_vessel_for_character(vessel, name, draft=True))
+
+
+def _start_vessel_steps():
+    def back():
+        game.state = "menu"
+        audio.play_music("menu")
+        open_menu(pick_menu)
+    try:
+        vessel_steps.open(on_done=vessel_character, on_skip=open_vessel_for_character, on_back=back)
+    except SetError as err:
+        toast.show(str(err), ERROR_COLOR)
+        return
+    close_menu()
+    game.state = "vesselsteps"
+    audio.play_music("vessel")
+
+
+def vessel_character(vessel, name):
+    """A finished vessel for a new character: it's one of your looks now, and the character editor has the rest."""
+    game.state = "menu"
+    audio.play_music("menu")
+    open_editor(None)
+    name_field.set_text(name)
+    game.edit_kind = vessels.kind_of(vessel)
+    try:
+        game.edit_look = vessels.save(vessel, name)
+    except OSError as err:
+        edit_error.set_text(f"Couldn't keep the vessel ({err}).", ERROR_COLOR)
+    show_edit_choices()
+
+
+def open_vessel_for_character(vessel, name, draft=False):
+    """The one screen, for a new character (Skip, or work that wasn't kept)."""
+    audio.play_music("menu")
+
+    def keep(made, new_name):
+        game.vessel_made = made, new_name
+        return "Kept.", True
+
+    def leave():
+        made, game.vessel_made = game.vessel_made, None
+        if made is not None:
+            vessel_character(*made)
+        else:
+            game.state = "menu"
+            open_menu(pick_menu)
+    game.vessel_made = None
+    show_vessel_maker(vessel, name, on_save=keep, on_exit=leave, save_word="Use it", where="A new character", new=True, draft=draft)
+
+
+def show_vessel_maker(vessel, name, look=None, **how):
+    try:
+        vessel_maker.open(vessel, name, ask=vessel_ask, **how)
+    except SetError as err:
+        toast.show(str(err), ERROR_COLOR)
+        return
+    vessel_maker.look = look
+    close_menu()
+    game.state = "vessel"
+
+
+def vessel_ask(question, choices):
+    """The maker's questions: two answers and Cancel."""
+    (yes, on_yes), (no, on_no), third = choices
+    ask(question, on_yes, on_no, back_to=False, yes=yes, no=no, third=third)
+
+
+def new_vessel_look():
+    """The gallery's Vessel: a new one, on the one screen."""
+    open_vessel_draft(lambda: open_vessel_look(vessels.new(), ""),
+                      lambda vessel, name: open_vessel_look(vessel, name, draft=True))
+
+
+def edit_vessel(asset):
+    """The gallery's Edit, on a look that was made from parts."""
+    look_id, vessel, found = asset.path.stem, vessels.vessel_of(asset.path), vessels.find_draft(asset.path.stem)
+
+    def open_it():
+        open_vessel_look(vessel, asset.title, look_id)
+
+    def check():
+        if vessels.drawn_on(asset.path):
+            ask(f"You've drawn on {asset.title} since it was made. Changing its parts makes all its pictures again, "
+                "without what you drew. Go on?", open_it, back_to=gallery_menu, yes="Go on", no="Cancel")
+        else:
+            open_it()
+    if found is None:
+        check()
+        return
+    ask(f"You were changing {asset.title} when the game closed ({time.strftime('%d %b, %H:%M', time.localtime(found[2]))}). "
+        "Open that?", lambda: open_vessel_look(found[0], found[1], look_id, draft=True, saved=(vessel, asset.title)),
+        lambda: (vessels.drop_draft(), check()), back_to=gallery_menu, yes="Open it", no="Start again", third=("Cancel", None))
+
+
+def open_vessel_look(vessel, name, look_id=None, draft=False, saved=None):
+    """The one screen on a look of yours (None: a new one), from the gallery and back."""
+    def keep(made, new_name):
+        first = vessel_maker.look is None
+        vessel_maker.look = vessels.save(made, new_name, vessel_maker.look)
+        vessel_maker.where = f"{vessel_maker.look}.json"
+        return (f"Saved {new_name}: it's in your looks." if first else
+                f"Saved {new_name}. A character who has it as their own (Make Own) keeps the old one until you press Make Own again."), False
+
+    def leave():
+        game.state = "menu"
+        open_look_gallery(select=vessel_maker.look)
+    show_vessel_maker(vessel, name, look=look_id, on_save=keep, on_exit=leave, new=look_id is None, draft=draft, saved=saved,
+                      where=f"{look_id}.json" if look_id else "Not saved yet")
 
 
 # --- Create > SOULs (19f.2): the list (soulsmenu.py), the builder (souleditor.py) and Try it ---
@@ -4901,15 +5047,32 @@ def edit_selected_look():
     asset = selected_own_look()
     if asset is None:
         return
+    if vessels.vessel_of(asset.path) is not None:   # (19g.1: made from parts)
+        ask(f"Change what {asset.title} is made of, or draw on its pictures?", lambda: edit_vessel(asset),
+            lambda: draw_on_look(asset), back_to=gallery_menu, yes="Its parts", no="Draw on it", third=("Cancel", None))
+        return
+    draw_on_look(asset)
+
+
+def draw_on_look(asset):
     found = find_look_draft(asset.path.stem, asset.path)   # (18b: a drawing not saved)
     if found is not None:
         draft, when = found
         ask(f"You were drawing {asset.path.stem} when the game closed ({time.strftime('%d %b, %H:%M', time.localtime(when))}"
             "). Open that drawing?", lambda: open_look_importer(draft, edit=True, editing=asset.path.stem),
-            lambda: (drop_look_draft(asset.path.stem), open_look_importer(asset.path, edit=True)),
+            lambda: (drop_look_draft(asset.path.stem), begin_drawing(asset)),
             back_to=gallery_menu, yes="Open it", no="Start again", third=("Cancel", None))
         return
-    open_look_importer(asset.path, edit=True)
+    begin_drawing(asset)
+
+
+def begin_drawing(asset):
+    try:
+        path = vessels.for_drawing(asset.path)   # (19g.1: a vessel's pictures, laid out for drawing on)
+    except OSError as err:
+        show_gallery_look(note=(f"Couldn't open it for drawing: {err}", ERROR_COLOR))
+        return
+    open_look_importer(path, edit=True, editing=asset.path.stem if path != asset.path else None)
 
 
 def draw_new_look():
@@ -6651,6 +6814,8 @@ while running:
             handle_shoptest_event(event)
         elif game.state == "shop":
             handle_shop_event(event)
+        elif game.state in ("vessel", "vesselsteps"):   # (19g.1)
+            handle_screen_event(event, vessel_maker if game.state == "vessel" else vessel_steps)
         elif game.state == "lookimport":   # (17b fix 1)
             handle_look_import_event(event)
         elif game.state in ("library", "drawface"):   # (18c)
@@ -6790,13 +6955,15 @@ while running:
         chat.draw_ui(screen)
 
     elif game.state in ("patterns", "enemies", "battles", "testfight", "rooms", "liveedit", "items", "shops",
-                        "shoptest", "liveshop", "lookimport", "library", "drawface", "transitions", "souls"):
+                        "shoptest", "liveshop", "lookimport", "library", "drawface", "transitions", "souls",
+                        "vessel", "vesselsteps"):
         asking = any_submenu_open()
         view = {"patterns": pattern_editor, "enemies": enemy_editor, "battles": battle_editor,
                 "testfight": battle_screen, "rooms": room_editor, "liveedit": room_editor,
                 "items": item_editor, "shops": shop_editor, "shoptest": shop_screen,
                 "liveshop": shop_editor, "lookimport": look_importer, "library": library_screen,
-                "drawface": face_editor, "transitions": transition_editor, "souls": soul_editor}[game.state]
+                "drawface": face_editor, "transitions": transition_editor, "souls": soul_editor,
+                "vessel": vessel_maker, "vesselsteps": vessel_steps}[game.state]
         if not asking:
             view.update(dt, pygame.key.get_pressed())
         if game.state == "enemies" and not (enemy_editor.visible or enemy_editor.importer.visible):
@@ -6846,6 +7013,8 @@ if game.state == "rooms" or game.walk_test:
     room_editor.keep_draft()      # (16c: the room editor's, also from Walk around)
 if game.state in ("souls", "testfight"):
     soul_editor.keep_draft()      # (19f.2: the SOUL builder's, also from Try it)
+if game.state == "vessel":
+    vessel_maker.keep_draft()     # (19g.1)
 if game.state == "items":
     item_editor.keep_draft()      # (16d: the item editor's and the shop editor's, also from Try it)
 if game.state == "lookimport":

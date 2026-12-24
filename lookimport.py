@@ -677,7 +677,8 @@ def read_look(json_path):
     state = {"name": data.get("name") if isinstance(data.get("name"), str) else "", "frames": {}, "settings": {},
              "poses": [], "forms": [], "frame": tuple(data["frame_size"]), "half": data.get("scale") == 0.5,
              "battle_grid": None, "keep": {k: v for k, v in data.items()
-                                           if k in ("hitbox", "origin", "transparent_color", "palette")}}
+                                           if k in ("hitbox", "origin", "transparent_color", "palette",
+                                                    "vessel")}}   # (19g.1: what a vessel is made of stays with it)
     if data.get("scale", 1) not in (1, 0.5):
         raise LookImportError(NOT_GRID)
     if isinstance(data.get("normal_name"), str):   # (19f.1.5)
@@ -795,6 +796,7 @@ class LookImporter(SheetImporter):
         self.editing = editing if editing is not None else Path(look).stem if look is not None else None
         if self.editing == "new":
             self.editing = None
+        self.first_name = None
         self.keep = state["keep"] if state else {}
         self.faces = {}        # (19f.1.5) the look's own faces: {form id or None: [(name, Surface)]}
         self.form_poses = dict(state["form_poses"]) if state else {}   # (19f.1.5) and the forms' own poses
@@ -829,6 +831,7 @@ class LookImporter(SheetImporter):
             self.half = state["half"]
             self.normal_name = state.get("normal_name") or None
             self.name = state["name"] or self.name
+            self.first_name = self.name.strip()
         if preset:
             names, every = preset.get("pose_names", {}), preset.get("every", {})
             for key in preset.get("poses", [])[:MAX_POSES]:
@@ -1310,8 +1313,8 @@ class LookImporter(SheetImporter):
     @property
     def look_id(self):
         base = slug(self.name, 58) or "look"
-        if self.editing and base == self.editing:
-            return base
+        if self.editing and (base == self.editing or self.name.strip() == self.first_name):
+            return self.editing   # (19g.1: "pip_2" called Pip stays itself, not the other Pip)
         if (SPRITES_DIR / f"{base}.json").exists() or (SPRITES_DIR / f"{base}.png").exists():
             base = f"{base}_yours"   # (a built-in look has that name: yours is kept apart)
         return base

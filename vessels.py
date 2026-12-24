@@ -1,0 +1,355 @@
+"""(19g.1) Vessels: characters put together from parts (vesselset.py) in the vessel maker
+(vesselmaker.py, vesselsteps.py).
+
+A vessel is what was picked:
+    {"format": 1, "set": "starter", "race": "cat",
+     "outfits": [{"hair": "spiky", "top": "t_shirt", "bottom": "trousers", "tail": "cat",
+                  "extras": ["glasses"], "colors": {"skin": "#8a90a8", "hair": "#40445c", ...}},
+                 {...}]}                              one outfit, or two: Light World's, then Dark World's
+None is no hair, or no tail; everyone has a top and a bottom.
+
+    vessel = new(); other = random_vessel(rng); vessel = clean(data)     # always a whole, usable one
+    image, data = bake(vessel, "Pip")            # an ordinary look (sprites.py): every pose, two forms for
+                                                 # two outfits, and its own faces (lookfaces.py)
+    look_id = save(vessel, "Pip")                # into UserData/sprites
+    vessel_of(json_path)                         # what a look was made from, or None
+    drawn_on(json_path)                          # its picture isn't what the maker made any more
+
+The look is all that others need: it's worn, sent, exported and shared like any other. What it was
+made from goes along in its .json ("vessel"), which only the maker reads, so it can be opened again.
+"""
+import copy
+import hashlib
+import json
+import random
+import re
+import time
+from pathlib import Path
+
+import pygame
+
+import lookfaces
+import vesselset
+from paths import SPRITES_DIR, USER_DIR, USER_SPRITES_DIR
+from vesselset import CATEGORIES, START_COLOURS, SetError
+
+FORMAT = 1
+KEY = "vessel"
+LIGHT, DARK = "Light World", "Dark World"
+DARK_ID = "dark_world"
+NAMES = (LIGHT, DARK)
+SHEET_WIDTH = 480
+MAX_NAME = 30                  # (a look's: sprites.MAX_NAME)
+DRAFT = USER_DIR / "drafts" / "vessel.json"
+# What the maker's palettes offer
+PALETTE = ("#f07a3a", "#d0483c", "#a04870", "#e8a0b0", "#e0b040", "#fff4d6", "#6fae5a", "#4a8a6a",
+           "#3f8fb0", "#5aa0d8", "#3a4a7a", "#7a5ab0", "#b8a8c8", "#a86a3c", "#5a3a34", "#8a90a8",
+           "#e8e4da", "#40404c")
+HAIR_PALETTE = ("#3b2d5c", "#2a2430", "#5a3a34", "#8a5a34", "#c08a48", "#f0d080", "#d86a3a", "#a03a3a",
+                "#e8e4da", "#8a90a8", "#40445c", "#4a6ac0", "#4a9a8a", "#7a5ab0", "#d078a8", "#6fae5a")
+_COLOUR = re.compile(r"#[0-9a-fA-F]{6}")
+_SLUG = re.compile(r"[^a-z0-9_]+")
+
+
+# --- What was picked ---
+
+def new(parts=None):
+    """The vessel the maker starts with."""
+    parts = parts or vesselset.starter()
+    start = parts.start
+    return clean({"set": parts.id, "race": start["race"], "outfits": [
+        {**{k: start.get(k) for k in ("hair", "top", "bottom", "tail")}, "extras": start.get("extras", []),
+         "colors": dict(tones(parts, start["race"])[0])}]}, parts)
+
+
+def tones(parts, race_id):
+    """The colours a race comes in: [{"skin": ..., "fur": ..., "fur2": ...}]. fur is the skin's unless it says."""
+    out = []
+    for tone in parts.race(race_id).get("tones", ()) or ({"skin": START_COLOURS["skin"]},):
+        out.append({"skin": tone["skin"], "fur": tone.get("fur", tone["skin"]),
+                    "fur2": tone.get("fur2", START_COLOURS["fur2"])})
+    return out
+
+
+def _colour(value):
+    return value.lower() if isinstance(value, str) and _COLOUR.fullmatch(value) else None
+
+
+def _outfit(raw, parts, race_id):
+    raw = raw if isinstance(raw, dict) else {}
+    out = {c: raw.get(c) if raw.get(c) in parts.parts[c] else None for c in CATEGORIES if c != "extra"}
+    extras = raw.get("extras") if isinstance(raw.get("extras"), list) else []
+    for must in ("top", "bottom"):               # (always dressed)
+        out[must] = out[must] or (parts.start.get(must) if parts.start.get(must) in parts.parts[must] else next(iter(parts.parts[must]), None))
+    out["extras"] = [e for e in parts.parts["extra"] if e in extras]
+    given = raw.get("colors") if isinstance(raw.get("colors"), dict) else {}
+    colours = {**START_COLOURS, **tones(parts, race_id)[0]}
+    for key in colours:
+        colours[key] = _colour(given.get(key)) or colours[key]
+    if _colour(given.get("skin")) and not _colour(given.get("fur")):
+        colours["fur"] = colours["skin"]
+    out["colors"] = colours
+    return out
+
+
+def clean(data, parts=None):
+    """A whole vessel from anything: what isn't there or isn't right is as it starts."""
+    parts = parts or vesselset.starter()
+    data = data if isinstance(data, dict) else {}
+    race = parts.race(data.get("race"))["id"]
+    outfits = data.get("outfits") if isinstance(data.get("outfits"), list) else []
+    return {"format": FORMAT, "set": parts.id, "race": race,
+            "outfits": [_outfit(o, parts, race) for o in (outfits[:2] or [{}])]}
+
+
+def set_race(vessel, race_id, parts=None):
+    """Another race: it brings its tail and its colours, but not over what was picked by hand."""
+    parts = parts or vesselset.starter()
+    old, new_race = parts.race(vessel["race"]), parts.race(race_id)
+    first, before = tones(parts, race_id)[0], tones(parts, old["id"])
+    for outfit in vessel["outfits"]:
+        if outfit["tail"] == old.get("tail"):
+            outfit["tail"] = new_race.get("tail")
+        if any(all(outfit["colors"][k] == tone[k] for k in tone) for tone in before):
+            outfit["colors"].update(first)
+    vessel["race"] = new_race["id"]
+
+
+def set_colour(outfit, name, colour):
+    """A colour. The ears and tail go with the skin until they have their own."""
+    if name == "skin" and outfit["colors"]["fur"] == outfit["colors"]["skin"]:
+        outfit["colors"]["fur"] = colour
+    outfit["colors"][name] = colour
+
+
+def random_outfit(parts, race_id, rng=random):
+    race = parts.race(race_id)
+    pick = lambda category, none: (None if rng.random() < none else rng.choice(list(parts.parts[category])))
+    outfit = {"hair": pick("hair", .08 if race["kind"] == "human" else .4), "top": pick("top", 0),
+              "bottom": pick("bottom", 0),
+              "tail": race.get("tail") if rng.random() < .85 else pick("tail", .5),
+              "extras": [e for e in parts.parts["extra"] if rng.random() < .22]}
+    colours = {name: rng.choice(PALETTE) for name in START_COLOURS}
+    colours.update(rng.choice(tones(parts, race_id)), hair=rng.choice(HAIR_PALETTE))
+    outfit["colors"] = colours
+    return outfit
+
+
+def random_vessel(rng=random, parts=None):
+    """Everything picked by chance (one outfit)."""
+    parts = parts or vesselset.starter()
+    race = rng.choice(parts.races)["id"]
+    return clean({"race": race, "outfits": [random_outfit(parts, race, rng)]}, parts)
+
+
+def kind_of(vessel, parts=None):
+    """"human" or "monster": what a character with it starts as."""
+    return (parts or vesselset.starter()).race(vessel["race"]).get("kind", "monster")
+
+
+# --- As a look ---
+
+def _trim(raw, w, h):
+    """The box of what's drawn in a frame's bytes: (x, y, w, h), or None."""
+    alpha = raw[3::4]
+    lines = [alpha[y * w:(y + 1) * w] for y in range(h)]
+    inked = [y for y, line in enumerate(lines) if any(line)]
+    if not inked:
+        return None
+    left = min(len(line) - len(line.lstrip(b"\0")) for line in lines if any(line))
+    right = max(len(line.rstrip(b"\0")) for line in lines)
+    return left, inked[0], right - left, inked[-1] + 1 - inked[0]
+
+
+def bake(vessel, name, parts=None, grid=False):
+    """(its sheet, a Surface; its .json as a dict): the vessel as a look anyone can wear. grid: every
+    picture the same size and in rows, for drawing on (lookimport.py wants that); else each as small as
+    it can be, so name tags and previews sit close."""
+    parts = parts or vesselset.starter()
+    w, h = parts.width, parts.height
+    pictures, spots, numbers = [], [], {}        # each picture once
+    forms, faces = [], {}
+    cell = None
+    if grid:                                     # (one box that holds them all)
+        boxes = [_trim(parts.pixels(vessel["race"], outfit, row, col), w, h) for outfit in vessel["outfits"]
+                 for row, about in enumerate(parts.rows) for col in range(about.frames)]
+        boxes = [b for b in boxes if b]
+        x, y = min(b[0] for b in boxes), min(b[1] for b in boxes)
+        cell = (x, y, max(b[0] + b[2] for b in boxes) - x, max(b[1] + b[3] for b in boxes) - y)
+    across = SHEET_WIDTH // cell[2] if grid else 0
+
+    def add(raw):
+        box = cell or _trim(raw, w, h) or (parts.feet[0], parts.feet[1], 1, 1)
+        x, y, bw, bh = box
+        cut = b"".join(raw[(y + i) * w * 4 + x * 4:(y + i) * w * 4 + (x + bw) * 4] for i in range(bh))
+        key = (bw, bh, cut)
+        if key not in numbers:
+            numbers[key] = len(pictures)
+            pictures.append(key)
+        if grid:
+            return list(divmod(numbers[key], across)[::-1])
+        return {"frame": numbers[key], "origin": [max(0, parts.feet[0] - x), max(0, parts.feet[1] - y)]}
+
+    for number, outfit in enumerate(vessel["outfits"]):
+        animations = {}
+        for row, about in enumerate(parts.rows):
+            frames = [add(parts.pixels(vessel["race"], outfit, row, col)) for col in range(about.frames)]
+            timing = parts.timing.get(about.pose, {})
+            anim = animations.setdefault(about.pose, {k: timing[k] for k in ("fps", "loop") if k in timing})
+            anim[about.facing] = [frames[i] for i in timing.get("order", range(len(frames)))]
+        forms.append(animations)
+        faces[None if number == 0 else DARK_ID] = face_pictures(vessel, number, parts)
+
+    x = y = high = 0
+    for bw, bh, _cut in pictures:                # packed in rows
+        gap = 0 if grid else 1
+        if x + bw > SHEET_WIDTH:
+            x, y, high = 0, y + high + gap, 0
+        spots.append([x, y, bw, bh])
+        x, high = x + bw + gap, max(high, bh)
+    width, height = SHEET_WIDTH, y + high
+    sheet = bytearray(width * height * 4)
+    for (bw, bh, cut), (px, py, _w, _h) in zip(pictures, spots):
+        for i in range(bh):
+            at = ((py + i) * width + px) * 4
+            sheet[at:at + bw * 4] = cut[i * bw * 4:(i + 1) * bw * 4]
+    image = pygame.image.frombytes(bytes(sheet), (width, height), "RGBA")
+    data = {"name": " ".join(str(name).split())[:MAX_NAME] or "Vessel", "hitbox": list(parts.hitbox)}
+    data.update({"frame_size": list(cell[2:]), "origin": [parts.feet[0] - cell[0], parts.feet[1] - cell[1]]} if grid
+                else {"frames": spots})
+    data["animations"] = forms[0]
+    if len(forms) > 1:
+        data["normal_name"] = LIGHT
+        data["forms"] = {DARK_ID: {"name": DARK, "animations": forms[1]}}
+    data, image = lookfaces.put_in(data, image, faces)
+    data[KEY] = {**copy.deepcopy(vessel), "picture": _print(image)}
+    return image, data
+
+
+FACES = (("neutral", "idle", 0), ("happy", "laugh", 0), ("sad", "sad", 0))
+
+
+def face_pictures(vessel, number, parts=None):
+    """[(name, Surface)]: its head as it looks at you, for when it talks."""
+    parts = parts or vesselset.starter()
+    x, y, w, h = parts.face_box
+    out = []
+    for name, pose, col in FACES:
+        row = parts.row(pose)
+        if row is None:
+            continue
+        drop = 3 if pose == "sad" else 0         # (the head hangs that much)
+        frame = parts.frame(vessel["race"], {**vessel["outfits"][number], "tail": None}, row, col)
+        face = pygame.Surface((w, h), pygame.SRCALPHA)
+        face.blit(frame, (-x, -y - drop))
+        out.append((name, face))
+    return out
+
+
+def _print(image):
+    data = (getattr(pygame.image, "tobytes", None) or pygame.image.tostring)(image, "RGBA")
+    return hashlib.sha256(data).hexdigest()[:16]
+
+
+# --- In UserData/sprites ---
+
+def _look_data(json_path):
+    try:
+        data = json.loads(Path(json_path).read_bytes())
+    except (OSError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def vessel_of(json_path):
+    """What a look was made from in the maker, or None."""
+    raw = _look_data(json_path).get(KEY)
+    try:
+        return clean(raw) if isinstance(raw, dict) else None
+    except SetError as err:
+        print(f"[vessels] {err}")
+        return None
+
+
+def drawn_on(json_path):
+    """Whether its picture has been changed since the maker made it (the sprite maker, or by hand)."""
+    data = _look_data(json_path)
+    try:
+        image = pygame.image.load(str(Path(json_path).with_name(str(data.get("image", Path(json_path).stem + ".png")))))
+    except (OSError, pygame.error):
+        return False
+    return data.get(KEY, {}).get("picture") != _print(image)
+
+
+def free_id(name):
+    """A file name for a new look called this."""
+    stem = _SLUG.sub("_", name.lower()).strip("_")[:50] or "vessel"
+    if re.fullmatch(r"con|prn|aux|nul|com[0-9]|lpt[0-9]", stem):      # (Windows' own names)
+        stem = "_" + stem
+    taken = lambda one: any((folder / f"{one}{ext}").exists() for folder in (USER_SPRITES_DIR, SPRITES_DIR)
+                            for ext in (".json", ".png"))
+    found, n = stem, 2
+    while taken(found):
+        found, n = f"{stem}_{n}", n + 1
+    return found
+
+
+def save(vessel, name, look_id=None, parts=None):
+    """Make it one of your looks (look_id: in place of that one). Returns its id. Raises OSError."""
+    image, data = bake(vessel, name, parts)
+    look_id = look_id or free_id(name)
+    USER_SPRITES_DIR.mkdir(parents=True, exist_ok=True)
+    json_path = USER_SPRITES_DIR / f"{look_id}.json"
+    old = _look_data(json_path)
+    data.update({k: old[k] for k in ("palette",) if k in old})
+    try:
+        lookfaces.save_look(json_path, USER_SPRITES_DIR / f"{look_id}.png", data, image)
+    except pygame.error as err:
+        raise OSError(str(err)) from None
+    return look_id
+
+
+def for_drawing(json_path):
+    """The .json of a copy of a vessel's look that the look editor can draw on (UserData/cache): the same
+    pictures, in a grid. A look that was drawn on is in one already. Raises OSError."""
+    vessel = vessel_of(json_path)
+    if vessel is None or drawn_on(json_path):
+        return json_path
+    image, data = bake(vessel, _look_data(json_path).get("name", ""), grid=True)
+    data[KEY]["picture"] = "drawn"               # (what's saved from there isn't the maker's any more)
+    folder = USER_DIR / "cache" / "vessels"
+    folder.mkdir(parents=True, exist_ok=True)
+    out = folder / f"{Path(json_path).stem}.json"
+    try:
+        lookfaces.save_look(out, out.with_suffix(".png"), data, image)
+    except pygame.error as err:
+        raise OSError(str(err)) from None
+    return out
+
+
+# --- Unsaved work, kept when the window closes ---
+
+def save_draft(vessel, name, look_id=None):
+    try:
+        DRAFT.parent.mkdir(parents=True, exist_ok=True)
+        temp = DRAFT.with_name(DRAFT.name + ".tmp")
+        temp.write_text(json.dumps({"vessel": vessel, "name": name, "look": look_id, "saved": time.time()}) + "\n", encoding="utf-8")
+        temp.replace(DRAFT)
+    except OSError as err:
+        print(f"[vessels] Couldn't keep the unsaved vessel: {err}")
+
+
+def find_draft(look_id=None):
+    """(vessel, name, when) of unsaved work on this look (None: on a new one), or None."""
+    data = _look_data(DRAFT)
+    if not isinstance(data.get("vessel"), dict) or data.get("look") != look_id:
+        return None
+    when = data.get("saved")
+    return clean(data["vessel"]), str(data.get("name") or "")[:MAX_NAME], when if isinstance(when, (int, float)) else 0
+
+
+def drop_draft():
+    try:
+        DRAFT.unlink(missing_ok=True)
+    except OSError:
+        pass

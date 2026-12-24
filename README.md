@@ -8,7 +8,7 @@
 <p align="center">
   <img alt="Python 3.13" src="https://img.shields.io/badge/python-3.13-3776AB?logo=python&logoColor=white">
   <img alt="pygame 2.6" src="https://img.shields.io/badge/pygame-2.6-2E8B57">
-  <img alt="Progress: step 19f of 20" src="https://img.shields.io/badge/progress-step%2019f%20of%2020-FFD700">
+  <img alt="Progress: step 19g of 20" src="https://img.shields.io/badge/progress-step%2019g%20of%2020-FFD700">
   <img alt="Status: in development" src="https://img.shields.io/badge/status-in%20development-orange">
 </p>
 
@@ -36,6 +36,7 @@ from other people are safe to play.
 |---|---|
 | 🗺️ **Worlds** | Rooms made in the game or in [Tiled](https://www.mapeditor.org/), warps, NPCs, triggers, music, and scripts with dialogue, choices, flags, items and stats |
 | 🖌️ **Map maker** | Make rooms without Tiled (**Create > Maps**): open a map (one of your worlds), **New room** with a name and a size (empty, or a copy of any room), then paint it on the room editor's **Tiles** tab: layers (one can block the way or be drawn over the player), a tileset palette, Pencil, Rectangle, Fill, Eraser and Pick up (right-click), **Solid** for invisible walls (shown in red), always-solid tiles like water, and dragging an edge to change the room's size. Add tilesets from a picture or another map, keep areas of tiles as **stamps** for any map, and share stamps, tilesets and rooms as `.zip` files. Rooms stay Tiled files, so they open in both |
+| 🧩 **Vessel maker** | A character put together from parts: seven races, hair, clothes, tails and extras, any colour for each, with walking and nine poses. The first one is made step by step, in the dark, with a voice that asks; after that it's one screen. A vessel can have a Light World and a Dark World outfit, and rooms change it as you walk in (19g.1) |
 | ✏️ **Sprite maker** | Draw looks and tiles pixel by pixel in the game: **Draw** in the Look gallery (a look from nothing) or in the look importer (every facing of what's picked, battle poses too), and **Draw** by a tile in the map maker (or **Add tileset > Draw one**). Pencil, eraser, fill, line, rectangle, colour picker, select and move, mirror drawing, the last frame shown faintly, a picture to trace, frames to copy, zoom, undo, and the animation playing as you draw; pens of any size, square or round, with up to 8 saved; a palette saved with each look or tileset |
 | 🧍 **Characters** | Your own characters with looks, voices, portraits and a bio; progress is saved per character and per world; export a character as a `.zip` to share it. Your looks, voices and portrait sets have a place of their own in **Create** too (18c) |
 | 📚 **Library** | Share looks, tilesets, stamps, room templates, voices, portrait sets, bullet patterns, transitions and SOULs with everyone on your master server, and get what others shared (**Create > Library**, or **Library** in the Look gallery, the voice list and a room's Tiles tab): search, newest or most downloaded, previews, Update when there's a newer version, credit to whoever made it, reports, and tools for the server's owner (18c) |
@@ -284,6 +285,7 @@ Every format is explained at the top of the file that reads it:
 | Placing things live on a server | [`liveplace.py`](liveplace.py) |
 | Areas, travel doors, and which battles a room has | [`areas.py`](areas.py), [`travelmenu.py`](travelmenu.py) |
 | Games at signs | [`games.py`](games.py), [`gamesplay.py`](gamesplay.py), [`contest.py`](contest.py) |
+| Vessels: the parts, a vessel as a look, the maker, and the first time | [`vesselset.py`](vesselset.py), [`vessels.py`](vessels.py), [`vesselmaker.py`](vesselmaker.py), [`vesselsteps.py`](vesselsteps.py) |
 | The world's characters players act as | [`people.py`](people.py) |
 | The "newer version" line on the title screen | [`updatenotice.py`](updatenotice.py) |
 | Scripts, conditions and actions | [`events.py`](events.py), [`gamestate.py`](gamestate.py) |
@@ -367,6 +369,36 @@ frame unless you pick others; right is optional (it's left, mirrored), and so is
 
 The look is saved in `UserData/sprites/`. **Make Own** copies it into the character, so it
 travels with them to servers.
+
+### The vessel maker (19g.1)
+
+**New** in the character picker asks: make a vessel, or pick a look you have. A new character's
+vessel is made step by step: a voice in the dark asks for its race, colours, hair, clothes, tail
+and an extra, then its name. **Left** and **Right** (or the mouse) and **Z** pick, **X** goes back,
+and **Tab** skips to the one screen with what you have. The character editor comes next, with the
+name, the look, and human or monster filled in; you can change all three.
+
+**Vessel** in the Look gallery opens the one screen for a new look, and **Edit** on a vessel asks:
+**Its parts** opens it there again, **Draw on it** opens its pictures in the look importer.
+
+- **Tabs:** Race, Hair, Top, Bottom, Tail and Extras. Click a tile to wear it. Extras go together,
+  and any race can have any tail.
+- **Colours:** every part has its own, from the row of colours, the three bars or a code like
+  `#f07a3a`. Shading comes by itself. A race's own colours are under **Comes in**.
+- **Random** makes up somebody new. **Ctrl+Z** and **Ctrl+Y** undo and redo.
+- **Poses:** sit, slouch, nap, wave, cheer, laugh, sad, shrug and dance come with every vessel, and
+  three faces for when it talks.
+- **Two outfits:** **Add a Dark World outfit** dresses it a second time. They're two forms of one
+  look, *Light World* and *Dark World*.
+
+**Light World and Dark World rooms:** the room editor's **Room** tab has **World**. Coming from the
+other world, everyone whose look has a form of that name is put in it, vessels or not. A form you
+pick by hand (the **E** menu, `/form`) stays until you change worlds. In Tiled it's a string property
+`world` on the map: `light` or `dark`.
+
+A vessel is an ordinary look in `UserData/sprites/`, so sharing, exporting and playing with older
+versions work as always. What it's made of is kept in its `.json`. The parts are grey pictures in
+[`Assets/Vessels/starter`](Assets/Vessels/starter); [`vesselset.py`](vesselset.py) says how they work.
 
 ### Faces in a look, and looks from your worlds (19f.1.5)
 
@@ -858,7 +890,8 @@ Releases page, and says so on the title screen with a button that opens it. Noth
 - [x] Looks that carry their own faces, and looks from your worlds in the gallery (19f.1.5)
 - [x] Your own SOUL ability: the SOUL builder, Create > SOULs, and SOULs in the library (19f.2)
 - [x] The RP update: travel doors, games at signs, characters who step aside, battles per room, credit in the library, and a "newer version" line (19f.3)
-- [ ] The vessel maker (19g)
+- [x] The vessel maker: characters from parts, two outfits, and rooms that are in the Light World or the Dark World (19g.1)
+- [ ] Vessel parts of your own: drawn on a sheet or in the game, and shared (19g.2)
 - [ ] Parties: player parties, following, and companions (20)
 
 ## ✦ Credits

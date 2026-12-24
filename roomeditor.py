@@ -61,7 +61,7 @@ import contest   # (19f.3)
 import maplib
 import placelib as lib
 import worldfiles as wf
-from areas import BATTLE_NAMES, MAX_AREA, battles_off, clean_area
+from areas import BATTLE_NAMES, MAX_AREA, SIDES, battles_off, clean_area, clean_side
 from editorkit import DARK, HISTORY, OK, RED, WARN, History, Hot, held_ctrl, held_shift
 from formeditor import FormEditor
 from overworld import _object_box
@@ -339,6 +339,7 @@ class RoomEditor(TilesTab, FormEditor):
         self.tiled = [obj for layer in self.room.tmap.layers if isinstance(layer, ObjectLayer)
                       and layer.name != self.layer_name for obj in layer.objects]
         self.map_off = battles_off(self.room.properties.get("no_battles"))   # (19f.3)
+        self.map_side = clean_side(self.room.properties.get("world"))   # (19g.1)
         self.map_area = clean_area(self.room.properties.get("area"))   # (19f.3) what the map itself says
         self.offer = Offer(self.world, self.room_id, self.model)
         manifest = wf.read_json(root / "manifest.json") or {}
@@ -1967,6 +1968,10 @@ class RoomEditor(TilesTab, FormEditor):
         if counts:
             rows.append(self._note("Areas so far: " + ", ".join(f"{a} ({n} room{'s' if n != 1 else ''})" for a, n in
                                                                 sorted(counts.items(), key=lambda p: p[0].lower())) + "."))
+        options = [(None, f"The map's own ({SIDES[self.map_side]})"), ("", "Neither")] if self.map_side else [(None, "Neither")]
+        rows.append(self._choice_row("World", ("room", "world"), options + list(SIDES.items()),   # (19g.1)
+                                     "Light World or Dark World: walking in from the other one puts people in that outfit, if "
+                                     "their look has one. (Vessels can: the vessel maker. So can any look with a form of that name.)"))
         rows.append(self._header("Battles here", "the server's rules still come first"))   # (19f.3)
         for kind, help in (("enemies", "Enemies and random battles. Off: the room's enemies aren't there."),
                            ("friendly", "Whether players can challenge each other in this room."),

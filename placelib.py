@@ -10,6 +10,7 @@ Tiled map is never written to.
     "room": {"music": "town",          optional: the room's music ("" for silence; left
              "enter": TALK,            out: the map's own), what happens on entering it, and
              "area": "Field",          (19f.3) the area it's in, for travel doors (areas.py)
+             "world": "dark",          (19g.1) "light" or "dark": which outfit it puts people in
              "battles": {"enemies": false}},   (19f.3) battles that can't start in it: "enemies"
                                        (they aren't there), "friendly", "story"
     "tiled": {"12": {"hidden": true},  changes to things made in Tiled, by their object id:
@@ -97,7 +98,7 @@ import time
 from dataclasses import dataclass, field
 
 import worldfiles as wf
-from areas import GAMES, TRAVEL_CLASS, battles_off, clean_area, clean_battles, ref, spawn_name, with_battles
+from areas import GAMES, TRAVEL_CLASS, battles_off, clean_area, clean_battles, clean_side, ref, spawn_name, with_battles
 from events import ScriptReader
 from tiled import MapObject, ObjectLayer
 
@@ -204,6 +205,8 @@ def check_layer(raw, where="placed"):
                 layer["room"]["enter"] = talk
         if "area" in room:   # (19f.3; "" takes a map's own area away)
             layer["room"]["area"] = clean_area(room["area"])
+        if "world" in room:   # (19g.1; "" takes a map's own away)
+            layer["room"]["world"] = clean_side(room["world"]) or ""
         battles = clean_battles(room.get("battles"))   # (19f.3)
         if battles:
             layer["room"]["battles"] = battles
@@ -1040,6 +1043,8 @@ def apply(world, room_id, tmap, layer, source="placed", clean=None):
             tmap.properties["on_enter"] = name
     if "area" in room:   # (19f.3)
         tmap.properties["area"] = room["area"]
+    if "world" in room:   # (19g.1)
+        tmap.properties["world"] = room["world"]
     if room.get("battles"):
         tmap.properties["no_battles"] = " ".join(sorted(with_battles(battles_off(tmap.properties.get("no_battles")),
                                                                      room["battles"])))

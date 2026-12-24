@@ -229,6 +229,20 @@ class Sheet:
         """[(id, name)]: the look's forms, in order."""
         return [(key, form.name) for key, form in self.forms.items()]
 
+    def side_form(self, side, now=None):
+        """(19g.1) The form for a Light World or Dark World room ("light", "dark"): (whether there's one, its
+        id or None for Normal). now: the form you're in: it stays if it's one of that world's, and "Dark
+        World (Ch 2)" goes with "Light World (Ch 2)"."""
+        names = {None: self.normal_name.lower(), **{key: form.name.lower() for key, form in self.forms.items()}}
+        other = {"light": "dark", "dark": "light"}[side]
+        fitting = [key for key, name in names.items() if f"{side} world" in name]
+        if not fitting:
+            return False, now
+        if now in fitting:
+            return True, now
+        twin = names.get(now, "").replace(f"{other} world", f"{side} world")
+        return True, next((key for key in fitting if names[key] == twin), fitting[0])
+
     @property
     def size(self):
         return self.frame("idle", "down", 0).image.get_size()

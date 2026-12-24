@@ -52,6 +52,17 @@ def clean_area(value):
     return " ".join(value.split())[:MAX_AREA].strip() if isinstance(value, str) else ""
 
 
+SIDES = {"light": "Light World", "dark": "Dark World"}
+
+
+def clean_side(value):
+    """(19g.1) Which world a room is in: "light", "dark" or None (neither). A room says so with "world" in
+    its placed file's "room" (the room editor's Room tab), or a string "world" map property in Tiled
+    ("light" or "Dark World"). Walking into one puts your look in its form of that name (overworld.py)."""
+    word = str(value).strip().lower().removesuffix(" world") if isinstance(value, str) else ""
+    return word if word in SIDES else None
+
+
 def been_flag(area):
     """The flag that remembers a character has been in an area."""
     return "been_" + (_NOT_ID.sub("_", area.lower()).strip("_") or "area")[:59]

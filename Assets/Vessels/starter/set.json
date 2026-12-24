@@ -1,0 +1,331 @@
+{
+ "format": 1,
+ "name": "Starter set",
+ "credit": "Linked Reality",
+ "frame": [40, 56],
+ "feet": [20, 51],
+ "hitbox": [12, 6],
+ "face": [8, 7, 24, 24],
+ "rows": [
+  {"pose": "idle", "facing": "down", "frames": 1},
+  {"pose": "idle", "facing": "left", "frames": 1},
+  {"pose": "idle", "facing": "up", "frames": 1},
+  {"pose": "walk", "facing": "down", "frames": 4},
+  {"pose": "walk", "facing": "left", "frames": 4},
+  {"pose": "walk", "facing": "up", "frames": 4},
+  {"pose": "sit", "facing": "down", "frames": 2},
+  {"pose": "sit", "facing": "left", "frames": 2},
+  {"pose": "sit", "facing": "up", "frames": 1},
+  {"pose": "slouch", "facing": "down", "frames": 2},
+  {"pose": "slouch", "facing": "left", "frames": 2},
+  {"pose": "nap", "facing": "down", "frames": 2},
+  {"pose": "nap", "facing": "left", "frames": 2},
+  {"pose": "wave", "facing": "down", "frames": 2},
+  {"pose": "wave", "facing": "left", "frames": 2},
+  {"pose": "cheer", "facing": "down", "frames": 4},
+  {"pose": "cheer", "facing": "left", "frames": 4},
+  {"pose": "laugh", "facing": "down", "frames": 2},
+  {"pose": "laugh", "facing": "left", "frames": 2},
+  {"pose": "sad", "facing": "down", "frames": 2},
+  {"pose": "sad", "facing": "left", "frames": 2},
+  {"pose": "shrug", "facing": "down", "frames": 3},
+  {"pose": "shrug", "facing": "left", "frames": 3},
+  {"pose": "dance", "facing": "down", "frames": 4},
+  {"pose": "dance", "facing": "left", "frames": 4}
+ ],
+ "timing": {
+  "walk": {"fps": 7},
+  "sit": {"fps": 1},
+  "slouch": {"fps": 1},
+  "nap": {"fps": 0.8},
+  "wave": {"fps": 5},
+  "cheer": {"fps": 8},
+  "laugh": {"fps": 7},
+  "shrug": {
+   "fps": 5,
+   "loop": false,
+   "order": [0, 1, 2, 2, 2, 2, 1, 0]
+  },
+  "sad": {"fps": 1},
+  "dance": {"fps": 5}
+ },
+ "races": [
+  {
+   "id": "human",
+   "name": "Human",
+   "kind": "human",
+   "tail": null,
+   "words": {"skin": "Skin"},
+   "tones": [
+    {"skin": "#f2c6a0"},
+    {"skin": "#ffe0c4"},
+    {"skin": "#d8a070"},
+    {"skin": "#a8704a"},
+    {"skin": "#7a4a30"},
+    {"skin": "#523020"},
+    {"skin": "#8fc4d8"},
+    {"skin": "#c0b0d8"}
+   ]
+  },
+  {
+   "id": "goat",
+   "name": "Goat",
+   "kind": "monster",
+   "tail": "short",
+   "words": {"skin": "Fur", "fur": "Ears and tail", "fur2": "Horns"},
+   "tones": [
+    {"skin": "#cfa884", "fur2": "#efe2c4"},
+    {"skin": "#f0ece4", "fur2": "#8a7a6a"},
+    {"skin": "#8a6a50", "fur2": "#efe2c4"},
+    {"skin": "#5a5460", "fur2": "#d8d0c0"},
+    {"skin": "#d8b890", "fur": "#8a5a3a", "fur2": "#6a5a50"},
+    {"skin": "#b8a8c8", "fur2": "#f0e8d8"}
+   ],
+   "face": {
+    "file": "goat_face.png",
+    "colors": ["skin"]
+   },
+   "ears": {
+    "file": "goat_ears.png",
+    "colors": ["fur", "fur2"]
+   }
+  },
+  {
+   "id": "deer",
+   "name": "Deer",
+   "kind": "monster",
+   "tail": "short",
+   "words": {"skin": "Fur", "fur": "Ears and tail", "fur2": "Antlers"},
+   "tones": [
+    {"skin": "#c98f5e", "fur2": "#8a5c34"},
+    {"skin": "#a86a3c", "fur2": "#e8d8b0"},
+    {"skin": "#e0c09a", "fur2": "#7a5030"},
+    {"skin": "#7a5a48", "fur2": "#d8c8a8"},
+    {"skin": "#f0ece4", "fur2": "#a88a60"},
+    {"skin": "#8aa0a8", "fur2": "#e8e0d0"}
+   ],
+   "face": {
+    "file": "deer_face.png",
+    "colors": ["skin"]
+   },
+   "ears": {
+    "file": "deer_ears.png",
+    "colors": ["fur", "fur2"]
+   }
+  },
+  {
+   "id": "lizard",
+   "name": "Lizard",
+   "kind": "monster",
+   "tail": "lizard",
+   "words": {"skin": "Scales", "fur": "Tail", "fur2": "Crest"},
+   "tones": [
+    {"skin": "#6fae5a", "fur2": "#e0803a"},
+    {"skin": "#4a9a8a", "fur2": "#f0d060"},
+    {"skin": "#c8a850", "fur2": "#8a4a30"},
+    {"skin": "#5a78b8", "fur2": "#e8c8d8"},
+    {"skin": "#b85a4a", "fur2": "#f0c070"},
+    {"skin": "#6a6478", "fur2": "#a8d870"}
+   ],
+   "face": {
+    "file": "lizard_face.png",
+    "colors": ["skin"]
+   },
+   "ears": {
+    "file": "lizard_ears.png",
+    "colors": ["fur2"]
+   }
+  },
+  {
+   "id": "bird",
+   "name": "Bird",
+   "kind": "monster",
+   "tail": "feathers",
+   "words": {"skin": "Feathers", "fur": "Crest and tail", "fur2": "Beak"},
+   "tones": [
+    {"skin": "#5aa0d8", "fur2": "#f0b040"},
+    {"skin": "#e8e4da", "fur2": "#e88a40"},
+    {"skin": "#d0503c", "fur2": "#f0c850"},
+    {"skin": "#f0d060", "fur2": "#e07838"},
+    {"skin": "#50545f", "fur2": "#d8a848"},
+    {"skin": "#6ab070", "fur2": "#e8b850"}
+   ],
+   "face": {
+    "file": "bird_face.png",
+    "colors": ["fur2"]
+   },
+   "ears": {
+    "file": "bird_ears.png",
+    "colors": ["fur"]
+   }
+  },
+  {
+   "id": "cat",
+   "name": "Cat",
+   "kind": "monster",
+   "tail": "cat",
+   "words": {"skin": "Fur", "fur": "Ears and tail", "fur2": "Nose and ears"},
+   "tones": [
+    {"skin": "#8a90a8", "fur2": "#e8a0b0"},
+    {"skin": "#e09a50", "fur2": "#f0b8a8"},
+    {"skin": "#f0ece4", "fur2": "#e8a0b0"},
+    {"skin": "#46424e", "fur2": "#c88898"},
+    {"skin": "#b88a60", "fur2": "#e8b0a0"},
+    {"skin": "#c0a8d0", "fur2": "#f0b0c8"}
+   ],
+   "face": {
+    "file": "cat_face.png",
+    "colors": ["skin", "fur2"]
+   },
+   "ears": {
+    "file": "cat_ears.png",
+    "colors": ["fur", "fur2"]
+   }
+  },
+  {
+   "id": "dog",
+   "name": "Dog",
+   "kind": "monster",
+   "tail": "dog",
+   "words": {"skin": "Fur", "fur": "Ears and tail"},
+   "tones": [
+    {"skin": "#e0b070", "fur": "#a86a3c"},
+    {"skin": "#f0ece4", "fur": "#6a5444"},
+    {"skin": "#8a5c3a", "fur": "#5a3a28"},
+    {"skin": "#50484c", "fur": "#383238"},
+    {"skin": "#d8d0c8", "fur": "#8a8a90"},
+    {"skin": "#d89050", "fur": "#f0e0c8"}
+   ],
+   "face": {
+    "file": "dog_face.png",
+    "colors": ["skin"]
+   },
+   "ears": {
+    "file": "dog_ears.png",
+    "colors": ["fur"]
+   }
+  }
+ ],
+ "parts": {
+  "body": [
+   {
+    "id": "body",
+    "name": "Body",
+    "file": "body.png",
+    "colors": ["skin"]
+   }
+  ],
+  "hair": [
+   {
+    "id": "short",
+    "name": "Short",
+    "file": "hair_short.png",
+    "colors": ["hair"]
+   },
+   {
+    "id": "long",
+    "name": "Long",
+    "file": "hair_long.png",
+    "colors": ["hair"]
+   },
+   {
+    "id": "spiky",
+    "name": "Spiky",
+    "file": "hair_spiky.png",
+    "colors": ["hair"]
+   },
+   {
+    "id": "ponytail",
+    "name": "Ponytail",
+    "file": "hair_ponytail.png",
+    "colors": ["hair", "hair2"]
+   }
+  ],
+  "top": [
+   {
+    "id": "hoodie",
+    "name": "Hoodie",
+    "file": "top_hoodie.png",
+    "colors": ["top", "top2"]
+   },
+   {
+    "id": "t_shirt",
+    "name": "T-shirt",
+    "file": "top_t_shirt.png",
+    "colors": ["top", "top2"]
+   },
+   {
+    "id": "jacket",
+    "name": "Jacket",
+    "file": "top_jacket.png",
+    "colors": ["top", "top2"]
+   }
+  ],
+  "bottom": [
+   {
+    "id": "trousers",
+    "name": "Trousers",
+    "file": "bottom_trousers.png",
+    "colors": ["bottom", "shoes"]
+   },
+   {
+    "id": "shorts",
+    "name": "Shorts",
+    "file": "bottom_shorts.png",
+    "colors": ["bottom", "shoes"]
+   },
+   {
+    "id": "skirt",
+    "name": "Skirt",
+    "file": "bottom_skirt.png",
+    "colors": ["bottom", "shoes"]
+   }
+  ],
+  "tail": [
+   {
+    "id": "short",
+    "name": "Short",
+    "file": "tail_short.png",
+    "colors": ["fur"]
+   },
+   {
+    "id": "lizard",
+    "name": "Lizard",
+    "file": "tail_lizard.png",
+    "colors": ["fur"]
+   },
+   {
+    "id": "feathers",
+    "name": "Feathers",
+    "file": "tail_feathers.png",
+    "colors": ["fur", "fur2"]
+   },
+   {
+    "id": "cat",
+    "name": "Cat",
+    "file": "tail_cat.png",
+    "colors": ["fur"]
+   },
+   {
+    "id": "dog",
+    "name": "Dog",
+    "file": "tail_dog.png",
+    "colors": ["fur", "skin"]
+   }
+  ],
+  "extra": [
+   {"id": "glasses", "name": "Glasses", "layer": "face", "file": "extra_glasses.png", "colors": 2},
+   {"id": "scarf", "name": "Scarf", "layer": "neck", "file": "extra_scarf.png", "colors": 2},
+   {"id": "cap", "name": "Cap", "layer": "head", "file": "extra_cap.png", "colors": 2},
+   {"id": "bow", "name": "Bow", "layer": "over", "file": "extra_bow.png", "colors": 2}
+  ]
+ },
+ "start": {
+  "race": "human",
+  "hair": "short",
+  "top": "hoodie",
+  "bottom": "trousers",
+  "tail": null,
+  "extras": []
+ }
+}

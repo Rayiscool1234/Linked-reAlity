@@ -41,6 +41,8 @@ How a room is built in Tiled (custom properties are set in Tiled's Properties pa
     Class "game_seat"   (19f.3) something to sit on; optional string "facing"
     Class "game_spot"   (19f.3) somewhere to hide in hide and seek
     Map property        string "area": the area the room is in, for travel doors
+    Map property        string "world": "light" or "dark" (19g.1): walking in puts your look in its Light
+                        World or Dark World form
     Map property        string "no_battles": battles that can't start here ("enemies, friendly,
                         story"; see areas.py)
     Any object          string "if": a condition (see gamestate.py), e.g. "!gate_open".
