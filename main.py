@@ -112,7 +112,10 @@ import builtabilities   # (19f.2) abilities for a SOUL of your own colour
 import soullib
 from soulsmenu import SoulsScreen
 from souleditor import SoulEditor
+import vesselpacks   # (19g.2)
 import vessels
+from partseditor import PartsEditor
+from partsmenu import PartsScreen, sheet_kind
 from vesselmaker import VesselMaker
 from vesselset import SetError
 from vesselsteps import VesselSteps
@@ -385,7 +388,7 @@ create_hub = CreateHub(panel, screen_center, font, small_font,   # * Create (16a
                        on_voices=lambda: open_create_voices(), on_portraits=lambda: open_portrait_sets(),
                        on_library=lambda: open_library("look", back=open_create),
                        on_transitions=lambda: open_transitions(),   # (19c)
-                       on_souls=lambda: open_souls())   # (19f.2)
+                       on_souls=lambda: open_souls(), on_parts=lambda: open_parts())   # (19f.2, 19g.2)
 pattern_screen = PatternScreen(panel, screen_center, font, small_font,   # Create > Patterns; patternmenu.py
                                on_edit=lambda *args: open_pattern_editor(*args), on_close=lambda: open_create())
 pattern_screen.on_library = lambda: open_library("pattern", back=lambda: pattern_screen.open())   # (19a)
@@ -424,6 +427,12 @@ souls_screen.on_copied = lambda old, new: libitems.copy_origin("soul", old.id, n
 soul_editor = SoulEditor(font, small_font)   # the SOUL builder; souleditor.py
 vessel_maker = VesselMaker(font, small_font)   # (19g.1) a character from parts; vesselmaker.py
 vessel_steps = VesselSteps(font, small_font)   # ...and the first time, step by step; vesselsteps.py
+parts_screen = PartsScreen(panel, screen_center, font, small_font,   # (19g.2) Create > Vessel parts; partsmenu.py
+                           on_edit=lambda *args: open_parts_editor(*args), on_close=lambda: open_create())
+parts_screen.on_library = lambda: open_library("parts", back=lambda: parts_screen.open())
+parts_screen.on_copied = lambda old, new: libitems.copy_origin("parts", old.folder, new.folder)
+parts_screen.author = lambda: settings["library_name"]
+parts_editor = PartsEditor(font, small_font)   # ...and making parts; partseditor.py
 shop_list = ShopList(panel, screen_center, font, small_font,   # Create > Shops (16d); enemymenu.py
                      on_edit=lambda *args: open_shop_editor(*args), on_close=lambda: open_create())
 shop_editor = ShopEditor(font, small_font, panel)   # the shop editor; shopeditor.py
@@ -439,7 +448,7 @@ submenus = [join_menu, download_menu, host_menu, settings_menu, pause_menu, worl
             spell_menu, attack_menu, data_menu, rename_menu, portrait_sets_menu, set_pick_menu,
             soul_menu, kind_menu] + pattern_screen.menus + [create_hub.menu] + enemy_screen.menus \
     + battle_list.menus + transition_list.menus + map_list.menus + room_list.menus + [live_menu] \
-    + item_list.menus + shop_list.menus + souls_screen.menus + [import_where.menu, world_name_menu]
+    + item_list.menus + shop_list.menus + souls_screen.menus + parts_screen.menus + [import_where.menu, world_name_menu]
 
 
 def any_submenu_open():
@@ -464,6 +473,7 @@ def _screen_key():
             "battles": lambda: battle_editor.visible, "items": lambda: item_editor.visible,
             "souls": lambda: soul_editor.visible,   # (19f.2)
             "vessel": lambda: vessel_maker.visible, "vesselsteps": lambda: vessel_steps.visible,   # (19g.1)
+            "parts": lambda: (parts_editor.visible, parts_editor.painter.visible),   # (19g.2)
             "shops": lambda: shop_editor.visible, "patterns": lambda: pattern_editor.visible,
             "rooms": lambda: room_editor.visible, "transitions": lambda: transition_editor.visible,
             "library": lambda: library_screen.visible, "lookimport": lambda: look_importer.visible}.get(game.state)
@@ -568,6 +578,9 @@ def go_back():
         return
     if souls_screen.visible:   # (19f.2)
         souls_screen.back()
+        return
+    if parts_screen.visible:   # (19g.2)
+        parts_screen.back()
         return
     if shop_list.visible:
         shop_list.back()
@@ -3203,12 +3216,16 @@ def new_vessel_look():
 def edit_vessel(asset):
     """The gallery's Edit, on a look that was made from parts."""
     look_id, vessel, found = asset.path.stem, vessels.vessel_of(asset.path), vessels.find_draft(asset.path.stem)
+    gone = vessels.missing(asset.path)   # (19g.2)
 
     def open_it():
         open_vessel_look(vessel, asset.title, look_id)
 
     def check():
-        if vessels.drawn_on(asset.path):
+        if gone:
+            ask(f"It's made with parts you don't have: {', '.join(gone)}. Those are left out if you change it now. The "
+                "library may have them. Go on?", open_it, back_to=gallery_menu, yes="Go on", no="Cancel")
+        elif vessels.drawn_on(asset.path):
             ask(f"You've drawn on {asset.title} since it was made. Changing its parts makes all its pictures again, "
                 "without what you drew. Go on?", open_it, back_to=gallery_menu, yes="Go on", no="Cancel")
         else:
@@ -3235,6 +3252,26 @@ def open_vessel_look(vessel, name, look_id=None, draft=False, saved=None):
         open_look_gallery(select=vessel_maker.look)
     show_vessel_maker(vessel, name, look=look_id, on_save=keep, on_exit=leave, new=look_id is None, draft=draft, saved=saved,
                       where=f"{look_id}.json" if look_id else "Not saved yet")
+
+
+# --- Create > Vessel parts (19g.2): the list (partsmenu.py) and the editor (partseditor.py) ---
+
+def open_parts(select=None, note=None):
+    close_menu()
+    parts_screen.open(select=select, note=note)
+
+
+def open_parts_editor(pack, sheet=None):
+    """sheet: a filled sheet to read into it at once."""
+    def leave(pack_id):
+        game.state = "menu"
+        parts_screen.open(select=pack_id)
+    close_menu()
+    game.state = "parts"
+    parts_editor.open(pack, ask=parts_screen.ask, on_exit=leave, pick_png=pick_png if desktop.dialogs_available() else None,
+                      show_folder=desktop.open_folder)
+    if sheet is not None:
+        parts_editor.read_sheet(sheet)
 
 
 # --- Create > SOULs (19f.2): the list (soulsmenu.py), the builder (souleditor.py) and Try it ---
@@ -4091,6 +4128,9 @@ def handle_menu_event(evt):
     if evt.type == pygame.DROPFILE and souls_screen.visible:   # (19f.2) a SOUL's .json or .zip
         souls_screen.drop(evt.file)
         return
+    if evt.type == pygame.DROPFILE and parts_screen.visible:   # (19g.2) a pack's .zip, or a sheet
+        parts_screen.drop(evt.file)
+        return
     if evt.type == pygame.DROPFILE and portrait_sets_menu.visible:   # (18c) faces: a new set
         new_set_from(evt.file)
         return
@@ -4289,6 +4329,15 @@ def library_got(path, item, server):
             one = soullib.install_soul(path, credit="" if item.get("mine") and not item.get("made_by") else whose)
             got_done("soul", one.id, item, server, f"the SOUL {one.name}: it's in Create > SOULs, and any character's "
                                                    "SOUL page can use it.")
+        elif kind == "parts":   # (19g.2) in place of an older version of the same pack
+            author = item["author"]
+            pending = vesselpacks.prepare_import(path, theirs=not item.get("mine") or bool(item.get("made_by")),
+                                                 credit=item.get("made_by") or author["name"])
+
+            def got(one):
+                got_done("parts", one.folder, item, server, f"the vessel parts {one.name}: they're in the vessel maker, and in "
+                                                            "Create > Vessel parts.")
+            parts_screen.bring_in(pending, got)
         elif kind == "stamp":
             stamp = stamplib.import_stamp(path)
             got_done("stamp", stamp.folder, item, server, f"the stamp {name}: it's on the Stamps tab of any room's Tiles.")
@@ -4306,8 +4355,8 @@ def library_got(path, item, server):
             import_where.ask(importer_found(kind, name), places, settings["last_import_world"],
                              on_pick=lambda place: (close_menu(), library_into(kind, path, item, server, place)),
                              on_cancel=close_menu)
-    except (LookShareError, maplib.MapError, shared_library.LibraryError, portraitsets.PortraitError, soullib.SoulError, OSError,
-            zipfile.BadZipFile) as err:
+    except (LookShareError, maplib.MapError, shared_library.LibraryError, portraitsets.PortraitError, soullib.SoulError,
+            vesselpacks.PackError, OSError, zipfile.BadZipFile) as err:
         library_screen._flash(f"Couldn't bring it in: {err}", ERROR_COLOR)
 
 
@@ -4882,6 +4931,10 @@ def import_anything(path, back=None):
     if found.kind == "character":
         import_character_from(path, back=back)
         return
+    if found.kind == "pictures" and sheet_kind(path) is not None:   # (19g.2: vessel parts, drawn on the game's sheet)
+        open_parts()
+        parts_screen.import_from(path)
+        return
     if found.kind == "pictures":   # (17b fix 1)
         open_look_importer(path, back=back)
         return
@@ -4906,6 +4959,10 @@ def import_anything(path, back=None):
             toast.show(f"Import failed: {err}", ERROR_COLOR)
             return
         toast.show(f"Imported the SOUL {one.name}: it's in Create > SOULs, and any character's SOUL page can use it.", OK_COLOR)
+        return
+    if found.kind == "parts":   # (19g.2: into the vessel maker)
+        open_parts()
+        parts_screen.import_from(path)
         return
     if found.kind == "stamp":   # (18a: stamps are yours, for any map)
         try:
@@ -5067,6 +5124,10 @@ def draw_on_look(asset):
 
 
 def begin_drawing(asset):
+    gone = vessels.missing(asset.path)
+    if gone and not vessels.drawn_on(asset.path):   # (19g.2: its pictures are laid out again for drawing, from its parts)
+        show_gallery_look(note=(f"It's made with parts you don't have: {', '.join(gone)}. Get them first to draw on it.", ERROR_COLOR))
+        return
     try:
         path = vessels.for_drawing(asset.path)   # (19g.1: a vessel's pictures, laid out for drawing on)
     except OSError as err:
@@ -6814,8 +6875,8 @@ while running:
             handle_shoptest_event(event)
         elif game.state == "shop":
             handle_shop_event(event)
-        elif game.state in ("vessel", "vesselsteps"):   # (19g.1)
-            handle_screen_event(event, vessel_maker if game.state == "vessel" else vessel_steps)
+        elif game.state in ("vessel", "vesselsteps", "parts"):   # (19g.1, 19g.2)
+            handle_screen_event(event, {"vessel": vessel_maker, "vesselsteps": vessel_steps, "parts": parts_editor}[game.state])
         elif game.state == "lookimport":   # (17b fix 1)
             handle_look_import_event(event)
         elif game.state in ("library", "drawface"):   # (18c)
@@ -6956,14 +7017,14 @@ while running:
 
     elif game.state in ("patterns", "enemies", "battles", "testfight", "rooms", "liveedit", "items", "shops",
                         "shoptest", "liveshop", "lookimport", "library", "drawface", "transitions", "souls",
-                        "vessel", "vesselsteps"):
+                        "vessel", "vesselsteps", "parts"):
         asking = any_submenu_open()
         view = {"patterns": pattern_editor, "enemies": enemy_editor, "battles": battle_editor,
                 "testfight": battle_screen, "rooms": room_editor, "liveedit": room_editor,
                 "items": item_editor, "shops": shop_editor, "shoptest": shop_screen,
                 "liveshop": shop_editor, "lookimport": look_importer, "library": library_screen,
                 "drawface": face_editor, "transitions": transition_editor, "souls": soul_editor,
-                "vessel": vessel_maker, "vesselsteps": vessel_steps}[game.state]
+                "vessel": vessel_maker, "vesselsteps": vessel_steps, "parts": parts_editor}[game.state]
         if not asking:
             view.update(dt, pygame.key.get_pressed())
         if game.state == "enemies" and not (enemy_editor.visible or enemy_editor.importer.visible):
@@ -7015,6 +7076,8 @@ if game.state in ("souls", "testfight"):
     soul_editor.keep_draft()      # (19f.2: the SOUL builder's, also from Try it)
 if game.state == "vessel":
     vessel_maker.keep_draft()     # (19g.1)
+if game.state == "parts":
+    parts_editor.keep_draft()     # (19g.2: a part in the sprite maker)
 if game.state == "items":
     item_editor.keep_draft()      # (16d: the item editor's and the shop editor's, also from Try it)
 if game.state == "lookimport":

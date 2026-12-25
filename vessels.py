@@ -7,12 +7,16 @@ A vessel is what was picked:
                   "extras": ["glasses"], "colors": {"skin": "#8a90a8", "hair": "#40445c", ...}},
                  {...}]}                              one outfit, or two: Light World's, then Dark World's
 None is no hair, or no tail; everyone has a top and a bottom.
+(19g.2) "set" can be a pack with a body of its own, and parts can come from packs (vesselpacks.py): those go
+by "pack/part". The look then has "packs" (what they're called and whose they are) beside its recipe, and
+"parts_by", whose work is on it.
 
     vessel = new(); other = random_vessel(rng); vessel = clean(data)     # always a whole, usable one
     image, data = bake(vessel, "Pip")            # an ordinary look (sprites.py): every pose, two forms for
                                                  # two outfits, and its own faces (lookfaces.py)
     look_id = save(vessel, "Pip")                # into UserData/sprites
     vessel_of(json_path)                         # what a look was made from, or None
+    missing(json_path)                           # the packs it needs that you don't have: ["Hats, by Ray"]
     drawn_on(json_path)                          # its picture isn't what the maker made any more
 
 The look is all that others need: it's worn, sent, exported and shared like any other. What it was
@@ -29,6 +33,7 @@ from pathlib import Path
 import pygame
 
 import lookfaces
+import vesselpacks
 import vesselset
 from paths import SPRITES_DIR, USER_DIR, USER_SPRITES_DIR
 from vesselset import CATEGORIES, START_COLOURS, SetError
@@ -52,6 +57,11 @@ _SLUG = re.compile(r"[^a-z0-9_]+")
 
 
 # --- What was picked ---
+
+def parts_for(vessel):
+    """(19g.2) The set a vessel is made with, and the packs for it."""
+    return vesselpacks.catalog(vessel.get("set") if isinstance(vessel, dict) and isinstance(vessel.get("set"), str) else "starter")
+
 
 def new(parts=None):
     """The vessel the maker starts with."""
@@ -84,6 +94,9 @@ def _outfit(raw, parts, race_id):
     out["extras"] = [e for e in parts.parts["extra"] if e in extras]
     given = raw.get("colors") if isinstance(raw.get("colors"), dict) else {}
     colours = {**START_COLOURS, **tones(parts, race_id)[0]}
+    for part in parts.worn(race_id, out):        # (19g.2: a pack's part can have colours nothing else has)
+        if part.pack is not None:
+            colours.update({n: c for n, c in part.start.items() if n not in colours})
     for key in colours:
         colours[key] = _colour(given.get(key)) or colours[key]
     if _colour(given.get("skin")) and not _colour(given.get("fur")):
@@ -94,17 +107,25 @@ def _outfit(raw, parts, race_id):
 
 def clean(data, parts=None):
     """A whole vessel from anything: what isn't there or isn't right is as it starts."""
-    parts = parts or vesselset.starter()
     data = data if isinstance(data, dict) else {}
+    parts = parts or parts_for(data)
     race = parts.race(data.get("race"))["id"]
     outfits = data.get("outfits") if isinstance(data.get("outfits"), list) else []
     return {"format": FORMAT, "set": parts.id, "race": race,
             "outfits": [_outfit(o, parts, race) for o in (outfits[:2] or [{}])]}
 
 
+def fill_colours(vessel, parts):
+    """(19g.2) Something from a pack was put on: its own colours start as it was drawn."""
+    for outfit in vessel["outfits"]:
+        for part in parts.worn(vessel["race"], outfit):
+            for name, colour in part.start.items():
+                outfit["colors"].setdefault(name, colour)
+
+
 def set_race(vessel, race_id, parts=None):
     """Another race: it brings its tail and its colours, but not over what was picked by hand."""
-    parts = parts or vesselset.starter()
+    parts = parts or parts_for(vessel)
     old, new_race = parts.race(vessel["race"]), parts.race(race_id)
     first, before = tones(parts, race_id)[0], tones(parts, old["id"])
     for outfit in vessel["outfits"]:
@@ -113,6 +134,16 @@ def set_race(vessel, race_id, parts=None):
         if any(all(outfit["colors"][k] == tone[k] for k in tone) for tone in before):
             outfit["colors"].update(first)
     vessel["race"] = new_race["id"]
+
+
+def set_body(vessel, set_id, race_id):
+    """(19g.2) Another set, with a body of its own: it's dressed anew in what that has. Returns its parts."""
+    parts = vesselpacks.catalog(set_id)
+    vessel["set"], vessel["race"] = parts.id, parts.race(race_id)["id"]
+    for i, outfit in enumerate(vessel["outfits"]):
+        colours = {**outfit["colors"], **tones(parts, vessel["race"])[0]}
+        vessel["outfits"][i] = _outfit({**parts.start, "colors": colours}, parts, vessel["race"])
+    return parts
 
 
 def set_colour(outfit, name, colour):
@@ -124,13 +155,15 @@ def set_colour(outfit, name, colour):
 
 def random_outfit(parts, race_id, rng=random):
     race = parts.race(race_id)
-    pick = lambda category, none: (None if rng.random() < none else rng.choice(list(parts.parts[category])))
+    pick = lambda category, none: (None if rng.random() < none or not parts.parts[category] else rng.choice(list(parts.parts[category])))
     outfit = {"hair": pick("hair", .08 if race["kind"] == "human" else .4), "top": pick("top", 0),
               "bottom": pick("bottom", 0),
               "tail": race.get("tail") if rng.random() < .85 else pick("tail", .5),
-              "extras": [e for e in parts.parts["extra"] if rng.random() < .22]}
+              "extras": [e for e in parts.parts["extra"] if rng.random() < min(.22, .88 / len(parts.parts["extra"]))]}
     colours = {name: rng.choice(PALETTE) for name in START_COLOURS}
     colours.update(rng.choice(tones(parts, race_id)), hair=rng.choice(HAIR_PALETTE))
+    for part in parts.worn(race_id, outfit):     # (19g.2)
+        colours.update({n: rng.choice(PALETTE) for n in part.start if n not in colours})
     outfit["colors"] = colours
     return outfit
 
@@ -139,12 +172,25 @@ def random_vessel(rng=random, parts=None):
     """Everything picked by chance (one outfit)."""
     parts = parts or vesselset.starter()
     race = rng.choice(parts.races)["id"]
-    return clean({"race": race, "outfits": [random_outfit(parts, race, rng)]}, parts)
+    return clean({"set": parts.id, "race": race, "outfits": [random_outfit(parts, race, rng)]}, parts)
 
 
 def kind_of(vessel, parts=None):
     """"human" or "monster": what a character with it starts as."""
-    return (parts or vesselset.starter()).race(vessel["race"]).get("kind", "monster")
+    return (parts or parts_for(vessel)).race(vessel["race"]).get("kind", "monster")
+
+
+def packs_of(vessel, parts=None):
+    """(19g.2) The packs a vessel is made with: [Pack]."""
+    parts, found = parts or parts_for(vessel), {}
+    for outfit in vessel["outfits"]:
+        for part in parts.worn(vessel["race"], outfit):
+            if part.pack is not None:
+                found[part.pack.id] = part.pack
+    race = parts.race(vessel["race"]).get("pack")
+    if race is not None:
+        found[race.id] = race
+    return list(found.values())
 
 
 # --- As a look ---
@@ -165,7 +211,7 @@ def bake(vessel, name, parts=None, grid=False):
     """(its sheet, a Surface; its .json as a dict): the vessel as a look anyone can wear. grid: every
     picture the same size and in rows, for drawing on (lookimport.py wants that); else each as small as
     it can be, so name tags and previews sit close."""
-    parts = parts or vesselset.starter()
+    parts = parts or parts_for(vessel)
     w, h = parts.width, parts.height
     pictures, spots, numbers = [], [], {}        # each picture once
     forms, faces = [], {}
@@ -223,6 +269,12 @@ def bake(vessel, name, parts=None, grid=False):
         data["forms"] = {DARK_ID: {"name": DARK, "animations": forms[1]}}
     data, image = lookfaces.put_in(data, image, faces)
     data[KEY] = {**copy.deepcopy(vessel), "picture": _print(image)}
+    packs = packs_of(vessel, parts)
+    if packs:                                    # (19g.2)
+        data[KEY]["packs"] = [{"id": p.id, "name": p.name, "credit": p.credit} for p in packs]
+        by = list(dict.fromkeys(p.credit for p in packs if p.theirs and p.credit))
+        if by:
+            data["parts_by"] = by
     return image, data
 
 
@@ -231,7 +283,7 @@ FACES = (("neutral", "idle", 0), ("happy", "laugh", 0), ("sad", "sad", 0))
 
 def face_pictures(vessel, number, parts=None):
     """[(name, Surface)]: its head as it looks at you, for when it talks."""
-    parts = parts or vesselset.starter()
+    parts = parts or parts_for(vessel)
     x, y, w, h = parts.face_box
     out = []
     for name, pose, col in FACES:
@@ -269,6 +321,19 @@ def vessel_of(json_path):
     except SetError as err:
         print(f"[vessels] {err}")
         return None
+
+
+def missing(json_path):
+    """(19g.2) The packs a vessel was made with that you don't have (any more): ["Hats, by Ray"]."""
+    raw = _look_data(json_path).get(KEY)
+    packs = raw.get("packs") if isinstance(raw, dict) and isinstance(raw.get("packs"), list) else []
+    have = {p.id for p in vesselpacks.list_packs() if p.usable}
+    out = []
+    for one in packs[:20]:
+        if isinstance(one, dict) and isinstance(one.get("id"), str) and one["id"] not in have:
+            name, credit = (" ".join(str(one.get(k) or "").split())[:40] for k in ("name", "credit"))
+            out.append((name or "a pack") + (f", by {credit}" if credit else ""))
+    return out
 
 
 def drawn_on(json_path):

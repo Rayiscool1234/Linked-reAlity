@@ -92,7 +92,7 @@ class CreateHub:
 
     def __init__(self, panel, center, font, small, on_patterns, on_enemies, on_battles, on_close, on_rooms=None,
                  on_items=None, on_shops=None, on_import=None, on_looks=None, on_voices=None, on_portraits=None,
-                 on_library=None, on_transitions=None, on_souls=None):
+                 on_library=None, on_transitions=None, on_souls=None, on_parts=None):
         self.on_close = on_close
         nothing = lambda: None
         self.menu = ScrollMenu(panel, center, (640, 660), small, spacing=8)
@@ -109,13 +109,14 @@ class CreateHub:
         self.voices_button = Button("Voices", font, (0, 0), on_voices or nothing)
         self.portraits_button = Button("Portraits", font, (0, 0), on_portraits or nothing)
         self.souls_button = Button("SOULs", font, (0, 0), on_souls or nothing)   # (19f.2)
+        self.parts_button = Button("Vessel parts", font, (0, 0), on_parts or nothing)   # (19g.2)
         self.library_button = Button("Library", font, (0, 0), on_library or nothing)
         self.menu.add(Label("For your worlds", small, color=YELLOW), space_before=6)
         for button in (self.maps_button, self.enemies_button, self.battles_button, self.patterns_button,
                        self.items_button, self.shops_button, self.transitions_button):
             self.menu.add(button)
         self.menu.add(Label("For your characters", small, color=YELLOW), space_before=8)
-        for button in (self.looks_button, self.voices_button, self.portraits_button, self.souls_button):
+        for button in (self.looks_button, self.parts_button, self.voices_button, self.portraits_button, self.souls_button):
             self.menu.add(button)
         self.menu.add(Label("What players share (through your master server)", small, color=GREY), space_before=8)
         self.menu.add(self.library_button)

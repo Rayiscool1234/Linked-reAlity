@@ -27,6 +27,7 @@ the checks each Import screen already makes, in this order (none of them overlap
     a .zip with only tilesets/ (a .tsj and its picture)                     a tileset
     a .zip with stamp.json at the top (made with a stamp's Export)          a stamp
 (19f.2) a .json with a SOUL's colour and its ability, or a .zip labelled so         a SOUL
+(19g.2) a .zip labelled so, or a folder with a pack's set.json          a pack of vessel parts
 Anything else: "This isn't something Linked Reality can import."
 """
 import json
@@ -36,11 +37,12 @@ from pathlib import Path, PurePosixPath
 
 LABEL = ".linked-reality.json"
 KINDS = ("world", "character", "pattern", "enemy", "battle", "shop", "look", "room", "tileset", "stamp",
-         "voice", "portraits", "transition", "soul")   # (18c: a voice and a portrait set, shared from Create or the library)
+         "voice", "portraits", "transition", "soul", "parts")   # (18c: a voice and a portrait set, shared from Create or the library)
 NOUNS = {"world": "a world", "character": "a character", "pattern": "a bullet pattern", "enemy": "an enemy",
          "battle": "a battle", "shop": "a shop", "look": "a look", "pictures": "pictures for a look",
          "room": "a room template", "tileset": "a tileset", "stamp": "a stamp", "voice": "a voice",
-         "portraits": "a portrait set", "transition": "a transition", "soul": "a SOUL"}
+         "portraits": "a portrait set", "transition": "a transition", "soul": "a SOUL",
+         "parts": "a pack of vessel parts"}
 MAX_JSON = 2 * 1024 * 1024   # bytes of a main .json read to tell what it is
 NOT_KNOWN = "This isn't something Linked Reality can import."
 GIF = ("That's a GIF: the game can only read its first frame. Save each frame as a PNG, "
@@ -71,6 +73,12 @@ def recognise(path):
         if (path / "character.json").is_file() or any((sub / "character.json").is_file()
                                                      for sub in path.iterdir() if sub.is_dir()):
             raise ImportKindError("Characters come as a .zip (made with Export). Zip the folder first.")
+        if (path / "set.json").is_file():   # (19g.2)
+            try:
+                if (path / "set.json").stat().st_size <= MAX_JSON:
+                    return _by_shape(json.loads((path / "set.json").read_bytes()))
+            except (OSError, ValueError):
+                pass
         look = _look_in_folder(path)
         if look is not None:
             return Found("look", look)
@@ -218,6 +226,8 @@ def _by_shape(data):
     if isinstance(data.get("ability"), dict) and isinstance(data.get("soul"), str):   # (19f.2)
         name = data["ability"].get("name")
         return Found("soul", name if isinstance(name, str) else "")
+    if isinstance(data.get("parts"), dict) and data.get("kind") in ("extra", "set"):   # (19g.2)
+        return Found("parts", name)
     if isinstance(data.get("spawners"), list):
         return Found("pattern", name)
     if isinstance(data.get("layers"), list) and "length" in data and "swap" in data:   # (19c)

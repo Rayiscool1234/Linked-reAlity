@@ -278,7 +278,8 @@
     "id": "skirt",
     "name": "Skirt",
     "file": "bottom_skirt.png",
-    "colors": ["bottom", "shoes"]
+    "colors": ["bottom", "shoes"],
+    "how": "skirt"
    }
   ],
   "tail": [

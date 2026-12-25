@@ -17,7 +17,7 @@ Every refusal is a LibraryError with words for the player. What's kept about a p
 their key (player ID), the name they gave and when they uploaded: no IP addresses.
 
 What can be shared (KINDS): looks, tilesets, stamps, room templates, voices, portrait sets,
-patterns, transitions and (19f.2) SOULs with the ability built for them, as the .zip files the game exports (with the .linked-reality.json label saying
+patterns, transitions, (19f.2) SOULs with the ability built for them and (19g.2) packs of vessel parts, as the .zip files the game exports (with the .linked-reality.json label saying
 which). check_item() looks inside one the way Import does: only pictures, sounds and data,
 sizes, no paths that climb out, the label right. content_hash() is what tells two copies
 of the same thing apart from a changed one (the label is left out).
@@ -35,9 +35,10 @@ import zipfile
 import zlib
 from pathlib import Path, PurePosixPath
 
-KINDS = ("look", "tileset", "stamp", "room", "voice", "portraits", "pattern", "transition", "soul")   # (19a: patterns; 19c: transitions; 19f.2: SOULs)
+KINDS = ("look", "tileset", "stamp", "room", "voice", "portraits", "pattern", "transition", "soul", "parts")   # (19a: patterns; 19c: transitions; 19f.2: SOULs; 19g.2: vessel parts)
 NAMES = {"look": "Looks", "tileset": "Tilesets", "stamp": "Stamps", "room": "Rooms", "voice": "Voices",
-         "portraits": "Portraits", "pattern": "Patterns", "transition": "Transitions", "soul": "SOULs"}
+         "portraits": "Portraits", "pattern": "Patterns", "transition": "Transitions", "soul": "SOULs",
+         "parts": "Vessel parts"}
 LABEL = ".linked-reality.json"
 DEFAULT_RULES = [
     "Share what you made yourself, what you have permission to share, or someone else's work with credit (see 2).",
@@ -65,7 +66,7 @@ UPLOAD_LIFE = 120.0            # seconds to send an upload's pieces
 EXTENSIONS = {"look": {".json", ".png"}, "tileset": {".tsj", ".json", ".png"},
               "stamp": {".json", ".tsj", ".png"}, "room": {".tmj", ".tsj", ".png", ".json"},
               "voice": {".wav", ".ogg", ".json"}, "portraits": {".png", ".json"}, "pattern": {".json", ".png"},
-              "transition": {".json", ".png", ".wav", ".ogg"}, "soul": {".json"}}
+              "transition": {".json", ".png", ".wav", ".ogg"}, "soul": {".json"}, "parts": {".json", ".png"}}
 SORTS = ("newest", "downloads")
 _HEX64 = re.compile(r"[0-9a-f]{64}")
 _HEX24 = re.compile(r"[0-9a-f]{24}")   # a player ID, as Settings > Copy my player ID gives it
@@ -171,6 +172,8 @@ def check_item(kind, blob, max_bytes=1024 * 1024):
         raise LibraryError("A transition is one .json (and the pictures and sounds it uses).")
     if kind == "soul" and counts.get(".json") != 1:   # (19f.2)
         raise LibraryError("A SOUL is one .json.")
+    if kind == "parts" and (counts.get(".json") != 1 or not counts.get(".png") or "set.json" not in {i.filename for i in infos}):   # (19g.2)
+        raise LibraryError("A pack of vessel parts is a set.json and its pictures.")
     return content_hash(blob)
 
 
@@ -207,7 +210,7 @@ def check_preview(data):
 def _noun(kind):
     return {"look": "a look", "tileset": "a tileset", "stamp": "a stamp", "room": "a room template",
             "voice": "a voice", "portraits": "a portrait set", "pattern": "a bullet pattern",
-            "transition": "a transition", "soul": "a SOUL"}[kind]
+            "transition": "a transition", "soul": "a SOUL", "parts": "a pack of vessel parts"}[kind]
 
 
 def player_id_of(key):

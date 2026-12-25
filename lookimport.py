@@ -678,7 +678,7 @@ def read_look(json_path):
              "poses": [], "forms": [], "frame": tuple(data["frame_size"]), "half": data.get("scale") == 0.5,
              "battle_grid": None, "keep": {k: v for k, v in data.items()
                                            if k in ("hitbox", "origin", "transparent_color", "palette",
-                                                    "vessel")}}   # (19g.1: what a vessel is made of stays with it)
+                                                    "vessel", "parts_by")}}   # (19g.1: what a vessel is made of stays with it; 19g.2: and whose it is)
     if data.get("scale", 1) not in (1, 0.5):
         raise LookImportError(NOT_GRID)
     if isinstance(data.get("normal_name"), str):   # (19f.1.5)

@@ -42,10 +42,13 @@ TAB_GAP = 4
 TAB_SPEED = 14.0                                   # how quickly the strip glides to where it's going
 TAB_NAMES = dict(library.NAMES, mine="Mine", reports="Reports")
 NOUN = {"look": "look", "tileset": "tileset", "stamp": "stamp", "room": "room template", "voice": "voice",
-        "portraits": "portrait set", "pattern": "bullet pattern", "transition": "transition", "soul": "SOUL"}
+        "portraits": "portrait set", "pattern": "bullet pattern", "transition": "transition", "soul": "SOUL",
+        "parts": "pack of vessel parts"}
 
 
 def _titled(kind):
+    if kind not in NOUN or kind == "parts":   # (19g.2; and a kind a newer game shares)
+        return library.NAMES.get(kind, str(kind).title())
     return NOUN[kind] if NOUN[kind].isupper() else NOUN[kind].title()   # (SOUL stays SOUL)
 
 
@@ -372,6 +375,9 @@ class LibraryScreen(EditorParts):
             share["mine"], share["made_by"] = False, share["origin"]["made_by"]
         elif not share["replaces"]:
             share["mine"], share["made_by"] = (True if share["origin"] else None), ""   # (changed: "based on" says whose)
+            whose = libitems.made_by(thing)
+            if whose:   # (19g.2: made with someone's vessel parts)
+                share["mine"], share["made_by"] = False, whose[:library.MAX_MADE_BY]
         share["unchanged"] = False
         if share["origin"] and share["origin"].get("hash"):
             try:

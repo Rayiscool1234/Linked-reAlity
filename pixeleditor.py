@@ -55,6 +55,7 @@ PREVIEW = 140
 THUMB = 50
 SHOWN_THUMBS = 6
 TRACE_ALPHA = 90
+UNDER_ALPHA = 130            # (19g.2) the body beneath a vessel part
 ONION_ALPHA = 80
 CLIPBOARD = [None, (0, 0)]   # what Ctrl+C copied (a Canvas) and where from: kept between frames and openings
 
@@ -113,9 +114,11 @@ class PixelEditor(EditorParts):
 
     def open(self, title, tracks, on_done, ask, current=None, index=0, fps=6, palette=None, kind="look",
              can_add=True, can_delete=True, max_frames=64, note=None, pick_png=None, on_cancel=None,
-             size=None):
+             size=None, under=None, worn=None):
         """tracks: [Track] (every frame the same size). kind: "look", "tile" (the preview
-        repeats the tile; no previous frame) or "face" (18c: one picture, no frames strip).
+        repeats the tile; no previous frame), "face" (18c: one picture, no frames strip) or (19g.2)
+        "part" (of a vessel). under(track name, index): a picture to draw over, faintly beneath, or None.
+        worn(track name, index, canvas): what the preview shows, the drawing put on somebody.
         Returns None, or why it can't open."""
         tracks = [t for t in tracks if isinstance(t, Track)]
         if not tracks:
@@ -139,6 +142,7 @@ class PixelEditor(EditorParts):
         self.tool = "pencil"
         self.mirror = None
         self.onion = kind == "look"
+        self.under, self.under_on, self.worn = under, True, worn
         self.grid = True
         self.trace, self.trace_on = None, True
         self.undo_steps, self.redo_steps = [], []
@@ -800,6 +804,8 @@ class PixelEditor(EditorParts):
             self.mirror = P.MIRRORS[(P.MIRRORS.index(self.mirror) + 1) % len(P.MIRRORS)]
         elif letter == "o" and self.kind == "look":
             self.onion = not self.onion
+        elif letter == "o" and self.under is not None:
+            self.under_on = not self.under_on
         elif letter == "h":
             self.flip(True)
         elif letter == "v":
@@ -951,6 +957,10 @@ class PixelEditor(EditorParts):
             surface.blit(check, shown.topleft, (0, 0, shown.width, shown.height))
         if self.trace is not None and self.trace_on:
             self._blit_zoomed(surface, self.trace[0], TRACE_ALPHA)
+        if self.under is not None and self.under_on:   # (19g.2)
+            beneath = self.under(self.track.name, self.index)
+            if beneath is not None:
+                self._blit_zoomed(surface, beneath, UNDER_ALPHA)
         if self.onion and self.kind == "look" and self.index > 0:
             self._blit_zoomed(surface, self._surface_of(self.track.frames[self.index - 1].canvas), ONION_ALPHA)
         self._blit_zoomed(surface, self._surface_of(self._shown_canvas()))
@@ -991,7 +1001,8 @@ class PixelEditor(EditorParts):
         x = 1272
         for label, action, help, enabled in (
                 ("Done", self.done, "Keep the drawing (Ctrl+S or Enter). " + {
-                    "look": "It's saved when you save the look.", "face": "The face is saved now."}.get(
+                    "look": "It's saved when you save the look.", "face": "The face is saved now.",
+                    "part": "The part is saved now."}.get(
                     self.kind, "The tileset's picture is saved now."),
                  True),
                 ("Cancel", self.cancel, "Leave without keeping the drawing (Escape).", True),
@@ -1018,6 +1029,11 @@ class PixelEditor(EditorParts):
                          lambda: setattr(self, "onion", not self.onion),
                          "Show the frame before this one faintly underneath (O), to line them up.",
                          active=self.onion, font=self.tiny)
+            y += 32
+        if self.under is not None:   # (19g.2)
+            self._button(surface, (x, y, 164, 30), "Body: " + ("on" if self.under_on else "off"),
+                         lambda: setattr(self, "under_on", not self.under_on),
+                         "Show the body faintly beneath (O). It isn't part of the drawing.", active=self.under_on, font=self.tiny)
             y += 32
         self._button(surface, (x, y, 164, 30), "Grid: " + ("on" if self.grid else "off"),
                      lambda: setattr(self, "grid", not self.grid), "Lines between the pixels (when zoomed in).",
@@ -1246,10 +1262,13 @@ class PixelEditor(EditorParts):
                 i = int(self.time * self.fps) % len(frames)
                 canvas = self._shown_canvas() if i == self.index else frames[i].canvas
                 scale = max(1, min(PREVIEW // canvas.w, PREVIEW // canvas.h))
-                image = pygame.transform.scale(self._surface_of(canvas), (canvas.w * scale, canvas.h * scale))
+                picture = self.worn(self.track.name, i, canvas) if self.worn is not None else None   # (19g.2)
+                image = pygame.transform.scale(picture or self._surface_of(canvas), (canvas.w * scale, canvas.h * scale))
                 surface.blit(image, (rect.centerx - image.get_width() // 2, rect.centery - image.get_height() // 2))
                 words = f"Playing at {self.fps:g} frames a second" + (f" ({self.track.label.lower()})"
                                                                       if len(self.tracks) > 1 else "") + "."
+            if self.worn is not None and self.kind == "part":   # (19g.2)
+                words = "On the body, in its colours" + (f" ({self.track.label.lower()})." if len(self.tracks) > 1 else ".")
         else:
             words = ""
         self._text(surface, "Preview", (rect.right + 12, rect.y), WHITE)

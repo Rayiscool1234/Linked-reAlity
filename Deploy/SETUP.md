@@ -238,6 +238,12 @@ sudo systemctl restart linked-reality-master linked-reality-relay
 Hosts need this version for worlds over 10 MB, since the host's game is what said no. Who
 joins can have an older one.
 
+### Updating to 19g.2
+
+The master needs the new `library.py` (the library takes packs of vessel parts now):
+`bash ~/linked-reality/Deploy/update.sh` copies it and restarts the master. Until then,
+sharing a pack says the library doesn't take that kind of thing; everything else works.
+
 ## Optional: a world that's always online
 
 A world server can run on the VM too, with no window. It needs the whole game folder and

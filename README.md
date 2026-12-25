@@ -37,6 +37,7 @@ from other people are safe to play.
 | 🗺️ **Worlds** | Rooms made in the game or in [Tiled](https://www.mapeditor.org/), warps, NPCs, triggers, music, and scripts with dialogue, choices, flags, items and stats |
 | 🖌️ **Map maker** | Make rooms without Tiled (**Create > Maps**): open a map (one of your worlds), **New room** with a name and a size (empty, or a copy of any room), then paint it on the room editor's **Tiles** tab: layers (one can block the way or be drawn over the player), a tileset palette, Pencil, Rectangle, Fill, Eraser and Pick up (right-click), **Solid** for invisible walls (shown in red), always-solid tiles like water, and dragging an edge to change the room's size. Add tilesets from a picture or another map, keep areas of tiles as **stamps** for any map, and share stamps, tilesets and rooms as `.zip` files. Rooms stay Tiled files, so they open in both |
 | 🧩 **Vessel maker** | A character put together from parts: seven races, hair, clothes, tails and extras, any colour for each, with walking and nine poses. The first one is made step by step, in the dark, with a voice that asks; after that it's one screen. A vessel can have a Light World and a Dark World outfit, and rooms change it as you walk in (19g.1) |
+| ✂️ **Vessel parts** | Make hair, clothes, tails, hats and whole races of your own for the vessel maker, or a set with a body of its own. Draw a part three times, from the front, the side and the back, and the game puts it in every pose. In the game, or on a sheet in any art program; packs are shared as a file or in the library (19g.2) |
 | ✏️ **Sprite maker** | Draw looks and tiles pixel by pixel in the game: **Draw** in the Look gallery (a look from nothing) or in the look importer (every facing of what's picked, battle poses too), and **Draw** by a tile in the map maker (or **Add tileset > Draw one**). Pencil, eraser, fill, line, rectangle, colour picker, select and move, mirror drawing, the last frame shown faintly, a picture to trace, frames to copy, zoom, undo, and the animation playing as you draw; pens of any size, square or round, with up to 8 saved; a palette saved with each look or tileset |
 | 🧍 **Characters** | Your own characters with looks, voices, portraits and a bio; progress is saved per character and per world; export a character as a `.zip` to share it. Your looks, voices and portrait sets have a place of their own in **Create** too (18c) |
 | 📚 **Library** | Share looks, tilesets, stamps, room templates, voices, portrait sets, bullet patterns, transitions and SOULs with everyone on your master server, and get what others shared (**Create > Library**, or **Library** in the Look gallery, the voice list and a room's Tiles tab): search, newest or most downloaded, previews, Update when there's a newer version, credit to whoever made it, reports, and tools for the server's owner (18c) |
@@ -286,6 +287,7 @@ Every format is explained at the top of the file that reads it:
 | Areas, travel doors, and which battles a room has | [`areas.py`](areas.py), [`travelmenu.py`](travelmenu.py) |
 | Games at signs | [`games.py`](games.py), [`gamesplay.py`](gamesplay.py), [`contest.py`](contest.py) |
 | Vessels: the parts, a vessel as a look, the maker, and the first time | [`vesselset.py`](vesselset.py), [`vessels.py`](vessels.py), [`vesselmaker.py`](vesselmaker.py), [`vesselsteps.py`](vesselsteps.py) |
+| Vessel parts: packs, following the body, sheets and colours, the list, and the editor | [`vesselpacks.py`](vesselpacks.py), [`vesselrig.py`](vesselrig.py), [`vesseldraw.py`](vesseldraw.py), [`partsmenu.py`](partsmenu.py), [`partseditor.py`](partseditor.py) |
 | The world's characters players act as | [`people.py`](people.py) |
 | The "newer version" line on the title screen | [`updatenotice.py`](updatenotice.py) |
 | Scripts, conditions and actions | [`events.py`](events.py), [`gamestate.py`](gamestate.py) |
@@ -399,6 +401,49 @@ pick by hand (the **E** menu, `/form`) stays until you change worlds. In Tiled i
 A vessel is an ordinary look in `UserData/sprites/`, so sharing, exporting and playing with older
 versions work as always. What it's made of is kept in its `.json`. The parts are grey pictures in
 [`Assets/Vessels/starter`](Assets/Vessels/starter); [`vesselset.py`](vesselset.py) says how they work.
+
+### Vessel parts of your own (19g.2)
+
+**Create > Vessel parts** has your packs of parts. **New** asks which kind:
+
+- **Parts** go on the game's body: races (a face, and ears or horns), hair, tops, bottoms, tails and extras.
+- **A whole set** has a body of its own, and everything in it is drawn for that body. In the vessel
+  maker it's under the game's races, on the **Race** tab.
+
+The editor is the vessel maker's screen, with the pack's parts in the tabs. **New** starts from
+nothing, and **Start from the game's** copies one of the game's own to change. Everything is saved
+as you go.
+
+**Drawing a part.** **Draw** opens the sprite maker over the body: from the front, the left and the
+back. That's all it needs: the game puts it in all 25 poses and directions. Sleeves go with the arms,
+hair and hats with the head, trousers with the legs. For an extra, **Goes** says where it belongs (on
+the head, the face, the body, the back...), and for a bottom, **Moves** makes it hang like a skirt.
+**Draw this pose** draws the pose on the left by hand, starting from what the game made of it, and
+**Automatic** goes back. Leave the top 6 rows empty if you can: a cheer jumps that high, and what
+goes over the edge isn't shown.
+
+**In an art program.** **Save a sheet** makes a `.png` with a place for each kind of part and the body
+faintly in it. Draw over the body, pixel for pixel (the picture may be 2, 3... times bigger), save it as a
+`.png`, and **Read a sheet** or drop it on the window. A sheet you read again changes the parts it
+made. Dropped on the list or the title screen, it's a new pack.
+
+**Colours.** Draw in the colours you like. The game finds up to four in a part, each with its shades,
+and those can be picked in the vessel maker; dark outlines and anything else stay as they are. **Keep as
+drawn** turns that off for a part, **Find its colours** does it again. In the sprite maker, the
+palette starts with those four and their shades.
+
+**A whole set** needs its body first: standing and two steps, three ways, nine pictures. Tops and
+bottoms have the same nine, the rest three. The other poses are up to you (**Draw this pose** on the
+body): poses a set doesn't have, its vessels go without.
+
+**Sharing.** **Export** makes a `.zip`, **Import** or dropping one brings it in, and the library has
+**Vessel parts** (the master server needs 19g.2 for that, see [`Deploy/SETUP.md`](Deploy/SETUP.md)). A pack keeps its
+maker's name, and a look made with someone's parts credits them when it's shared. Everyone sees a
+vessel made with a pack, also in older versions; only changing its parts needs the pack. A newer
+version of a pack asks before it takes the old one's place.
+
+Packs are folders in `UserData/vessels/`; [`vesselpacks.py`](vesselpacks.py) says what's in them, and
+[`vesselrig.py`](vesselrig.py) how a part follows the body.
 
 ### Faces in a look, and looks from your worlds (19f.1.5)
 
@@ -891,7 +936,7 @@ Releases page, and says so on the title screen with a button that opens it. Noth
 - [x] Your own SOUL ability: the SOUL builder, Create > SOULs, and SOULs in the library (19f.2)
 - [x] The RP update: travel doors, games at signs, characters who step aside, battles per room, credit in the library, and a "newer version" line (19f.3)
 - [x] The vessel maker: characters from parts, two outfits, and rooms that are in the Light World or the Dark World (19g.1)
-- [ ] Vessel parts of your own: drawn on a sheet or in the game, and shared (19g.2)
+- [x] Vessel parts of your own: drawn on a sheet or in the game, and shared (19g.2)
 - [ ] Parties: player parties, following, and companions (20)
 
 ## ✦ Credits

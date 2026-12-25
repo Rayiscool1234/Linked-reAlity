@@ -12,7 +12,7 @@ again as someone else's and a changed one says whose it's based on.
 
 A thing's ref: a look's .json path; a tileset (world key, tileset key); a stamp's folder;
 a room (world key, room id); a voice's file; a portrait set's folder; a pattern or (19c) a
-transition (place key, id); (19f.2) a SOUL's id.
+transition (place key, id); (19f.2) a SOUL's id; (19g.2) a pack of vessel parts' folder.
 """
 import io
 import json
@@ -108,6 +108,9 @@ def things(kind):
         import soullib
         out = [Thing("soul", one.id, one.name) for one in soullib.list_souls()
                if not one.problem and 0 < builtabilities.cost(one.ability)]
+    elif kind == "parts":   # (19g.2) packs of vessel parts with something in them
+        import vesselpacks
+        out = [Thing("parts", one.folder, one.name) for one in vesselpacks.list_packs() if one.usable]
     elif kind == "transition":   # (19c) your worlds' own (the game's are everyone's already)
         import transitionlib
         for place in transitionlib.writable_places():
@@ -190,6 +193,12 @@ def export_bytes(thing):
             try:
                 return soullib.export_bytes(soullib.load_soul(ref))
             except soullib.SoulError as err:
+                raise library.LibraryError(str(err)) from None
+        elif kind == "parts":   # (19g.2)
+            import vesselpacks
+            try:
+                return vesselpacks.export_bytes(vesselpacks.load_pack(Path(ref).name))
+            except vesselpacks.PackError as err:
                 raise library.LibraryError(str(err)) from None
         elif kind == "transition":   # (19c) its .json, the pictures it uses and the world's sounds it plays
             import transitionlib
@@ -289,6 +298,51 @@ def soul_words(thing):
     return f"{builtabilities.cost(ability)}% TP. {builtabilities.facts(ability)}"
 
 
+def made_by(thing):
+    """(19g.2) Whose work something says it is, when it isn't yours: a pack of someone else's vessel parts, or a
+    look made with them ("" when it doesn't say)."""
+    try:
+        if thing.kind == "parts":
+            import vesselpacks
+            one = vesselpacks.load_pack(Path(thing.ref).name)
+            return one.credit if one.theirs else ""
+        if thing.kind == "look":
+            names = json.loads(Path(thing.ref).read_bytes()).get("parts_by")
+            return ", ".join(str(n) for n in names if isinstance(n, str))[:library.MAX_MADE_BY] if isinstance(names, list) else ""
+    except Exception:   # (it only fills in a box you can change)
+        pass
+    return ""
+
+
+def _parts_picture(one):
+    """(19g.2) A pack: up to four of its parts, worn."""
+    import vesselpacks
+    import vessels
+    parts = vesselpacks.beside(one)
+    shown = [(c, f"{one.id}/{p['id']}") for c in ("hair", "top", "extra", "bottom", "tail") for p in one.of(c)]
+    shown = [("race", f"{one.id}/{r['id']}") for r in one.races] + shown
+    if one.kind == "set":
+        shown = shown or [("race", parts.start["race"])]
+    picks = shown[:4]
+    strip = pygame.Surface((26 * len(picks) + 4, 48), pygame.SRCALPHA)
+    for i, (category, part_id) in enumerate(picks):
+        vessel = {"set": parts.id, "race": parts.start["race"], "outfits": [{**parts.start, "colors": {}}]}
+        outfit = vessel["outfits"][0]
+        if category == "race":
+            vessel["race"], outfit["colors"] = part_id, dict(vessels.tones(parts, part_id)[0])
+            outfit["tail"], outfit["hair"] = parts.race(part_id).get("tail"), None
+        elif category == "extra":
+            outfit["extras"] = [part_id]
+        else:
+            outfit[category] = part_id
+        if category != "race":
+            outfit["colors"] = dict(parts.parts[category][part_id].start)
+        vessel = vessels.clean(vessel, parts)
+        strip.blit(parts.frame(vessel["race"], vessel["outfits"][0], parts.row("idle", "left" if category == "tail" else "down")),
+                   (i * 26 - 5, -6))
+    return strip
+
+
 def _heart(colour, cell=12):
     """(19f.2) A SOUL's picture: its heart, in its colour."""
     from textbox import HEART
@@ -306,6 +360,9 @@ def _preview_surface(thing):
     if kind == "soul":   # (19f.2)
         import soullib
         return _heart(soullib.load_soul(ref).colour)
+    if kind == "parts":   # (19g.2)
+        import vesselpacks
+        return _parts_picture(vesselpacks.load_pack(Path(ref).name))
     if kind == "transition":   # (19c)
         import transitions
         place, entry = _transition(ref)
