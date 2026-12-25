@@ -547,8 +547,8 @@ class BattleEditor(FormEditor):
                                         "Add a PNG to the world's backgrounds/ and use it here. (You can also drag a "
                                         "PNG onto the window.)", not self.place.read_only)]))
         rows.append(self._toggle_row("Can run away", ("flee",), "Off: SPARE has no Flee in this battle.", default=True))
-        for key, label, moment, tip in (
-                ("start_transition", "Starts with", "battle_start", "How the screen changes as it starts (19b): the party "
+        for key, label, moment, tip in (   # (19b)
+                ("start_transition", "Starts with", "battle_start", "How the screen changes as it starts: the party "
                                                                     "jumping in, the heart flashing, or any transition."),
                 ("end_transition", "Ends with", "battle_end", "How the screen changes back to the room when it's over.")):
             world = self.world.transition_default(moment) if self.world is not None else DEFAULT_TRANSITIONS[moment]

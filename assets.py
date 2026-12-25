@@ -280,7 +280,7 @@ def parse_rule(raw, where="characters"):
     if raw is None:
         return ANYTHING_GOES, []
     if not isinstance(raw, dict):
-        return ANYTHING_GOES, [f"{where}: must be an object (see assets.py)"]
+        return ANYTHING_GOES, [f"{where}: must be an object"]   # (what it can hold: the top of this file)
     problems = [f"{where}: unknown setting \"{key}\"" for key in raw if key not in RULE_KEYS]
     values = {}
     for kind in ("looks", "voices"):

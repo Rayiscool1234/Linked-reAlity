@@ -55,7 +55,7 @@ def where():
     """(folder, what it is in words)."""
     kind = paths.DATA_KIND
     words = {"shared": "Every version of the game on this computer uses it.",
-             "beside": "Kept beside this copy of the game (UserData), as before 18a fix 1. Only this copy uses it.",
+             "beside": "Kept beside this copy of the game (UserData). Only this copy uses it.",   # (as before 18a fix 1)
              "test": "A test copy: its own UserData.",
              "chosen": "The folder LINKED_REALITY_DATA names."}[kind]
     return paths.USER_DIR, words

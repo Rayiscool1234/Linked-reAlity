@@ -891,8 +891,8 @@ class TransitionEditor(FormEditor):
             ("+ Picture", lambda: self.add_layer("picture"), "One of the world's transition pictures.", not full),
             ("+ Screen", lambda: self.add_layer("screen"), "The screen it started on: slide, zoom, spin, fade or "
              "pixelate it.", not full),
-            ("+ Effect", lambda: self.add_layer("effect"), "(19d) One of the game's effects: sparkles, a dust puff or "
-             "smoke, from its first key.", not full)]))
+            ("+ Effect", lambda: self.add_layer("effect"), "One of the game's effects: sparkles, a dust puff or "
+             "smoke, from its first key.", not full)]))   # (19d)
         rows.append(self._buttons_row([
             ("+ Party", lambda: self.add_layer("party"), "(Battles) everyone on your side, from where they stand "
              "to their battle spots.", not full),

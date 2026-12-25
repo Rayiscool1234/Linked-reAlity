@@ -133,7 +133,7 @@ NUMBERS = {
              "A bullet's radius in pixels. Bullets hit a little inside what's drawn, so near misses feel fair."),
     "strength": ("Strength", 0.3, 4, 0.1, False, None, False,
                  "How strong the enemy is: faster bullets, more often. 1 is normal; changing it starts again."),
-    "width": ("Length", 20, 300, 5, False, None, False, "How long the platform is, in pixels (19a)."),
+    "width": ("Length", 20, 300, 5, False, None, False, "How long the platform is, in pixels."),   # (19a)
     "on_from": ("On from", 0, 20, SNAP_TIME, False, "never", False,
                 "When the yellow platform comes on (switches turn it on and off too). 'never': only switches do."),
     "on_until": ("On until", 0, 20, SNAP_TIME, False, "the end", False, "When the yellow platform goes off again."),
@@ -162,9 +162,9 @@ CHOICES = {
     "image": ("Image", "A picture from the world's bullets/ folder, drawn twice its size. It still hits as a "
                        "circle of its size."),
     "target": ("Hits", "Who a hit hurts: one member of the party at random, or everyone standing."),
-    "state": ("SOUL", "The SOUL's state for the whole attack (19a). Red is free; blue falls and jumps; green turns a "
+    "state": ("SOUL", "The SOUL's state for the whole attack. Red is free; blue falls and jumps; green turns a "
                       "shield; yellow shoots (Z); magenta moves along lines; orange can't stop; cyan hops. The "
-                      "outline shows it."),
+                      "outline shows it."),   # (19a)
     "direction": ("Pulls", "Which way: blue's gravity pulls, magenta's lines run (across for down and up), and "
                            "yellow shoots (away from it)."),
     "makes": ("Makes", "What this spawner makes: bullets, platforms (to stand on in the blue state) or switches "
@@ -1999,7 +1999,7 @@ class PatternEditor(EditorParts):
         picked_row = self.fx is not None
         self._text(surface, "Effects", (LABELS.left + 10, FX_TOP + 3), YELLOW if picked_row else GREY, font=self.tiny)
         self.hot.append(Hot((LABELS.left, FX_TOP, LABELS.width, FX_H), None,
-                            "Shakes, flashes and effects at set times (19d). Click the row to add one."))
+                            "Shakes, flashes and effects at set times. Click the row to add one."))   # (19d)
         cy = FX_TOP + FX_H // 2
         for i, fx in enumerate(self.model.get("effects") or []):
             x = round(self._fx_x(fx))

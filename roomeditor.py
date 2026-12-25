@@ -83,7 +83,7 @@ TABS = ("Thing", "Talk", "Room", "Tiles")
 TAB_HELP = {"Thing": "What you picked in the room: where it is, how it looks, what it does.",
             "Talk": "What it says when you talk to it (or step on it): pages, choices and what they do.",
             "Room": "The room's music, what happens when you come in, and everything in it.",
-            "Tiles": "Paint the room itself: its tiles, layers and walls, and its size (18a)."}
+            "Tiles": "Paint the room itself: its tiles, layers and walls, and its size."}   # (18a)
 LABEL_W = 150
 ROW = 36
 ZOOMS = (1, 2, 3, 4)
@@ -1315,7 +1315,7 @@ class RoomEditor(TilesTab, FormEditor):
                                          [(a, "Never" if a is None else f"After {a} min" if a < 60 else f"After {a // 60} h")
                                           for a in AGAIN],
                                          "Once opened, it's empty for that character: for good, or until some "
-                                         "minutes have passed (16c.5)."))
+                                         "minutes have passed."))   # (16c.5)
             rows.append(self._note("Each character can open it once" + (", then again when it refills."
                                                                         if thing.get("refill") else ".")))
         elif kind == "door":
@@ -1802,8 +1802,8 @@ class RoomEditor(TilesTab, FormEditor):
         if len(doing) < lib.MAX_EFFECTS and self.staff:
             add.append(("Add an effect", lambda: self._add(path + ("effects",), {"do": "set", "flag": "flag"}, lib.MAX_EFFECTS),
                         "Something that happens after the page is read, in turn: a flag, an item, money, healing, "
-                        "a battle, going to a room, or (19e) a cutscene: someone walking, the camera, a fade, a "
-                        f"flash, a shake, a transition, sparkles, a wait (up to {lib.MAX_EFFECTS}).",
+                        "a battle, going to a room, or a cutscene: someone walking, the camera, a fade, a "
+                        f"flash, a shake, a transition, sparkles, a wait (up to {lib.MAX_EFFECTS}).",   # (19e)
                         not self.place.read_only))
         if add:
             rows.append(self._buttons_row(add))

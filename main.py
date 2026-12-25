@@ -752,9 +752,8 @@ def begin_world(world_id, character, online=None):
         return
     for problem in problems:
         print(f"[world] {problem}")
-    if problems:
-        toast.show(f"{world.info.name} loaded with {len(problems)} problem(s); "
-                   "details are in the console", ERROR_COLOR)
+    if problems:   # (the first one; all of them are in the console, which a built game doesn't have)
+        toast.show(f"{world.info.name} loaded with {len(problems)} problem(s): {problems[0]}", ERROR_COLOR)
     elif note:
         toast.show(note, ERROR_COLOR)
     elif stand_in_note:
@@ -2054,7 +2053,7 @@ def edit_host_rules():
     rules, problems = load_rules(path, world)
     for problem in problems:
         print(f"[rules] {problem}")
-    note = (f"rules.json has {len(problems)} problem(s), left out (details in the console)."
+    note = (f"rules.json has {len(problems)} problem(s), left out: {problems[0]}"
             if problems else f"The rules for hosting {world.info.name}.")
 
     def save(new_rules):
@@ -2123,7 +2122,7 @@ def refresh_characters(select_id=None, note=None):
     character_list.set_items(rows, index)
     start_tab(pick_tabs, bool(characters))   # (19.5)
     if problems and note is None:
-        note = (f"{len(problems)} character file(s) couldn't be read; see the console.", ERROR_COLOR)
+        note = (f"{len(problems)} character file(s) left out: {problems[0]}", ERROR_COLOR)
     show_character(note=note)
 
 

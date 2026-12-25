@@ -1209,7 +1209,7 @@ class TilesTab(FormEditor):
             bx = self._small_button(surface, bx, y + 4, "Import", lambda: self._import_zip("stamp"),
                                     "A stamp's .zip (made with Export). You can drop one on the window too.")
             self._small_button(surface, bx, y + 4, "Library", self._open_shared,
-                               "Stamps and tilesets other players shared (18c: through your master server).")
+                               "Stamps and tilesets other players shared.")
             return
         bx = self._small_button(surface, x, y + 4, "Add tileset", self._add_tileset,
                                 "Add a tileset to the map: a picture cut into tiles, or a copy of another map's.", can)
@@ -1219,8 +1219,7 @@ class TilesTab(FormEditor):
                                 "Make a .zip of this tileset and its picture (in UserData/exports) to share.",
                                 self.doc.tileset(self.palette_key) is not None)
         self._small_button(surface, bx, y + 4, "Library", self._open_shared,
-                           "Tilesets and stamps other players shared (through your master server); Get puts them "
-                           "in this map.", can)
+                           "Tilesets and stamps other players shared. Get puts them in this map.", can)
 
     def _open_shared(self):
         """(18c) The library, for tilesets and stamps (main.py sets on_library)."""
