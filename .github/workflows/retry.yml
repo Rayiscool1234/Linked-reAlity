@@ -1,0 +1,90 @@
+# Tries Build the game again by itself when GitHub had no computer free for it (mostly the
+# Macs with an Apple chip: after about 15 minutes GitHub gives up on that one). Nothing to
+# click: it wakes up whenever Build the game fails, and does the same as Re-run jobs >
+# Re-run failed jobs on that run's page. The zips that were made are kept, and a tick at
+# "Put them on the Releases page too" still counts.
+# It only does that for a computer that never came. When the build itself goes wrong, or you
+# cancel it, it leaves it alone. It stops after 8 tries, some hours later, and fails then, so
+# you hear about it. Free, as the repo is public.
+name: Try the build again
+
+on:
+  workflow_run:
+    workflows: ["Build the game"]
+    types: [completed]
+
+permissions:
+  actions: write   # (to look at the run and start it again; nothing else)
+
+concurrency:
+  group: retry-${{ github.event.workflow_run.id }}   # (one at a time for each build)
+
+jobs:
+  retry:
+    name: Wait and try again
+    if: ${{ github.event.workflow_run.conclusion == 'failure' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    steps:
+      - name: Try again until every computer has come
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN: ${{ github.event.workflow_run.id }}
+        run: |
+          tries=8
+          waits=(1 5 10 20 30 30 30)   # minutes before the 2nd try, the 3rd...
+          say() { echo "$1"; echo "$1" >> "$GITHUB_STEP_SUMMARY"; }
+          # How the run is doing: status, conclusion and attempt (asked again when GitHub doesn't answer)
+          look() {
+            until read -r status conclusion attempt < <(gh api "repos/$GH_REPO/actions/runs/$RUN" \
+                --jq '[.status, (.conclusion // "none"), .run_attempt] | @tsv') && [ -n "$attempt" ]; do
+              sleep 30
+            done
+          }
+          # The parts no computer came for: they ended without one, and without doing a single step
+          never_started() {
+            gh api "repos/$GH_REPO/actions/runs/$RUN/jobs?filter=latest&per_page=100" --jq '[.jobs[]
+              | select((.conclusion == "failure" or .conclusion == "cancelled")
+                       and (.runner_id // 0) == 0 and ((.steps // []) | length) == 0) | .name] | join(", ")'
+          }
+          while true; do
+            look
+            while [ "$status" != completed ]; do sleep 30; look; done
+            if [ "$conclusion" = success ]; then
+              say "Try $attempt worked: the build is done."
+              exit 0
+            elif [ "$conclusion" != failure ]; then
+              say "Try $attempt ended as \"$conclusion\", so I stopped."
+              exit 0
+            fi
+            until missing=$(never_started); do sleep 30; done
+            if [ -z "$missing" ]; then
+              say "Try $attempt failed while building, not because a computer was missing. Trying again won't help: look at that run."
+              exit 0
+            fi
+            if [ "$attempt" -ge "$tries" ]; then
+              say "No computer came for $missing in $attempt tries. GitHub may be too busy: run Build the game again later."
+              exit 1
+            fi
+            wait=${waits[attempt - 1]}
+            say "Try $attempt: no computer came for $missing. Trying again in $wait min."
+            sleep "${wait}m"
+            before=$attempt
+            look
+            if [ "$status" != completed ] || [ "$attempt" != "$before" ]; then
+              continue   # (somebody started it again by hand)
+            fi
+            for ask in 1 2 3 4 5; do
+              if gh run rerun "$RUN" --failed; then break; fi
+              sleep 60
+              look
+              if [ "$attempt" -gt "$before" ]; then break; fi   # (it had started after all)
+              if [ "$ask" = 5 ]; then
+                say "GitHub wouldn't start the build again. On that run's page: Re-run jobs > Re-run failed jobs."
+                exit 1
+              fi
+            done
+            until [ "$attempt" -gt "$before" ]; do sleep 10; look; done
+          done

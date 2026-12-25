@@ -151,6 +151,11 @@ still there to download, and nothing goes on the Releases page). It runs the sam
 `release/build_release.py` on each (`.github/workflows/main.yml`), and it's free while the
 repo is public. Try a new one (or have someone try it) before sharing it.
 
+Sometimes GitHub has no computer free for one of them (mostly the Mac with an Apple chip), and
+the run fails after 15 minutes. **Try the build again** (`.github/workflows/retry.yml`) sees that
+and starts the missing ones again by itself, up to 8 tries in all, so there's nothing to click.
+A build that fails for any other reason is left alone.
+
 ## ✦ Controls
 
 | Key | In the world | In a battle |
