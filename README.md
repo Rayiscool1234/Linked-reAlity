@@ -61,7 +61,7 @@ from other people are safe to play.
 | 🤝 **Trades** | On a server, press **Z** on someone and pick **Trade** (or type **/trade** and their name): both put items and money on the table, both confirm, and the server swaps them, checked by both games. **Settings > Chat** says who may ask you; the rules say who may trade |
 | 🌐 **Multiplayer** | Host or join on your network or online: join codes, a public game list, a relay when routers get in the way; a warning before you join a server on another version of the game |
 | 📥 **World downloads** | Join a server whose world you don't have and the game offers to download it (after a small change, only what changed). Downloaded worlds are kept apart from your own, checked before they're used, and listed in **Worlds**; hosts can turn sharing off in the rules |
-| 📦 **Sharing by hand** | One **Import** for everything (**Create > Import**, or drop the file on the window): worlds, characters, patterns, enemies, battles, shops and transitions are told apart by what's inside, and you're asked which of your worlds it goes into. Export a whole world as one `.zip`, or a shop with its items. **Worlds > Duplicate** makes any world (built-in or downloaded too) into one of your own to change |
+| 📦 **Sharing by hand** | One **Import** for everything (**Create > Library > Import**, or drop the file on the window): worlds, characters, patterns, enemies, battles, shops and transitions are told apart by what's inside, and you're asked which of your worlds it goes into. Export a whole world as one `.zip`, or a shop with its items. **Worlds > Duplicate** makes any world (built-in or downloaded too) into one of your own to change |
 | 💬 **Chat** | In-character speech bubbles and text boxes, OOC, `/me`, whispers, private messages and dice rolls |
 | 🛡️ **Servers** | Rules players agree to, limits on looks, items, stats and battles, staff roles, reports, mutes, kicks and bans. When players act as the world's own characters, those can hide, or step aside while their player is online (19f.3) |
 
@@ -158,18 +158,26 @@ A build that fails for any other reason is left alone.
 
 ## ✦ Controls
 
-| Key | In the world | In a battle |
-|---|---|---|
-| **Arrow keys** / **WASD** | Walk | Pick a command; move your heart |
-| **Z** / **Enter** | Talk, confirm; on a server, trade with, shop with or challenge another player | Confirm, hit the timing bar |
-| **X** / **Shift** | Hold to run, skip text | Go back |
-| **T** | Chat (**/** starts a command) | Chat |
-| **L** | Chat log | Chat log |
-| **C** | Character menu | |
-| **E** | Poses and forms (17c) | |
-| **Q** | Hide and seek: look like an object, or like yourself again (19f.3) | |
-| **F** | On a server: edit, move, remove or report the placed thing in front of you | |
-| **Esc** | Pause | Pause |
+| Key | Controller | In the world | In a battle | In menus (19.5) |
+|---|---|---|---|---|
+| **Arrow keys** / **WASD** | Left stick, D-pad | Walk | Pick a command; move your heart | Move the heart; pick a row; change a slider or a < choice > |
+| **Z** / **Enter** | A | Talk, confirm; on a server, trade with, shop with or challenge another player | Confirm, hit the timing bar | Press what the heart is on |
+| **X** / **Shift** | B / X | Hold to run, skip text | Go back | X: go back |
+| **Page Up** / **Page Down** | Shoulder buttons | | | The category beside this one |
+| **T** | | Chat (**/** starts a command) | Chat | |
+| **L** | | Chat log | Chat log | |
+| **C** | Y | Character menu | | |
+| **E** | Back | Poses and forms (17c) | | |
+| **Q** | | Hide and seek: look like an object, or like yourself again (19f.3) | | |
+| **F** | | On a server: edit, move, remove or report the placed thing in front of you | | |
+| **Esc** | Start | Pause | Pause | Go back |
+
+**Menus** (19.5) are sorted into categories, one shown at a time. Lists all have the same ones, in the
+same order: **This look** (or enemy, world...: what to do with the one you picked), **New**, **Share** and
+**Files**; what you use most (**Play**, **Choose**, **Back**) is always at the bottom. The mouse works
+everywhere, and so do keys and a controller: a heart shows where you are once you use them, and moving the
+mouse takes over again. On a box, **Z** starts typing and **Up** or **Down** leaves it. A question starts on
+the answer that does nothing. The editors and the library still need a mouse, and typing needs a keyboard.
 
 Typing anywhere (names, bios, chat, the editors): hold **Backspace** to keep deleting.
 In names, bios and chat, **Ctrl+Backspace** deletes a whole word. **Ctrl+V** pastes, **Ctrl+C**
@@ -214,7 +222,7 @@ can choose to be on the public list.
 **Join** from the title screen: pick a game on your network, type a join code, or type an
 address like `192.168.1.20:7777`.
 
-The game finds the master server by itself: **Settings > Master server** is on **Automatic**,
+The game finds the master server by itself: **Settings > Online > Master server** is on **Automatic**,
 so there's nothing to type (19e fix 2). When it starts, it reads the address from
 [`master.txt`](master.txt) here on GitHub, and it remembers the last one for when it can't.
 **My own** uses the address you type instead, and **Off** uses none (then nothing is looked
@@ -238,12 +246,12 @@ python server.py --world sandbox --name "My server" --data server_data
 | `--master <address>` | A master server, to get a join code (`auto`: the one the game finds by itself) |
 | `--listed` | Appear on the master's public list |
 | `--upnp` | Ask the router to open the port |
-| `--owner <player id>` | Who owns it (**Settings > Copy my player ID**) |
+| `--owner <player id>` | Who owns it (**Settings > Online > Copy my player ID**) |
 | `--no-lan` | Don't show up on the local network |
 
 A server keeps what was placed on it live in `live/` in its data folder, in the same
 format as a world's `placed/` folder, so it can be copied into the world by hand. When you
-host from the game, **Create > Maps > (your world) > From your server** copies it into your world.
+host from the game, **Create > Maps > (your world) > New > From the server** copies it into your world.
 
 The master server and relay (join codes, the public list, connections through strict
 routers, and the library) are set up as described in [`Deploy/SETUP.md`](Deploy/SETUP.md).
@@ -325,7 +333,7 @@ The `sandbox` world in `Worlds/` is a small working example of all of it.
 
 ### Your own look
 
-In the character editor, press **Look**, then **Import** (or drag a `.png`, a `.zip` of
+In the character editor, press **Look > Look**, then **New > Import** (or drag a `.png`, a `.zip` of
 pictures or a folder of pictures onto the window). Set the frame size, then click the
 frames for walking down, left, right and up. Standing still uses the first walking
 frame unless you pick others; right is optional (it's left, mirrored), and so is sitting.
@@ -374,12 +382,12 @@ frame unless you pick others; right is optional (it's left, mirrored), and so is
   attack bar). Each is optional: without one you just stand. Separate battle pictures
   stand at the bottom left of their frames, so ones of different widths line up.
 
-The look is saved in `UserData/sprites/`. **Make Own** copies it into the character, so it
+The look is saved in `UserData/sprites/`. **Make own** copies it into the character, so it
 travels with them to servers.
 
 ### The vessel maker (19g.1)
 
-**New** in the character picker asks: make a vessel, or pick a look you have. A new character's
+**New > Make one** in the character picker asks: make a vessel, or pick a look you have. A new character's
 vessel is made step by step: a voice in the dark asks for its race, colours, hair, clothes, tail
 and an extra, then its name. **Left** and **Right** (or the mouse) and **Z** pick, **X** goes back,
 and **Tab** skips to the one screen with what you have. The character editor comes next, with the
@@ -409,7 +417,7 @@ versions work as always. What it's made of is kept in its `.json`. The parts are
 
 ### Vessel parts of your own (19g.2)
 
-**Create > Vessel parts** has your packs of parts. **New** asks which kind:
+**Create > Vessel parts** has your packs of parts. **New > Make one** asks which kind:
 
 - **Parts** go on the game's body: races (a face, and ears or horns), hair, tops, bottoms, tails and extras.
 - **A whole set** has a body of its own, and everything in it is drawn for that body. In the vessel
@@ -522,23 +530,23 @@ look is over 1 MB.
 
 ### Looks, voices and portraits in Create (18c)
 
-**Create** is in two groups now: *For your worlds* (Maps, Enemies, Battles, Patterns,
-Items, Shops) and *For your characters* (Looks, Voices, Portraits), then **Library** and
-**Import**. It scrolls with the mouse wheel or the arrow keys.
+**Create** is in three categories (19.5): *Worlds* (Maps, Enemies, Battles, Patterns, Items,
+Shops, Transitions), *Characters* (Looks, Vessel parts, Voices, Portraits, SOULs) and *Library*
+(the library, and **Import** for anything made in Linked Reality).
 
 - **Looks:** the Look gallery, without a character to dress: **Import**, **Draw**,
   **Edit**, **Export**, **Rename**, **Delete**, **Folder** and **Library**.
 - **Voices:** **Play**, **Import** (a `.wav` or `.ogg`, or drop one on the window),
   **Rename**, **Delete**, **Export** and **Library**. Characters using a voice follow it
   when it's renamed.
-- **Portraits:** sets of faces, one picture per expression, for any character. **New**
-  makes one from a folder of `.png` faces (or a `.zip`, or one picture; dropping them on
+- **Portraits:** sets of faces, one picture per expression, for any character. **New > Make
+  one** takes a folder of `.png` faces (or a `.zip`, or one picture; dropping them on
   the window works too), with `neutral` first. **Draw a face** opens the sprite maker on
   the picked face (up to 128 x 128). Faces can be renamed, moved earlier or later, and
-  removed. In the character editor, **Portraits > Use a set** copies a set's faces into the
+  removed. In the character editor, **Look > Portraits > New > Use a set** copies a set's faces into the
   character, and **Save as a set** keeps a character's faces as a set.
 - **Deleting** a look or voice that characters use asks first, and those characters go
-  back to the Default one. Characters that made it their own (**Make Own**) keep their copy.
+  back to the Default one. Characters that made it their own (**Make own**) keep their copy.
 
 ### The library (18c)
 
@@ -587,7 +595,7 @@ battles. Each of the seven has its own ability in battles (below); for a custom 
 one yourself (**Build its ability**, 19f.2, further down).
 
 An attack can put the SOUL in a **state** for the whole attack. The outline shows which (red
-while it's free), and a line above the box says what it does (**Settings > SOUL hints** turns
+while it's free), and a line above the box says what it does (**Settings > Game > SOUL hints** turns
 that off):
 
 | State | What it does | Keys |
@@ -737,7 +745,7 @@ world's own sounds it plays.
 ### Effects (19d)
 
 Battles move: a hit enemy flashes white and shakes, and the damage pops out of it, bouncing
-once, in the attacker's SOUL colour (**Settings > Coloured numbers** turns that off: white).
+once, in the attacker's SOUL colour (**Settings > Game > Coloured numbers** turns that off: white).
 Hits on your side show red numbers (heals green), flash the one hit and shake their HP box;
 a hit of a quarter of your HP or more shakes your screen. HP and TP bars slide, with a
 lighter strip showing what was just lost, and TP you gain eases in, so its % counts up
@@ -754,7 +762,7 @@ bobbing Z shows over a person, sign, chest, door, enemy or shopkeeper you're clo
 chest sparkles as it opens, and dust puffs at your feet as you start running. A defeated
 enemy bursts into dust and a spared one into sparkles, then what you won counts up above the
 text box; in shops your money counts up or down as you buy and sell. The library's tabs
-scroll sideways when they don't all fit. **Settings > Animations** (on to start) turns all
+scroll sideways when they don't all fit. **Settings > Screen > Animations** (on to start) turns all
 this motion off for anyone sensitive to it: menus, messages and screens just appear. A
 battle's flashes, shakes and numbers stay.
 
@@ -821,7 +829,7 @@ comes back and a fade still covering the screen fades back. Online, everyone in 
 sees a character walk, people who come in later find it where it ended, and it goes home
 once everyone has left the room (for a lasting change, set a flag and show the character
 with `"if"`). The camera, fades, flashes and shakes are only for the player whose script it
-is. With **Settings > Animations** off, shakes are a gentle nudge and flashes a soft fade
+is. With **Settings > Screen > Animations** off, shakes are a gentle nudge and flashes a soft fade
 (in battles too).
 
 The room editor's pages take them too (**Add an effect**, up to 12 a page): Walk, Camera,
@@ -942,6 +950,7 @@ Releases page, and says so on the title screen with a button that opens it. Noth
 - [x] The RP update: travel doors, games at signs, characters who step aside, battles per room, credit in the library, and a "newer version" line (19f.3)
 - [x] The vessel maker: characters from parts, two outfits, and rooms that are in the Light World or the Dark World (19g.1)
 - [x] Vessel parts of your own: drawn on a sheet or in the game, and shared (19g.2)
+- [x] Tidier menus: categories, tabs on the character page and in Settings, and every menu by keyboard or controller (19.5)
 - [ ] Parties: player parties, following, and companions (20)
 
 ## ✦ Credits

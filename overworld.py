@@ -1038,12 +1038,12 @@ class Overworld:
         left, _top, right, bottom = _object_box(who.obj, point_size=0)
         return (left + right) / 2, bottom
 
-    def _height_of(self, who):
+    def _height_of(self, who: Any):
         if who == "player":
             return self.player.sprite.size[1]
         return who.sheet.size[1] if who.sheet is not None else 16
 
-    def _put(self, who, x, y, facing=None):
+    def _put(self, who: Any, x, y, facing=None):
         """Stand someone at (x, y) (their feet), facing a way."""
         if who == "player":
             self.player.x, self.player.y = x, y

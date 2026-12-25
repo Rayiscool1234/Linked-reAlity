@@ -131,7 +131,7 @@ game). It's on when `services.json` has a `library` section with `"enabled": tru
 one in `Deploy` does. Everything it keeps is in `/opt/linked-reality/library`.
 
 To be its owner (you can remove things, put them back, and stop someone from uploading,
-from the **Reports** tab), copy your player ID in the game (**Settings > Copy my player
+from the **Reports** tab), copy your player ID in the game (**Settings > Online > Copy my player
 ID**) and put it in `owners`. Helpers go in the same list:
 
 ```
@@ -268,7 +268,7 @@ over. With `"editing": false` in it, the rules can only be changed in the file. 
 the provider's firewall). Players then reach it directly, so it uses no relay traffic.
 
 To be its owner (staff with every power), copy your player ID in the game
-(**Settings > Copy my player ID**) and put it in `staff.json` in the data folder, which is
+(**Settings > Online > Copy my player ID**) and put it in `staff.json` in the data folder, which is
 made empty the first time the server starts:
 
 ```

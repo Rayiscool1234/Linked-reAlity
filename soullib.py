@@ -155,7 +155,7 @@ def save_soul(colour: Any, ability: Any, soul_id=None):
     return one
 
 
-def free_name(name):
+def free_name(name: str):
     """The name with a number behind it when one of yours has it already."""
     taken = {s.name.lower() for s in list_souls()}
     if name.lower() not in taken:

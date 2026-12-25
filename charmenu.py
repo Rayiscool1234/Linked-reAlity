@@ -49,7 +49,7 @@ HP_BACK, HP_FILL = (128, 0, 0), (255, 255, 0)
 KIND_NAMES = {"item": "Item", "consumable": "Consumable", "weapon": "Weapon",
               "armor": "Armor", "key": "Key item"}
 
-PARTY_TEXT = ("You're playing offline, so multiplayer isn't active.\n\n"
+PARTY_TEXT = ("Playing offline, so multiplayer isn't active.\n\n"
               "To play with others, host or join a game from the title screen. "
               "Everyone online will show up here.")
 CONTROLS = (("Z / Enter", "confirm, talk"), ("X / Shift", "go back; hold to run"),
@@ -177,7 +177,7 @@ class CharacterMenu:
         elif label == "EQUIP":
             self.drop_armed = None
             if self.state.equip(item.id):
-                self.status = (f"You equipped the {item.name}.", STATUS_COLOR)
+                self.status = (f"Equipped the {item.name}.", STATUS_COLOR)
                 self.focus = "items"
                 self.refresh()
         elif self.drop_armed != item.id:
@@ -471,7 +471,7 @@ class CharacterMenu:
         x = self._content_x()
         right = self.right_rect.right - self.edge - 28
         if not self.item_ids:
-            self._text(surface, "You aren't carrying anything.", (x + 36, self._item_rect(0).y + 6),
+            self._text(surface, "Nothing here yet.", (x + 36, self._item_rect(0).y + 6),
                        GREY)
             return
         items, state = self.overworld.world.items(), self.state

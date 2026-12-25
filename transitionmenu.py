@@ -14,7 +14,7 @@ the battle editor): its own screen, a < choice > for each.
 import transitionlib
 import transitions as trans
 from enemymenu import ERROR, OK, WARN, Kind, ListScreen
-from ui import GREY, Button, Cycle, Label, Menu, TextBlock
+from ui import GREY, Button, Cycle, Label, Menu, TextBlock, list_tabs
 
 TRANSITIONS = Kind(transitionlib, "Transitions", "transition", "transitions",
                    ("A simple fade", "Black, in and out, in half a second"),
@@ -29,15 +29,11 @@ TRANSITIONS = Kind(transitionlib, "Transitions", "transition", "transitions",
 
 class TransitionList(ListScreen):
     def __init__(self, panel, center, font, small, on_edit, on_close):
-        super().__init__(panel, center, font, small, TRANSITIONS, on_edit, on_close)
-        self.duplicate_button.text = "Copy"
         self.on_library = None
         self.library_button = Button("Library", font, (0, 0), lambda: self.on_library and self.on_library())
         self.use_button = Button("Use for", font, (0, 0), self.open_uses)
-        file_row = self.menu.items[-1][0]
-        file_row.widgets[3:3] = [self.use_button, self.library_button]
-        file_row.spacing = 24
-        self.menu.layout()
+        super().__init__(panel, center, font, small, TRANSITIONS, on_edit, on_close)
+        self.duplicate_button.set_text("Copy")
 
         # Use for: which the world uses when
         self.uses_menu = Menu(panel, center, size=(1000, None), spacing=12)
@@ -53,6 +49,11 @@ class TransitionList(ListScreen):
         self.uses_note = TextBlock(small, 900, lines=2, align="center")
         self.uses_menu.add(self.uses_note, space_before=4)
         self.uses_menu.add(Button("Back", font, (0, 0), self._back_to_list), space_before=4)
+
+    def _tabs(self):
+        return list_tabs(self.small, "transition", [self.edit_button, self.duplicate_button, self.rename_button, self.delete_button],
+                         [self.new_button, self.import_button], [self.export_button, self.library_button], [self.folder_button],
+                         extra=[("This world", "Which transition it plays when", [self.use_button])])   # (19.5)
 
     @property
     def menus(self):

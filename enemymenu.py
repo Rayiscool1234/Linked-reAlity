@@ -42,7 +42,7 @@ import itemlib
 import maplib
 import placelib
 import shoplib
-from ui import GREY, WHITE, YELLOW, Button, Cycle, Label, ListBox, Menu, Row, ScrollMenu, TextBlock, TextField, wrap_text
+from ui import GREY, WHITE, Button, Cycle, Label, Lines, ListBox, Menu, Row, Tabs, TextBlock, TextField, list_tabs, start_tab, wrap_text
 
 ERROR = (255, 110, 110)
 OK = (130, 230, 130)
@@ -89,7 +89,7 @@ SHOPS = Kind(shoplib, "Shops", "shop", "shops", ("A simple shop", "Sells the wor
 
 
 class CreateHub:
-    """* Create: what you make, in two groups (18c), scrolling when it doesn't all fit."""
+    """* Create: what you make, in three categories (19.5): for your worlds, for your characters, and the library."""
 
     def __init__(self, panel, center, font, small, on_patterns, on_enemies, on_battles, on_close, on_rooms=None,
                  on_items=None, on_shops=None, on_import=None, on_looks=None, on_voices=None, on_portraits=None,
@@ -98,7 +98,7 @@ class CreateHub:
 
         def nothing():
             return None
-        self.menu = ScrollMenu(panel, center, (640, 660), small, spacing=8)
+        self.menu = Menu(panel, center, size=(920, None), spacing=10)
         self.menu.add(Label("Create", font))
         self.menu.add(Label("Make things, keep them, share them", small, color=GREY))
         self.maps_button = self.rooms_button = Button("Maps", font, (0, 0), on_rooms or nothing)   # (16c; 18a: the maps)
@@ -114,15 +114,26 @@ class CreateHub:
         self.souls_button = Button("SOULs", font, (0, 0), on_souls or nothing)   # (19f.2)
         self.parts_button = Button("Vessel parts", font, (0, 0), on_parts or nothing)   # (19g.2)
         self.library_button = Button("Library", font, (0, 0), on_library or nothing)
-        self.menu.add(Label("For your worlds", small, color=YELLOW), space_before=6)
-        for button in (self.maps_button, self.enemies_button, self.battles_button, self.patterns_button,
-                       self.items_button, self.shops_button, self.transitions_button):
-            self.menu.add(button)
-        self.menu.add(Label("For your characters", small, color=YELLOW), space_before=8)
-        for button in (self.looks_button, self.parts_button, self.voices_button, self.portraits_button, self.souls_button):
-            self.menu.add(button)
-        self.menu.add(Label("What players share (through your master server)", small, color=GREY), space_before=8)
-        self.menu.add(self.library_button)
+        self.import_button = Button("Import", font, (0, 0), on_import or nothing)   # (17b: anything)
+        self.tabs = Tabs(small, 820, [   # (19.5: three categories, instead of one long column)
+            ("Worlds", None, Lines([
+                (self.maps_button, "Rooms, and everything in them"),
+                (self.enemies_button, "Who players fight, and what they say"),
+                (self.battles_button, "Which enemies fight together"),
+                (self.patterns_button, "The bullets they fire"),
+                (self.items_button, "What players carry, wear and use"),
+                (self.shops_button, "Who sells what, for how much"),
+                (self.transitions_button, "What plays between rooms, and into battles")], small, 720)),
+            ("Characters", None, Lines([
+                (self.looks_button, "How they look, and every way they move"),
+                (self.parts_button, "Hair, clothes and races for looks"),
+                (self.voices_button, "The sound of their words"),
+                (self.portraits_button, "Faces beside what they say"),
+                (self.souls_button, "Colours, and abilities to build")], small, 720)),
+            ("Library", None, Lines([
+                (self.library_button, "What players share with each other"),
+                (self.import_button, "Anything made in Linked Reality, from a file")], small, 720, spacing=10))])
+        self.menu.add(self.tabs)
         self.coming = []
         name: Any
         for name, step in COMING:
@@ -130,9 +141,7 @@ class CreateHub:
             button.enabled = False
             self.coming.append(button)
             self.menu.add(Row([button, Label(f"Coming in {step}", small, color=GREY)], spacing=24))
-        self.import_button = Button("Import", font, (0, 0), on_import or nothing)   # (17b: anything)
-        self.menu.add(Label("Import takes anything made in Linked Reality", small, color=GREY), space_before=10)
-        self.menu.add(Row([self.import_button, Button("Back", font, (0, 0), self.back)], spacing=60))
+        self.menu.add(Button("Back", font, (0, 0), self.back))
 
     @property
     def visible(self):
@@ -157,15 +166,16 @@ class ListScreen:
         self.places = []
         self.place = None
         self.entries = []
+        self.empty_text = ""      # (19.5) what an empty list says, in a world that can be changed
         self.selected = None
         self.pending = None
 
-        self.menu = Menu(panel, center, size=(1000, None), spacing=10)
+        self.menu = Menu(panel, center, size=(1000, None), padding=(40, 20), spacing=8)
         self.show = Cycle("Show", small, ["none"], "none", on_change=lambda key: self._show(key))
         self.note = TextBlock(small, WIDTH, lines=2, align="center")
         self.list = ListBox(font, small, WIDTH, rows=4, on_select=self._pick,
-                            empty_text=f"No {kind.plural} here yet. New makes one.")
-        self.new_button = Button("New", font, (0, 0), self.new)
+                            empty_text=f"No {kind.plural} here yet. New > Make one starts one.")
+        self.new_button = Button("Make one", font, (0, 0), self.new)
         self.edit_button = Button("Edit", font, (0, 0), self.edit)
         self.duplicate_button = Button("Duplicate", font, (0, 0), self.duplicate)
         self.rename_button = Button("Rename", font, (0, 0), self.rename)
@@ -173,14 +183,14 @@ class ListScreen:
         self.export_button = Button("Export", font, (0, 0), self.export)
         self.import_button = Button("Import", font, (0, 0), self.import_with_dialog)
         self.folder_button = Button("Folder", font, (0, 0), self.open_folder)
-        self.menu.add(Label(kind.title, font))
+        self.menu.add(Label(kind.title, font, padding=4))
         self.menu.add(self.show)
         self.menu.add(self.note)
         self.menu.add(self.list)
-        self.menu.add(Row([self.new_button, self.edit_button, self.duplicate_button, self.rename_button,
-                           self.delete_button], spacing=34), space_before=4)
-        self.menu.add(Row([self.export_button, self.import_button, self.folder_button,
-                           Button("Back", font, (0, 0), self.back)], spacing=34))
+        self.list.button = self.edit_button
+        self.tabs = self._tabs()   # (19.5)
+        self.menu.add(self.tabs)
+        self.menu.add(Button("Back", font, (0, 0), self.back))
 
         # New: what to start from
         self.start_menu = Menu(panel, center, size=(1000, None), spacing=10)
@@ -189,7 +199,8 @@ class ListScreen:
         self.start_menu.add(Label(f"Change a copy of a{'n' if kind.noun[0] in 'aeiou' else ''} {kind.noun}, or start "
                                   "with a new one", small, color=GREY))
         self.start_menu.add(self.start_list)
-        self.start_menu.add(Row([Button("Start", font, (0, 0), self._start_new),
+        self.start_list.button = Button("Start", font, (0, 0), self._start_new)
+        self.start_menu.add(Row([self.start_list.button,
                                  Button("Back", font, (0, 0), self._back_to_list)], spacing=60))
         self.start_choices = []
 
@@ -210,9 +221,15 @@ class ListScreen:
         self.prompt_row = Row([], spacing=50)
         self.prompt.add(self.prompt_text)
         self.prompt.add(self.prompt_row, space_before=8)
+        self.prompt.cursor.start_last = True   # (19.5: on the one that does nothing)
         self.prompt_choices = []
         self.prompt_back: Any = None
         self.last_question = ""
+
+    def _tabs(self):
+        """(19.5) The buttons, in the categories every list has."""
+        return list_tabs(self.small, self.kind.noun, [self.edit_button, self.duplicate_button, self.rename_button, self.delete_button],
+                         [self.new_button, self.import_button], [self.export_button], [self.folder_button])
 
     @property
     def menus(self):
@@ -244,6 +261,7 @@ class ListScreen:
             self.show.set_options(keys, key, names)
             self.place = self.places[keys.index(key)]
         self._refresh(select, note)
+        start_tab(self.tabs, bool(self.entries))   # (19.5)
         self._open(self.menu)
 
     def _open(self, menu):
@@ -254,6 +272,7 @@ class ListScreen:
         self.place = next((p for p in self.places if p.key == key), None)
         self.selected = None
         self._refresh()
+        start_tab(self.tabs, bool(self.entries))
 
     def _refresh(self, select=None, note=None):
         self.entries = self.kind.list(self.place) if self.place is not None else []
@@ -273,6 +292,9 @@ class ListScreen:
             index = 0
         self.selected = index
         self.list.set_items(items, index)
+        self.empty_text = self.empty_text or self.list.empty_text
+        read_only = self.place is not None and self.place.read_only
+        self.list.empty_text = f"No {self.kind.plural} in this world." if read_only else self.empty_text   # (19.5)
         if note is None:
             note = self._place_note()
         if isinstance(note, str):
@@ -602,6 +624,7 @@ class MapList:
         self.menu.add(Label("A map is a world: open one to make its rooms and paint them", small, color=GREY))
         self.menu.add(self.note)
         self.menu.add(self.list)
+        self.list.button = self.open_button
         self.menu.add(Row([self.open_button, self.folder_button, Button("Back", font, (0, 0), self.back)], spacing=60),
                       space_before=4)
 
@@ -660,25 +683,23 @@ class MapList:
 class RoomList(ListScreen):
     """Create > Maps > a map's rooms (16c; 18a: one map's): New room, Edit, Duplicate,
     Rename, Delete, Export (a room template) and Import (one, as a new room).
-    (16c.5) "From your server" copies what's placed live in a room on your own server
+    (16c.5) "From the server" copies what's placed live in a room on your own server
     (hosted from the game) into the world; hosting() says whether you're hosting now."""
 
     def __init__(self, panel, center, font, small, on_edit, on_close):
+        self.from_server_button = Button("From the server", font, (0, 0), self.from_server)
         super().__init__(panel, center, font, small, ROOMS, on_edit, on_close)
-        self.list.empty_text = "This map has no rooms yet. New room makes one."
+        self.list.empty_text = "This map has no rooms yet. New > New room makes one."
         self.hosting: Any = lambda: False
         self.new_room = None    # (18a) the room just made: the editor opens on its Tiles tab
-        self.from_server_button = Button("From your server", small, (0, 0), self.from_server)
         self.new_button.set_text("New room")
-        self.title = Label("Rooms", font)
+        self.title = Label("Rooms", font, padding=4)
         self.menu.items = []
         self.menu.add(self.title)
         self.menu.add(self.note)
         self.menu.add(self.list)
-        self.menu.add(Row([self.new_button, self.edit_button, self.duplicate_button, self.rename_button,
-                           self.delete_button], spacing=30), space_before=4)
-        self.menu.add(Row([self.export_button, self.import_button, self.folder_button, self.from_server_button,
-                           Button("Back", font, (0, 0), self.back)], spacing=30))
+        self.menu.add(self.tabs)
+        self.menu.add(Button("Back", font, (0, 0), self.back))
 
         # (18a) New room: a name, a size, and what to start from
         self.make_menu = Menu(panel, center, size=(1000, None), spacing=8)
@@ -700,6 +721,11 @@ class RoomList(ListScreen):
         self.make_menu.add(Row([Button("Make it", font, (0, 0), self.make_room),
                                 Button("Cancel", font, (0, 0), self._back_to_list)], spacing=60))
         self.templates = []
+
+    def _tabs(self):
+        return list_tabs(self.small, "room", [self.edit_button, self.duplicate_button, self.rename_button, self.delete_button],
+                         [self.new_button, self.import_button, self.from_server_button], [self.export_button], [self.folder_button],
+                         words={"New": "Make a room, or bring one in: from a file, or from the hosted server"})
 
     @property
     def menus(self):
@@ -742,7 +768,7 @@ class RoomList(ListScreen):
                     "(New room there).")
         if place is None:
             return "There are no maps to make rooms in. Import or duplicate a world in Worlds first."
-        return f"Rooms in {place.name} (its rooms/ folder). New room makes one; its Tiles tab paints it."
+        return f"Rooms in {place.name} (its rooms/ folder). New > New room makes one; its Tiles tab paints it."
 
     def _enable(self):
         super()._enable()
@@ -893,7 +919,7 @@ class RoomList(ListScreen):
         if entry is None or path is None:
             return
         if self.hosting():
-            self._refresh(select=entry.id, note=("Stop hosting first: your server is using these things now.", ERROR))
+            self._refresh(select=entry.id, note=("Stop hosting first: the server is using these things now.", ERROR))
             return
         try:
             live = placelib.wf.read_json(path)
@@ -918,12 +944,12 @@ class RoomList(ListScreen):
                 except OSError as problem:
                     self._refresh(select=entry.id, note=(f"Couldn't remove them from the server: {problem}", ERROR))
                     return
-                self._refresh(select=entry.id, note=("Copied into the world and removed from your server.", OK))
-            self.ask("Remove them from your server now that the world has them? (Otherwise they show twice "
-                     "when you host it.)", [("Remove them", clear), ("Keep them", None)], back=self.menu)
-        self.ask(f"Copy the {count} thing{'s' if count != 1 else ''} placed live in {entry.id} on your server "
+                self._refresh(select=entry.id, note=("Copied into the world and removed from the server.", OK))
+            self.ask("Remove them from the server now that the world has them? (Otherwise they show twice "
+                     "when it's hosted.)", [("Remove them", clear), ("Keep them", None)], back=self.menu)
+        self.ask(f"Copy the {count} thing{'s' if count != 1 else ''} placed live in {entry.id} on the hosted server "
                  f"(and its changes to the world's own things) into {self.place.name}? It changes the world's "
-                 "fingerprint, so friends need your updated copy.",
+                 "fingerprint, so friends need the updated copy.",
                  [("Copy them", copy_in), ("Cancel", None)], back=self.menu)
 
     def drop(self, path):
@@ -950,11 +976,11 @@ class ItemList(ListScreen):
 
     def __init__(self, panel, center, font, small, on_edit, on_close):
         super().__init__(panel, center, font, small, ITEMS, on_edit, on_close)
-        self.list.empty_text = "No items here yet. New makes one."
-        self.menu.items = [item for item in self.menu.items if not isinstance(item[0], Row)]
-        self.menu.add(Row([self.new_button, self.edit_button, self.duplicate_button, self.rename_button,
-                           self.delete_button], spacing=34), space_before=4)
-        self.menu.add(Row([self.folder_button, Button("Back", self.font, (0, 0), self.back)], spacing=34))
+        self.list.empty_text = "No items here yet. New > Make one starts one."
+
+    def _tabs(self):
+        return list_tabs(self.small, "item", [self.edit_button, self.duplicate_button, self.rename_button, self.delete_button],
+                         [self.new_button], files=[self.folder_button], words={"New": "Make one, from nothing or from another"})
 
     def _place_note(self):
         place = self.place

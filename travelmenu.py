@@ -20,6 +20,7 @@ class TravelMenu:
         self.list = ListBox(font, small, 620, ROWS, on_select=self._clicked, empty_text="No travel doors in this world")
         self.menu.add(Label("Where to?", font))
         self.menu.add(self.list)
+        self.menu.own_keys = True   # (19.5: handle_key below)
         self.menu.add(Label("Up and Down, then Z. Esc stays here.", small, color=GREY))
         self.menu.add(Button("Stay here", font, (0, 0), self.cancel))
         self.entries, self.on_pick, self.on_close = [], None, None

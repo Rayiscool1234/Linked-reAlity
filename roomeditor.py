@@ -1562,11 +1562,11 @@ class RoomEditor(TilesTab, FormEditor):
                                                              "shows the shop's own)."),
                 self._toggle_row("Solid", path + ("solid",), "Whether you bump into them.", default=True)]
         server_shops = (getattr(self.live, "server_shops", None) or {}) if self.live is not None else {}
-        options = [((shop_id, False), f"{name}") for shop_id, name in self.offer.shops]
+        options: Any = [((shop_id, False), f"{name}") for shop_id, name in self.offer.shops]
         options += [((shop_id, True), f"{shop['name']} (the server's)") for shop_id, shop in
                     sorted(server_shops.items(), key=lambda kv: kv[1]["name"].lower())]
-        value = (thing.get("shop"), bool(thing.get("server")))
-        names = dict(options)
+        value: Any = (thing.get("shop"), bool(thing.get("server")))
+        names: Any = dict(options)
         if thing.get("shop") and value not in names:
             names[value] = f"{thing['shop']} (missing)"
 

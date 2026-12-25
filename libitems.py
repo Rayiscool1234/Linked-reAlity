@@ -333,7 +333,7 @@ def _parts_picture(one):
     strip = pygame.Surface((26 * len(picks) + 4, 48), pygame.SRCALPHA)
     for i, (category, part_id) in enumerate(picks):
         vessel = {"set": parts.id, "race": parts.start["race"], "outfits": [{**parts.start, "colors": {}}]}
-        outfit = vessel["outfits"][0]
+        outfit: Any = vessel["outfits"][0]
         if category == "race":
             vessel["race"], outfit["colors"] = part_id, dict(vessels.tones(parts, part_id)[0])
             outfit["tail"], outfit["hair"] = parts.race(part_id).get("tail"), None

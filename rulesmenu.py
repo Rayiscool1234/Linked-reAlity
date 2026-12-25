@@ -36,7 +36,7 @@ from abilities import ABILITIES, ELEMENT_NAMES, ELEMENTS, spell_for
 from battle import SPELLS
 from characters import list_characters
 from serverrules import CAN_TURN_OFF, LIVE_PLACING, MAX_RULE_TEXT, MAX_RULES, OTHER_VERSIONS, StatLimit, stat_choices
-from ui import (GREY, WHITE, YELLOW, Button, Cycle, Label, ListBox, Menu, Row, TextBlock, TextField,
+from ui import (GREY, WHITE, YELLOW, Button, Columns, Cycle, Label, ListBox, Menu, Row, Tabs, TextBlock, TextField,
                 Toggle, Widget, play_sound, wrap_text)
 from versions import MISSING as VERSION_MISSING
 
@@ -55,6 +55,7 @@ OWN_LENGTHS = (4, 6, 8, 10, 15, 20)
 BUILT_MOST = (20, 30, 40, 50, 60, 70, 80, 90, 100)   # (19f.2) a built ability's highest price here
 AGREE_DELAY = 5.0
 BODY = (940, 390)
+SIDE_BY_SIDE = 860        # (19.5) how wide two columns of settings are
 NOT_ALLOWED_COLOR = (255, 140, 140)
 MODE_NAMES = {"any": "Any", "approved": "Approved only", "world": "The world's own"}
 PORTRAIT_NAMES = {"any": "Any", "approved": "Approved only", "none": "None"}
@@ -160,6 +161,29 @@ class RuleList(Widget):
                     play_sound("click")
                     break
 
+    def takes_keys(self):   # (19.5: ui.KeyCursor; reading them, the arrows scroll)
+        return bool(self.rules) and (self.on_select is not None or self._max_scroll() > 0)
+
+    def key_move(self, dx, dy):
+        if not dy:
+            return False
+        if self.on_select is None:
+            new = min(max(0, self.scroll + dy * 40), self._max_scroll())
+            moved, self.scroll = new != self.scroll, new
+            return moved
+        new = 0 if self.selected is None else self.selected + dy
+        if not 0 <= new < len(self.rules):
+            return False
+        self.set_rules(self.rules, new)
+        self.on_select(new)
+        play_sound("hover")
+        return True
+
+    def heart_at(self):
+        top, height, _lines = self.blocks[self.selected] if self.selected is not None else (0, 0, ())
+        return self.rect.left - 20, self.rect.top + (max(8, min(self.rect.height - 8, top + height // 2 - self.scroll))
+                                                     if height else self.rect.height // 2) - 7
+
     def draw(self, surface):
         w, h = self.rect.size
         canvas = pygame.Surface((w, h), pygame.SRCALPHA)
@@ -217,14 +241,16 @@ class RulesScreen:
         self.callbacks = {}
         self.title = Label("Rules", font)
         self.note = TextBlock(small, 940, lines=2, align="center")
-        self.tab_buttons = [Button(name, font, (0, 0), lambda i=i: self.show_tab(i), padding=4) for i, name in enumerate(TABS)]
         self.body = Stack(BODY)
+        self.tabs = Tabs(small, BODY[0] + 28, [(name, None, self.body) for name in TABS],   # (19.5: the same tabs as every menu)
+                         on_change=lambda name: self.show_tab(TABS.index(name)))
+        self.tab_buttons = self.tabs.heads
         self.agree_button = Button("I agree", font, (0, 0), self._agree)
         self.leave_button = Button("Leave", font, (0, 0), lambda: self._call("on_leave"))
         self.save_button = Button("Save", font, (0, 0), self._save)
         self.back_button = Button("Back", font, (0, 0), self.back)
         self.footer = Row([self.back_button], spacing=60)
-        for widget in (self.title, self.note, Row(self.tab_buttons, spacing=16), self.body, self.footer):
+        for widget in (self.title, self.note, self.tabs, self.footer):
             self.menu.add(widget)
         self._build_widgets()
 
@@ -281,7 +307,7 @@ class RulesScreen:
             return
         if self.mode == "edit" and self.dirty and not self.warned:
             self.warned = True
-            self._say("You have changes that aren't saved. Press Back again to drop them.", YELLOW)
+            self._say("Some changes aren't saved. Press Back again to drop them.", YELLOW)
             return
         self.close()
         self._call("on_back")
@@ -328,8 +354,7 @@ class RulesScreen:
 
     def show_tab(self, index):
         self.tab = index
-        for i, button in enumerate(self.tab_buttons):
-            button.color = YELLOW if i == index else WHITE
+        self.tabs.show(TABS[index])
         editing = self.mode == "edit"
         builder = (self._rules_tab, self._looks_tab, self._items_tab, self._stats_tab, self._battles_tab,
                    self._magic_tab, self._placing_tab, self._people_tab)[index]
@@ -364,7 +389,7 @@ class RulesScreen:
         self.live_rooms_mode = Cycle("Rooms players may place in", s, ["all", "only"], "all", self._set_live_rooms,
                                      {"all": "Every room", "only": "Only these"}, padding=4)
         self.live_room_list = ListBox(f, s, BODY[0], rows=3, on_select=self._toggle_live_room,
-                                      empty_text="This world has no rooms")
+                                      empty_text="This world has no rooms", toggles=True)
         # People (19f.3)
         self.people_text = TextBlock(s, BODY[0], lines=2)
         self.travel_mode = Cycle("Travel doors", s, [True, False], True, self._set_travel, {True: "On", False: "Off"}, padding=4)
@@ -377,26 +402,26 @@ class RulesScreen:
         # Looks & Voices
         self.looks_text = TextBlock(s, BODY[0], lines=12)
         self.use_world = Toggle("Use the world's own rules", s, True, self._toggle_world_rule)
-        self.look_mode = Cycle("Looks", s, list(MODE_NAMES), "any", self._set_character, MODE_NAMES)
-        self.voice_mode = Cycle("Voices", s, list(MODE_NAMES), "any", self._set_character, MODE_NAMES)
+        self.look_mode = Cycle("Looks", s, list(MODE_NAMES), "any", self._set_character, MODE_NAMES, padding=4)
+        self.voice_mode = Cycle("Voices", s, list(MODE_NAMES), "any", self._set_character, MODE_NAMES, padding=4)
         self.outcome = Cycle("If not allowed", s, ["stand_in", "block"], "stand_in", self._set_character,
-                             {"stand_in": "Wear a stand-in", "block": "Can't join"})
-        self.stand_look = Cycle("Stand-in look", s, ["player"], "player", self._set_character)
-        self.stand_voice = Cycle("Stand-in voice", s, ["default"], "default", self._set_character)
+                             {"stand_in": "Wear a stand-in", "block": "Can't join"}, padding=4)
+        self.stand_look = Cycle("Stand-in look", s, ["player"], "player", self._set_character, padding=4)
+        self.stand_voice = Cycle("Stand-in voice", s, ["default"], "default", self._set_character, padding=4)
         self.portrait_mode = Cycle("Portraits", s, list(PORTRAIT_NAMES), "any", self._set_character,
-                                   PORTRAIT_NAMES)
+                                   PORTRAIT_NAMES, padding=4)
         self.approving = Cycle("Approved", s, [LOOK, VOICE, PORTRAITS], LOOK,
                                lambda _v: self._refresh_approvals(),
                                {LOOK: "looks (click to approve)", VOICE: "voices (click to approve)",
                                 PORTRAITS: "portraits (click to approve)"})
         self.approval_list = ListBox(f, s, BODY[0], rows=2, on_select=self._toggle_approval,
-                                     empty_text="No looks or voices to approve")
+                                     empty_text="No looks or voices to approve", toggles=True)
         # Items
         self.items_mode = Cycle("Items", s, ["any", "only"], "any", self._set_items_mode,
                                 {"any": "Every item counts", "only": "Only the allowed ones"})
         self.items_text = Label("", s, color=GREY)
         self.item_list = ListBox(f, s, BODY[0], rows=3, on_select=self._toggle_item,
-                                 empty_text="This world has no items")
+                                 empty_text="This world has no items", toggles=True)
         self.shops_mode = Cycle("Player shops (/shop)", s, list(LIVE_NAMES), "everyone", self._set_shops,
                                 LIVE_NAMES, padding=4)   # (16d)
         self.shops_text = Label("", s, color=GREY)
@@ -415,7 +440,7 @@ class RulesScreen:
         self.game_over_mode = Cycle("Game Over", s, [None, True, False], None, self._set_battles, GAME_OVER_NAMES, padding=4)
         self.rewards_toggle = Toggle("EXP and money for winning", s, True, self._set_battles, padding=4)
         self.spell_mode = Cycle("Spells", s, list(SPELL_MODES), "any", self._set_battles, SPELL_MODES, padding=4)
-        self.spell_list = ListBox(s, s, BODY[0], rows=2, on_select=self._toggle_spell)
+        self.spell_list = ListBox(s, s, BODY[0], rows=2, on_select=self._toggle_spell, toggles=True)
         self.coop_toggle = Toggle("Co-op (others can join)", s, True, self._set_battles, padding=4)
         self.pvp_toggle = Toggle("Battles between players", s, True, self._set_battles, padding=4)
         self.pvp_states_toggle = Toggle("SOUL states between players", s, True, self._set_battles, padding=4)   # (19a)
@@ -427,7 +452,7 @@ class RulesScreen:
                                      OLD_SPELL_NAMES, padding=4)
         self.kind_lock_toggle = Toggle("Stay human or monster", s, False, self._set_magic, padding=4)
         self.magic_note = TextBlock(s, BODY[0], lines=1)
-        self.magic_list = ListBox(s, s, BODY[0], rows=3, on_select=self._toggle_magic)
+        self.magic_list = ListBox(s, s, BODY[0], rows=3, on_select=self._toggle_magic, toggles=True)
         self.built_ok = True   # (19f.2) abilities players build for a SOUL of their own colour
         self.built_toggle = Toggle("Built abilities", s, True, self._set_magic, padding=4)
         self.built_duels_toggle = Toggle("Also between players", s, True, self._set_magic, padding=4)
@@ -606,7 +631,7 @@ class RulesScreen:
     def _pick_rule(self, index):
         self.rule_field.set_text(self.rules.rules[index])
 
-    def _field_text(self):
+    def _field_text(self) -> Any:
         return " ".join(self.rule_field.text.split())[:MAX_RULE_TEXT]
 
     def _add_rule(self):
@@ -688,9 +713,9 @@ class RulesScreen:
                        self.portrait_mode, self.approving):
             widget.enabled = raw is not None
         self._refresh_approvals()
-        return [self.use_world, Row([self.look_mode, self.voice_mode, self.outcome], spacing=36),
-                Row([self.portrait_mode, self.stand_look, self.stand_voice], spacing=36), self.approving,
-                self.approval_list]
+        return [self.use_world, Columns([("What players can wear", [self.look_mode, self.voice_mode, self.portrait_mode]),
+                                         ("When it isn't allowed", [self.outcome, self.stand_look, self.stand_voice])],
+                                        self.small, SIDE_BY_SIDE), self.approving, self.approval_list]   # (19.5: in two columns)
 
     def _describe_looks(self):
         rule = self.rules.character_rule(self.world)
@@ -709,7 +734,7 @@ class RulesScreen:
                 approved = rule.approved_looks if kind == LOOK else rule.approved_voices
                 mine = [a.title for a in (list_looks() if kind == LOOK else list_voices())
                         if a.fingerprint in approved]
-                have = f" You have {len(mine)}: {', '.join(mine)}." if mine else " You have none of them."
+                have = f" On this PC: {', '.join(mine)}." if mine else " None of them is on this PC."
                 count = f"{len(approved)} approved {noun}" + ("" if len(approved) == 1 else "s")
                 lines.append((f"{noun.title()}s: only {count}.{have}", WHITE))
         if rule.portraits == "none":
@@ -720,11 +745,11 @@ class RulesScreen:
         if rule.open:
             lines.append(("Nothing is limited.", GREY))
         elif rule.not_allowed == "block":
-            lines.append(("If yours isn't allowed, you can't join with that character.", WHITE))
+            lines.append(("A character with one that isn't allowed can't join.", WHITE))
         else:
             look = checker.stand_in(LOOK)
-            lines.append((f"If yours isn't allowed, you wear {look.title if look else 'a stand-in'} "
-                          f"and use the {rule.stand_in_voice} voice here instead.", WHITE))
+            lines.append((f"A character with one that isn't allowed wears {look.title if look else 'a stand-in'} "
+                          f"and uses the {rule.stand_in_voice} voice here instead.", WHITE))
         if self.character_note:
             lines.append((self.character_note, YELLOW))
         return lines
@@ -784,9 +809,9 @@ class RulesScreen:
                  WHITE if a.fingerprint in approved else GREY) for a in self.approval_assets]
         known = {a.fingerprint for a in self.approval_assets}
         self.unknown_prints = sorted(approved - known)
-        rows += [("Something you don't have", f"Approved  -  {fp[:12]} (click to remove)", WHITE)
+        rows += [("Something that isn't on this PC", f"Approved  -  {fp[:12]} (click to remove)", WHITE)
                  for fp in self.unknown_prints]
-        self.approval_list.empty_text = ("Turn off \"Use the world's own rules\" to set your own"
+        self.approval_list.empty_text = ("Turn off \"Use the world's own rules\" to set others here"
                                          if self.rules.characters is None else "Nothing to approve")
         self.approval_list.set_items(rows if self.rules.characters is not None else [])
 
@@ -941,7 +966,7 @@ class RulesScreen:
                 (f"Losing a battle: {'a Game Over' if rules.game_over else 'You lose (no Game Over)' if rules.game_over is False else 'as the world decides'}.", WHITE),
                 (f"Winning gives {'EXP and money' if rules.rewards else 'nothing'}.", WHITE),
                 (f"Old spells (and the world's allies' spells): {spells}.", WHITE),
-                (f"Co-op: {'others nearby can join your battle' if rules.coop else 'off'}; "
+                (f"Co-op: {'others nearby can join a battle' if rules.coop else 'off'}; "
                  f"{rules.choose_time} seconds to choose.", WHITE),
                 (f"Battles between players: {'on (they always need Accept)' if rules.pvp else 'off'}; the game's "
                  f"and world's attacks: {'any' if rules.attacks is None else ', '.join(rules.attacks) or 'none'}.", WHITE),
@@ -972,13 +997,11 @@ class RulesScreen:
             cycle.set_options(options, value, {n: f"{n}{unit}" for n in options})
             cycle.enabled = rules.own_attacks
         self._refresh_spells()
-        return [Row([self.battle_mode, self.pvp_toggle], spacing=40),
-                Row([self.game_over_mode, self.rewards_toggle], spacing=40),
-                Row([self.coop_toggle, self.choose_time], spacing=40),
-                Row([self.spell_mode, self.attack_mode], spacing=40),
-                Row([self.own_toggle, self.own_bullets, self.own_speed, self.own_length], spacing=26),
-                Row([self.pvp_states_toggle, self.soul_lock_toggle], spacing=40),   # (19a)
-                self.spell_list]
+        return [Columns([("Every battle", [self.battle_mode, self.game_over_mode, self.rewards_toggle, self.coop_toggle,   # (19.5: in two columns)
+                                           self.choose_time, self.spell_mode, self.soul_lock_toggle]),
+                         ("Between players", [self.pvp_toggle, self.pvp_states_toggle, self.attack_mode,   # (19a: states)
+                                              self.own_toggle, self.own_bullets, self.own_speed, self.own_length])],
+                        self.small, SIDE_BY_SIDE), self.spell_list]
 
     # --- (19f.1) Magic tab: SOUL abilities, monsters' magic, the old spells ---
 
@@ -1002,7 +1025,7 @@ class RulesScreen:
         self.old_spells_mode.set_value(rules.old_spells)
         self.kind_lock_toggle.set_value(rules.kind_lock)
         self.magic_note.set_lines([("Click an ability, an element or a part of built ones to turn it off or on.", GREY)])
-        rows = [Row([self.old_spells_mode, self.kind_lock_toggle], spacing=40)]
+        columns = [("Players", [self.old_spells_mode, self.kind_lock_toggle])]   # (19.5: in two columns)
         if self.built_ok:   # (19f.2)
             built = rules.built
             self.built_toggle.set_value(built.on)
@@ -1010,10 +1033,9 @@ class RulesScreen:
             self.built_most.set_options(sorted({*BUILT_MOST, built.most}), built.most)
             self.built_strong.set_value(built.strong)
             self.built_duels_toggle.enabled = self.built_most.enabled = self.built_strong.enabled = built.on
-            rows += [Row([self.built_toggle, self.built_duels_toggle], spacing=40),
-                     Row([self.built_most, self.built_strong], spacing=40)]
+            columns.append(("Abilities they build", [self.built_toggle, self.built_duels_toggle, self.built_most, self.built_strong]))
         self._refresh_magic()
-        return rows + [self.magic_note, self.magic_list]
+        return [Columns(columns, self.small, SIDE_BY_SIDE), self.magic_note, self.magic_list]
 
     def _built_words(self):
         """(19f.2) A server's limits for abilities players built, in words."""

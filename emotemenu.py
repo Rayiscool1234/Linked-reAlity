@@ -77,9 +77,9 @@ class EmoteMenu:
                               text_color=YELLOW if key == form else (255, 255, 255)) for key, name in choices]
             for start in range(0, len(buttons), PER_ROW):
                 menu.add(Row(buttons[start:start + PER_ROW], spacing=30))
-        hint = "A number picks a pose. E or Esc closes this." if self.names else "E or Esc closes this."
+        hint = "A number picks a pose, or the arrow keys and Z. E or Esc closes this." if self.names else "E or Esc closes this."
         if self.pages > 1:
-            hint = "A number picks a pose; Left and Right, the other page. E or Esc closes this."
+            hint = "A number picks a pose; Page Up and Down, the other page. E or Esc closes this."
         menu.add(Label(hint, self.small, color=GREY), space_before=4)
         menu.open()
 
@@ -107,7 +107,8 @@ class EmoteMenu:
         if pygame.K_1 <= key <= pygame.K_9 and key - pygame.K_1 < len(self.shown):
             self.pick(self.shown[key - pygame.K_1])
             return True
-        if key in (pygame.K_LEFT, pygame.K_RIGHT) and self.pages > 1:
-            self.turn(-1 if key == pygame.K_LEFT else 1)
+        if self.pages > 1 and (key in (pygame.K_PAGEUP, pygame.K_PAGEDOWN)   # (19.5: Left and Right, until the heart is out)
+                               or key in (pygame.K_LEFT, pygame.K_RIGHT) and self.menu.cursor.at is None):
+            self.turn(-1 if key in (pygame.K_LEFT, pygame.K_PAGEUP) else 1)
             return True
         return False

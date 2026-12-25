@@ -332,6 +332,7 @@ def pack_part(pack, category: Any, one):
     part_id = f"{pack.id}/{one['id']}"
     colours = one[category] if category in ("face", "ears") else one["colors"]
     names = [name or f"{part_id}.{n + 1}" for n, name in enumerate(COLOUR_NAMES[category])]
+    how: Any
     if category == "extra":
         layer, how = _LAYER_OF[one["layer"]], EXTRA_HOW.get(one["layer"], "head")
     else:

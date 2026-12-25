@@ -21,7 +21,7 @@ import pygame
 
 import desktop
 import patternlib as lib
-from ui import GREY, WHITE, Button, Cycle, Label, ListBox, Menu, Row, TextBlock, TextField, wrap_text
+from ui import GREY, WHITE, Button, Cycle, Label, ListBox, Menu, Row, TextBlock, TextField, list_tabs, start_tab, wrap_text
 
 ERROR = (255, 110, 110)
 OK = (130, 230, 130)
@@ -41,12 +41,12 @@ class PatternScreen:
         self.after_prompt = None
         self.flow_cancel: Any = None   # New attack from the character editor: Back from "Start from" goes there
 
-        self.menu = Menu(panel, center, size=(1000, None), spacing=10)
+        self.menu = Menu(panel, center, size=(1000, None), padding=(40, 20), spacing=8)
         self.show = Cycle("Show", small, ["yours"], "yours", on_change=lambda key: self._show(key))
         self.note = TextBlock(small, WIDTH, lines=2, align="center")
         self.list = ListBox(font, small, WIDTH, rows=4, on_select=self._pick,
-                            empty_text="No patterns here yet. New makes one.")
-        self.new_button = Button("New", font, (0, 0), self.new)
+                            empty_text="No patterns here yet. New > Make one starts one.")
+        self.new_button = Button("Make one", font, (0, 0), self.new)
         self.edit_button = Button("Edit", font, (0, 0), self.edit)
         self.duplicate_button = Button("Duplicate", font, (0, 0), self.duplicate)
         self.rename_button = Button("Rename", font, (0, 0), self.rename)
@@ -56,14 +56,15 @@ class PatternScreen:
         self.folder_button = Button("Folder", font, (0, 0), self.open_folder)
         self.on_library = None   # (19a) main.py: the library's Patterns tab
         self.library_button = Button("Library", font, (0, 0), lambda: self.on_library and self.on_library())
-        self.menu.add(Label("Patterns", font))
+        self.menu.add(Label("Patterns", font, padding=4))
         self.menu.add(self.show)
         self.menu.add(self.note)
         self.menu.add(self.list)
-        self.menu.add(Row([self.new_button, self.edit_button, self.duplicate_button, self.rename_button,
-                           self.delete_button], spacing=34), space_before=4)
-        self.menu.add(Row([self.export_button, self.import_button, self.folder_button, self.library_button,
-                           Button("Back", font, (0, 0), self.back)], spacing=34))
+        self.list.button = self.edit_button
+        self.tabs = list_tabs(small, "pattern", [self.edit_button, self.duplicate_button, self.rename_button, self.delete_button],
+                              [self.new_button, self.import_button], [self.export_button, self.library_button], [self.folder_button])   # (19.5)
+        self.menu.add(self.tabs)
+        self.menu.add(Button("Back", font, (0, 0), self.back))
 
         # New: what to start from
         self.start_menu = Menu(panel, center, size=(1000, None), spacing=10)
@@ -71,7 +72,8 @@ class PatternScreen:
         self.start_menu.add(Label("Start from", font))
         self.start_menu.add(Label("Change a copy of any pattern, or start with nothing", small, color=GREY))
         self.start_menu.add(self.start_list)
-        self.start_menu.add(Row([Button("Start", font, (0, 0), self._start_new),
+        self.start_list.button = Button("Start", font, (0, 0), self._start_new)
+        self.start_menu.add(Row([self.start_list.button,
                                  Button("Back", font, (0, 0), self._back_to_list)], spacing=60))
         self.start_choices = []
 
@@ -92,6 +94,7 @@ class PatternScreen:
         self.prompt_row = Row([], spacing=50)
         self.prompt.add(self.prompt_text)
         self.prompt.add(self.prompt_row, space_before=8)
+        self.prompt.cursor.start_last = True   # (19.5: on the one that does nothing)
         self.prompt_choices = []
         self.prompt_back: Any = None
 
@@ -119,6 +122,7 @@ class PatternScreen:
         self.show.set_options(keys, key if key in keys else "yours", names)
         self.place = self.places[keys.index(self.show.value)]
         self._refresh(select, note)
+        start_tab(self.tabs, bool(self.entries))   # (19.5)
         self._open(self.menu)
 
     def _open(self, menu):
@@ -128,6 +132,7 @@ class PatternScreen:
     def _show(self, key):
         self.place = next(p for p in self.places if p.key == key)
         self._refresh()
+        start_tab(self.tabs, bool(self.entries))
 
     def _refresh(self, select=None, note=None):
         self.entries = lib.list_patterns(self.place)
@@ -162,7 +167,7 @@ class PatternScreen:
         if place.is_world:
             return (f"Patterns in {place.name} (its patterns/ folder). Its enemies can attack with them, and "
                     "bullets can use its images.")
-        return "Your own patterns (UserData/patterns). New starts from the game's or yours; Escape goes back."
+        return "Your own patterns (UserData/patterns). New > Make one starts from the game's or yours."
 
     def _enable(self):
         entry = self.entry

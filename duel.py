@@ -422,7 +422,7 @@ class DuelScreen(BattleScreen):
         self.choose_time = choose_time
         self.patterns = patterns
         self.sheet_for = sheet_for or (lambda pid: None)
-        sides = {d.get("pid"): d for d in _list(state.get("sides")) if isinstance(d, dict)}
+        sides: Any = {d.get("pid"): d for d in _list(state.get("sides")) if isinstance(d, dict)}
         me, them = sides.get(you, {}), sides.get(opponent, {})
         member = Member(str(me.get("name", "You")), 1, 1, 0, 0, sheet=self.sheet_for(you), player=True, pid=you)
         form_for = form_for or (lambda pid: None)

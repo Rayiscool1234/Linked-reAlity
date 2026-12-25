@@ -1,7 +1,7 @@
 """Making a character's look from pictures (17b fix 1), with poses, forms and battle
 poses (17c): one sheet (a .png), or separate pictures in a .zip or a folder, or one of
 your looks opened again with Edit. The result is an ordinary look (UserData/sprites/<id>.png
-and .json, the format sprites.py reads), so the gallery, Make Own, servers and exports
+and .json, the format sprites.py reads), so the gallery, Make own, servers and exports
 treat it like any other.
 
     composed = compose(read_pictures(path)[0])     # one sheet from separate pictures
@@ -140,7 +140,7 @@ def slug(name, limit=MAX_POSE_NAME):
     return _SLUG.sub("_", name.lower()).strip("_")[:limit]
 
 
-def unique_id(base, taken, limit=MAX_POSE_NAME):
+def unique_id(base, taken: Any, limit=MAX_POSE_NAME):
     """An id for a pose or form: base as a slug, numbered if it's taken or reserved."""
     base = slug(base, limit) or "pose"
     new, n = base, 2
@@ -1418,7 +1418,7 @@ class LookImporter(SheetImporter):
                 self.form = new
 
     @staticmethod
-    def _unique(base, taken):
+    def _unique(base, taken: Any):
         base = slug(base) or "pose"
         new, n = base, 2
         while new in taken or new in RESERVED:

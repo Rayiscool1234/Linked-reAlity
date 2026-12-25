@@ -294,7 +294,7 @@ class LibraryScreen(EditorParts):
 
     def get(self, item):
         if libitems.newer_game(item.get("made_with")):
-            self.ask(f"{item['name']} was made with Linked Reality {item['made_with']}, newer than yours "
+            self.ask(f"{item['name']} was made with Linked Reality {item['made_with']}, newer than this one "
                      f"({_version()}). Some of it may not work here. Get it anyway?",
                      [("Get it", lambda: self._get(item)), ("Cancel", None)])
             return
@@ -438,10 +438,10 @@ class LibraryScreen(EditorParts):
             self._flash("Did you make this? Pick Yes or No.", RED)
             return
         if not share["mine"] and not share["made_by"].strip():
-            self._flash("Say who made it: it's shown with what you share.", RED)
+            self._flash("Say who made it: that's shown beside it.", RED)
             return
         if not share["author"].strip():
-            self._flash("Give your name: it's shown with what you share (with your code).", RED)
+            self._flash("Give a name: it's shown beside everything shared from here.", RED)
             return
         if share["author"].strip() != self.author_name:
             self.author_name = share["author"].strip()[:30]
@@ -574,7 +574,7 @@ class LibraryScreen(EditorParts):
         self._draw_tabs(surface)
         if self.state == "failed":
             self._lines(surface, ["Couldn't reach the library.", "Check the master server in Settings (it's what "
-                                  "join codes use too), and that you're online."], GRID.x + 20, GRID.y + 20, GRID.width - 40)
+                                  "join codes use too), and the internet connection."], GRID.x + 20, GRID.y + 20, GRID.width - 40)
         elif self.state == "connecting" and self.welcome is None:
             self._text(surface, "Connecting to the library...", (GRID.x + 20, GRID.y + 20), GREY)
         else:
@@ -608,8 +608,8 @@ class LibraryScreen(EditorParts):
         who = ""
         if self.welcome:
             you = self.welcome.get("you", {})
-            who = (f"   You: {you['name']} #{you.get('code', '')}" if you.get("name") else
-                   f"   You: #{you.get('code', '')} (no name yet)") + (" (owner)" if self.owner else "")
+            who = (f"   as {you['name']} #{you.get('code', '')}" if you.get("name") else
+                   f"   as #{you.get('code', '')} (no name yet)") + (" (owner)" if self.owner else "")
         self._text(surface, fit_text(self.small, f"on {self.server}{who}", 700), (x, 16), GREY)
         x = 1272
         for label, action, tip in (("Back", self.close, "Back (Escape)."),
@@ -632,7 +632,7 @@ class LibraryScreen(EditorParts):
             if rect.right < inner.left or rect.left > inner.right:
                 continue
             self._button(surface, rect, TAB_NAMES[tab], lambda t=tab: self.pick_tab(t),
-                         {"mine": "What you've shared.", "reports": "Things players reported (only you see this)."}
+                         {"mine": "What you've shared.", "reports": "Things players reported (only the owner sees this)."}
                          .get(tab, f"Shared {TAB_NAMES[tab].lower()}."), active=self.tab == tab)
             if self.tab == tab:
                 surface.fill(YELLOW, (rect.x + 8, rect.bottom - 3, rect.width - 16, 2))
@@ -693,7 +693,7 @@ class LibraryScreen(EditorParts):
     def _draw_grid(self, surface):
         if not self.items:
             if not self.busy:
-                words = {"mine": "You haven't shared anything here yet. Share something puts one of your things in.",
+                words = {"mine": "Nothing shared from here yet. Share something puts one of your things in.",
                          "reports": "Nothing's reported."}.get(self.tab, "Nothing here yet." if not self.search
                                                                else "Nothing matches that.")
                 known = (self.welcome or {}).get("kinds")   # (19f.2: a master server that isn't updated yet)
@@ -749,10 +749,10 @@ class LibraryScreen(EditorParts):
             words = ["Pick something to see more about it."]
             if self.welcome:
                 limits = self.welcome.get("limits", {})
-                words.append(f"You can share up to {limits.get('items', 50)} things here, each up to "
+                words.append(f"Up to {limits.get('items', 50)} things can be shared here, each up to "
                              f"{limits.get('item_kb', 1024)} KB, {limits.get('per_day', 10)} a day.")
                 if self.welcome.get("stopped"):
-                    words.append("This server's owner has stopped you from uploading.")
+                    words.append("This server's owner has turned uploading off for this player.")
             self._lines(surface, words, x, y + 4, width)
             return
         box = pygame.Rect(x, y, width, 170)
@@ -820,7 +820,7 @@ class LibraryScreen(EditorParts):
         allowed = not self.only or item["kind"] in self.only
         label = "Get" if have is None else "Update" if item.get("version", 1) > have else "Get again"
         bx = self._small_button(surface, bx, y, label, lambda: self.get(item),
-                                "Bring it into your game, the way Import does." if allowed else
+                                "Bring it into the game, the way Import does." if allowed else
                                 "This can't be got here: use Create > Library.", enabled=allowed and not self.busy)
         if item["kind"] == "voice":
             bx = self._small_button(surface, bx, y, "Play", lambda: self.play_voice(item), "Hear it.",
@@ -829,10 +829,10 @@ class LibraryScreen(EditorParts):
             self._small_button(surface, bx, y, "Report", self.report,
                                "Tell the server's owner something's wrong with it (no credit, rude...).")
         if self.owner and not item.get("mine"):
-            self._small_button(surface, x, y + 36, "Remove", self.remove, "Take it out of the library (you're the owner).")
+            self._small_button(surface, x, y + 36, "Remove", self.remove, "Take it out of the library (as its owner).")
 
     def _draw_reason(self, surface, x, y, width):
-        title = "Why are you reporting it?" if self.panel == "report" else "Why is it being removed? (its author sees this)"
+        title = "Why report it?" if self.panel == "report" else "Why is it being removed? (its author sees this)"
         y = self._lines(surface, [title], x, y, width, WHITE)
         box = pygame.Rect(x, y, width, 30)
         typing: Any = self.typing if self.typing is not None and self.typing["field"] == "reason" else None
@@ -899,8 +899,8 @@ class LibraryScreen(EditorParts):
                         f"Optional: up to {library.MAX_DESCRIPTION} letters.", height=62)
         y = self._made_row(surface, x, y, width)   # (19f.3)
         code = (self.welcome or {}).get("you", {}).get("code", "")
-        self._field(surface, x, y, width, "Your name", "author",
-                    f"Shown with what you share, with your code (#{code}), so nobody can pass as you.")
+        self._field(surface, x, y, width, "Name", "author",
+                    f"Shown beside everything shared from here, with the code #{code}: nobody else can have that code.")
         y = PANEL.bottom - 40
         bx = self._small_button(surface, x, y, "Update it" if share["replaces"] else "Share it", self.send_share,
                                 "Put it in the library.", enabled=share["pick"] is not None and not self.busy)
@@ -917,8 +917,8 @@ class LibraryScreen(EditorParts):
             on = share["mine"] is value
             w = self.tiny.size(label)[0] + 18
             self._button(surface, (bx, y, w, 26), label, lambda v=value: share.update(mine=v),
-                         "You made it yourself." if value else "Someone else did: they get the credit, and you're "
-                         "shown as the one who shared it.", active=on, enabled=not kept, font=self.tiny)
+                         "You made it yourself." if value else "Someone else did: they get the credit, and who "
+                         "shared it is shown too.", active=on, enabled=not kept, font=self.tiny)
             bx += w + 8
         y += 32
         if share["mine"] is False:
@@ -941,7 +941,7 @@ class LibraryScreen(EditorParts):
                         GREY, font=self.tiny)
         y = PANEL.bottom - 40
         if self.share is not None and not welcome.get("agreed"):
-            bx = self._small_button(surface, x, y, "Agree and share", self.agree, "You'll be asked again if they change.")
+            bx = self._small_button(surface, x, y, "Agree and share", self.agree, "If they change, they're asked about again.")
             self._small_button(surface, bx, y, "Cancel", lambda: setattr(self, "panel", "share"), "Not now.")
         else:
             self._small_button(surface, x, y, "Close", lambda: setattr(self, "panel", "share" if self.share else None),

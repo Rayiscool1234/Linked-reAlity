@@ -341,7 +341,7 @@ def balance(battle, enemies, party):
     notes.append((hit * 3 >= you["hp"], f"The hardest hit takes {hit} of your {you['hp']} HP."
                   + (" Three hits and you're down." if hit * 3 >= you["hp"] else "")))
     if len(enemies) > 1:   # (19a) attacks that set different SOUL states can't play together
-        kinds = {(getattr(a.pattern, "state", "red"), getattr(a.pattern, "direction", "down"))
+        kinds = {(str(getattr(a.pattern, "state", "red")), str(getattr(a.pattern, "direction", "down")))
                  for e in enemies for a in e.attacks if a.pattern is not None}
         if len(kinds) > 1 and any(state != "red" for state, _d in kinds):
             notes.append((True, "Their attacks put the SOUL in different states: when they attack together, "

@@ -15,7 +15,7 @@ import pygame
 import desktop
 import vesselpacks as lib
 from importer import ImportKindError, recognise
-from ui import GREY, WHITE, Button, Label, ListBox, Menu, Row, TextBlock, fit_text, wrap_text
+from ui import GREY, WHITE, Button, Label, ListBox, Menu, Row, TextBlock, fit_text, list_tabs, start_tab, wrap_text
 
 ERROR = (255, 110, 110)
 OK = (130, 230, 130)
@@ -42,10 +42,10 @@ class PartsScreen:
         self.packs = []
         self.selected = None
 
-        self.menu = Menu(panel, center, size=(1000, None), spacing=10)
+        self.menu = Menu(panel, center, size=(1000, None), padding=(40, 20), spacing=8)
         self.note = TextBlock(small, WIDTH, lines=2, align="center")
-        self.list = ListBox(font, small, WIDTH, rows=4, on_select=self._pick, empty_text="No packs yet. New makes one.")
-        self.new_button = Button("New", font, (0, 0), self.new)
+        self.list = ListBox(font, small, WIDTH, rows=4, on_select=self._pick, empty_text="No packs yet. New > Make one starts one.")
+        self.new_button = Button("Make one", font, (0, 0), self.new)
         self.edit_button = Button("Edit", font, (0, 0), self.edit)
         self.duplicate_button = Button("Duplicate", font, (0, 0), self.duplicate)
         self.delete_button = Button("Delete", font, (0, 0), self.delete)
@@ -53,12 +53,14 @@ class PartsScreen:
         self.import_button = Button("Import", font, (0, 0), self.import_with_dialog)
         self.folder_button = Button("Folder", font, (0, 0), self.open_folder)
         self.library_button = Button("Library", font, (0, 0), lambda: self.on_library and self.on_library())
-        self.menu.add(Label("Vessel parts", font))
+        self.menu.add(Label("Vessel parts", font, padding=4))
         self.menu.add(self.note)
         self.menu.add(self.list)
-        self.menu.add(Row([self.new_button, self.edit_button, self.duplicate_button, self.delete_button], spacing=40), space_before=4)
-        self.menu.add(Row([self.export_button, self.import_button, self.folder_button, self.library_button,
-                           Button("Back", font, (0, 0), self.back)], spacing=34))
+        self.list.button = self.edit_button
+        self.tabs = list_tabs(small, "pack", [self.edit_button, self.duplicate_button, self.delete_button],
+                              [self.new_button, self.import_button], [self.export_button, self.library_button], [self.folder_button])   # (19.5)
+        self.menu.add(self.tabs)
+        self.menu.add(Button("Back", font, (0, 0), self.back))
 
         # A question with up to three answers
         self.prompt = Menu(panel, center, min_size=(700, 0))
@@ -66,6 +68,7 @@ class PartsScreen:
         self.prompt_row = Row([], spacing=40)
         self.prompt.add(self.prompt_text)
         self.prompt.add(self.prompt_row, space_before=8)
+        self.prompt.cursor.start_last = True   # (19.5: on the one that does nothing)
         self.prompt_choices = []
         self.prompt_back: Any = None
 
@@ -89,6 +92,7 @@ class PartsScreen:
 
     def open(self, select=None, note=None):
         self._refresh(select, note)
+        start_tab(self.tabs, bool(self.packs))   # (19.5)
         self._open(self.menu)
 
     def _refresh(self, select=None, note=None):

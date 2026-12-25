@@ -76,7 +76,7 @@ class PartsEditor(VesselMaker):
         self.scroll = {t: 0 for t in self.TABS}
         self.picked = {t: (self._some(t) or [{"id": None}])[0]["id"] for t in self.TABS}
         self.face = "ears"                # which drawing of a race: "face" or "ears"
-        self.model = {"name": pack.name, "by": pack.credit, "vessel": None, "part": None}
+        self.model: Any = {"name": pack.name, "by": pack.credit, "vessel": None, "part": None}
         self.mannequin = None             # who wears it (None: the plain one)
         self.typing = self.shown = None
         self.outfit, self.turn, self.pose = 0, 0, "walk"
@@ -108,7 +108,7 @@ class PartsEditor(VesselMaker):
     # --- What's picked ---
 
     @property
-    def tab_name(self):
+    def tab_name(self) -> str:
         return self.TABS[self.tab]
 
     def _category(self, tab=None):
@@ -290,7 +290,7 @@ class PartsEditor(VesselMaker):
     def body_from_game(self):
         """A whole set's body, starting as the game's: standing and walking."""
         starter = vesselset.starter()
-        frames = {(row, 0): self._canvas(starter, starter.body, row, 0) for row in range(3)}
+        frames: Any = {(row, 0): self._canvas(starter, starter.body, row, 0) for row in range(3)}
         for facing in vesseldraw.FACINGS:
             row = starter.row("walk", facing)
             frames.update({(row, col): self._canvas(starter, starter.body, row, col) for col in (0, 2)})
@@ -697,7 +697,7 @@ class PartsEditor(VesselMaker):
         if ("tile", part_id) in self.worn_cache:
             return self.worn_cache["tile", part_id]
         trial = {"set": self.parts.id, "race": self.parts.start["race"], "outfits": [{**self.parts.start, "colors": {}}]}
-        outfit = trial["outfits"][0]
+        outfit: Any = trial["outfits"][0]
         if category == "race":
             trial["race"], outfit["hair"], outfit["tail"], outfit["colors"] = part_id, None, part.get("tail"), dict(part.get("tone", {}))
         else:
@@ -724,7 +724,7 @@ class PartsEditor(VesselMaker):
                 spot = ("game", category, its_part_id)
                 if spot not in self.bodies:
                     race = its_part_id if category == "race" else "human"
-                    outfit = {**starter.start, "colors": dict(vessels.tones(starter, race)[0])}
+                    outfit: Any = {**starter.start, "colors": dict(vessels.tones(starter, race)[0])}
                     if category == "race":
                         outfit["hair"] = None
                     elif category == "extra":

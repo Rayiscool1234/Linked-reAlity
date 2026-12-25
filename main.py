@@ -60,6 +60,7 @@ from events import ScriptReader
 from gamestate import ConditionError, GameState, compile_condition
 import areas   # (19f.3) areas and travel doors
 from overworld import ZOOM as ROOM_ZOOM, Overworld
+from pad import Pad, pressed   # (19.5)
 from transitions import Run, make_stage   # (19b)
 import transitionlib   # (19c) Create > Transitions: the list, the maker and its preview
 from transitionmenu import TransitionList
@@ -88,8 +89,8 @@ from sprites import SpriteError, SpritePreview, load_look, load_look_file
 import upnp
 from textbox import TextBox
 import ui   # (19d fix 1: ui.ANIMATIONS)
-from ui import (GREY, WHITE, YELLOW, Button, Column, Cycle, KeyRepeat, Label, ListBox, Menu, Panel, Row, Slider, TextBlock,
-                TextField, Toast, Toggle, play_sound, set_sound_player, with_paste, wrap_text)
+from ui import (GREY, WHITE, YELLOW, Button, Column, Cycle, KeyCursor, KeyRepeat, Label, Lines, ListBox, Menu, Panel, Row, Slider, Tabs,
+                TextBlock, TextField, Toast, Toggle, list_tabs, play_sound, set_sound_player, start_tab, with_paste, wrap_text)
 from world_library import (WorldImportError, cleanup_leftovers, content_hash, delete_world,
                            list_worlds, prepare_import)
 from world_library import MAX_WORLD_NAME, check_world_name, duplicate_world, export_world   # (17b)
@@ -352,20 +353,21 @@ quit_main_button = Button("* Quit", font, center=quit_menu_pos,
                           callback=quit_game)
 main_buttons = [join_main_button, host_main_button, worlds_main_button, create_main_button,
                 settings_main_button, quit_main_button]
+title_cursor = KeyCursor(lambda: main_buttons)   # (19.5: arrow keys, or a controller)
 
 # --- Submenus (each one sizes itself to fit what's in it) ---
 join_menu = Menu(panel, screen_center, size=(880, None), spacing=8)
 download_menu = Menu(panel, screen_center, size=(820, None), spacing=8)   # (17a) a world downloading
 host_menu = Menu(panel, screen_center, size=(880, None), spacing=10)
-settings_menu = Menu(panel, screen_center, min_size=(480, 0), padding=(40, 20), spacing=8)
+settings_menu = Menu(panel, screen_center, size=(1000, None), padding=(40, 24), spacing=8)
 pause_menu = Menu(panel, screen_center, min_size=(420, 0))
-worlds_menu = Menu(panel, screen_center, size=(900, None), spacing=10)
+worlds_menu = Menu(panel, screen_center, size=(900, None), padding=(40, 24), spacing=8)
 confirm_menu = Menu(panel, screen_center, min_size=(640, 0))
-pick_menu = Menu(panel, screen_center, size=(900, None), spacing=10)  # who plays
-edit_menu = Menu(panel, screen_center, size=(760, None), spacing=8)  # new / edit character
-gallery_menu = Menu(panel, screen_center, size=(1200, None), spacing=8)  # pick a look (18c: wider, for its buttons)
-voice_menu = Menu(panel, screen_center, size=(1120, None), spacing=10)  # pick a voice (18c: wider, for its buttons)
-portrait_menu = Menu(panel, screen_center, size=(1200, None), spacing=10)  # a character's faces (18c: wider)
+pick_menu = Menu(panel, screen_center, size=(900, None), padding=(40, 20), spacing=8)  # who plays
+edit_menu = Menu(panel, screen_center, size=(920, None), spacing=8)  # new / edit character
+gallery_menu = Menu(panel, screen_center, size=(1200, None), padding=(40, 20), spacing=4)  # pick a look (18c: wider, for its buttons)
+voice_menu = Menu(panel, screen_center, size=(1120, None), padding=(40, 24), spacing=8)  # pick a voice (18c: wider, for its buttons)
+portrait_menu = Menu(panel, screen_center, size=(1200, None), padding=(40, 20), spacing=6)  # a character's faces (18c: wider)
 clash_menu = Menu(panel, screen_center, size=(860, None), spacing=12)  # importing one you have
 char_menu = CharacterMenu(font, small_font, panel)  # C in a world; see charmenu.py
 rules_screen = RulesScreen(panel, screen_center, font, small_font)   # a server's rules; rulesmenu.py
@@ -378,11 +380,9 @@ games_play = GamesPlay(panel, screen_center, font, small_font, WINDOW_SIZE, audi
     close_menu=lambda: close_menu(), toast=lambda text: toast.show(text, NOTE_COLOR),
     rejoin_music=lambda always=False: games_music(always)))   # games at signs; gamesplay.py
 travel_menu = TravelMenu(panel, screen_center, font, small_font)   # (19f.3) a travel door's list; travelmenu.py
-chat_settings_menu = Menu(panel, screen_center, min_size=(560, 0))   # Settings > Chat
-data_menu = Menu(panel, screen_center, min_size=(820, 0), spacing=10)   # (18a fix 1) Settings > Your data
 soul_menu = Menu(panel, screen_center, size=(900, None), spacing=10)   # (19a) the character's SOUL
 rename_menu = Menu(panel, screen_center, min_size=(760, 0), spacing=12)   # (18c) renaming a look, voice, set or face
-portrait_sets_menu = Menu(panel, screen_center, size=(1120, None), spacing=10)   # (18c) Create > Portraits
+portrait_sets_menu = Menu(panel, screen_center, size=(1120, None), padding=(40, 20), spacing=8)   # (18c) Create > Portraits
 set_pick_menu = Menu(panel, screen_center, size=(900, None), spacing=10)   # (18c) a character picks a set
 spell_menu = Menu(panel, screen_center, size=(900, None), spacing=10)   # the editor's Spells
 kind_menu = Menu(panel, screen_center, size=(900, None), spacing=10)   # (19f.1) the editor's Human or Monster
@@ -419,7 +419,7 @@ map_list = MapList(panel, screen_center, font, small_font,   # (18a) Create > Ma
 room_list = RoomList(panel, screen_center, font, small_font,   # Create > Maps > a map's rooms (16c); enemymenu.py
                      on_edit=lambda *args: open_room_editor(*args),
                      on_close=lambda: open_maps(select=room_list.place.key if room_list.place else None))
-room_list.hosting = lambda: game.server is not None   # (16c.5: "From your server" waits until you stop)
+room_list.hosting = lambda: game.server is not None   # (16c.5: "From the server" waits until you stop)
 room_editor = RoomEditor(font, small_font)   # the room editor; roomeditor.py
 room_editor.on_library = lambda: open_library("tileset", only=("tileset", "stamp"), place=room_editor.place)   # (18c)
 library_screen = LibraryScreen(font, small_font)   # (18c) Create > Library; libraryscreen.py
@@ -451,8 +451,8 @@ import_where = ImportWhere(panel, screen_center, font, small_font)   # (17b) the
 world_name_menu = Menu(panel, screen_center, size=(860, None), spacing=12)   # (17b) Worlds > Duplicate
 submenus = [join_menu, download_menu, host_menu, settings_menu, pause_menu, worlds_menu, confirm_menu,
             pick_menu, edit_menu, gallery_menu, voice_menu, char_menu, rules_screen.menu,
-            portrait_menu, clash_menu, players_screen.menu, emote_menu.menu, travel_menu.menu, *games_play.menus, chat_settings_menu,
-            spell_menu, attack_menu, data_menu, rename_menu, portrait_sets_menu, set_pick_menu,
+            portrait_menu, clash_menu, players_screen.menu, emote_menu.menu, travel_menu.menu, *games_play.menus,
+            spell_menu, attack_menu, rename_menu, portrait_sets_menu, set_pick_menu,
             soul_menu, kind_menu] + pattern_screen.menus + [create_hub.menu] + enemy_screen.menus \
     + battle_list.menus + transition_list.menus + map_list.menus + room_list.menus + [live_menu] \
     + item_list.menus + shop_list.menus + souls_screen.menus + parts_screen.menus + [import_where.menu, world_name_menu]
@@ -605,8 +605,6 @@ def go_back():
         answer("third" if cancel else False)   # (19g.1: Escape is Cancel wherever there's a Cancel)
     elif players_screen.visible:
         players_screen.back()
-    elif chat_settings_menu.visible or data_menu.visible:
-        open_menu(settings_menu)
     elif settings_menu.visible and game.state in ("overworld", "battle"):
         if game.settings_from_menu:
             open_character_menu(game.menu_from_pause, tab="config")
@@ -1423,6 +1421,7 @@ def respawn():
 def pause():
     """(19d) Escape in the game: the pause menu slides in."""
     pause_menu.slide_next = True
+    pause_menu.cursor.at = None   # (19.5: on Resume again; back from Settings it's still on Settings)
     open_menu(pause_menu)
 
 
@@ -1568,20 +1567,20 @@ def on_chat_logs_toggled(on):
     set_setting(settings, "chat_logs", on)
     chat.set_saving(on)
     if on:
-        toast.show("Chat will be saved in UserData/chatlogs while you play online.")
+        toast.show("Chat is saved in UserData/chatlogs while playing online.")
 
 
 def on_word_filter_toggled(on):
     set_setting(settings, "word_filter", on)
     if on:
         word_filter.ensure_file()
-        toast.show("Words on your list now show as ****. Edit list opens it.")
+        toast.show("Words on the list now show as ****. Edit list opens it.")
 
 
 def edit_word_list():
     path = word_filter.ensure_file()
     if not desktop.open_file(path):
-        toast.show(f"Your word list is {path}")
+        toast.show(f"The word list is {path}")
 
 
 def join_code_now():
@@ -1626,9 +1625,9 @@ def copy_player_id():
         game.identity = load_identity()
     player_id = game.identity.player_id
     if desktop.copy_text(player_id):
-        toast.show(f"Your player ID {player_id} is copied. Server owners use it to make you staff.")
+        toast.show(f"Player ID {player_id} is copied. Server owners need it to make someone staff.")
     else:
-        toast.show(f"Your player ID is {player_id}", NOTE_COLOR)
+        toast.show(f"Player ID: {player_id}", NOTE_COLOR)
 
 
 def on_fullscreen_toggled(_wanted):
@@ -1643,6 +1642,7 @@ def on_fullscreen_toggled(_wanted):
 
 def open_worlds_menu():
     refresh_worlds()
+    start_tab(world_tabs, bool(game.world_entries))   # (19.5)
     open_menu(worlds_menu)
 
 
@@ -1763,7 +1763,7 @@ def import_world_from(path):
     new = pending.info
     if pending.existing is not None:
         old = pending.existing.info
-        question = (f"You already have '{old.name}' (v{old.version or '?'}). "
+        question = (f"'{old.name}' (v{old.version or '?'}) is here already. "
                     f"Replace it with this copy (v{new.version or '?'})?")
     else:
         question = (f"'{new.name}' has the same id as a built-in world and will be played "
@@ -1797,8 +1797,8 @@ def delete_selected_world():
                 return
             refresh_worlds(note=(f"Deleted the copy of '{entry.name}' from {entry.server}.", OK_COLOR))
 
-        ask(f"Delete this copy of '{entry.name}' downloaded from {entry.server}? Your saves for it are kept, "
-            "and it's downloaded again if you join there.", on_yes=delete_download)
+        ask(f"Delete this copy of '{entry.name}' downloaded from {entry.server}? Its saves are kept, "
+            "and joining there downloads it again.", on_yes=delete_download)
         return
     if entry is None or entry.builtin:
         return
@@ -1894,11 +1894,15 @@ delete_button = Button("Delete", font, (0, 0), delete_selected_world)
 worlds_menu.add(Label("Worlds", font))
 worlds_menu.add(world_list)
 worlds_menu.add(world_details)
-worlds_menu.add(Row([play_button, duplicate_button, export_button, delete_button]), space_before=4)
-worlds_menu.add(Row([Button("Import Folder", font, (0, 0), lambda: import_with_dialog("folder")),
-                     Button("Import .zip", font, (0, 0), lambda: import_with_dialog("zip")),
-                     Button("Open Folder", font, (0, 0), open_worlds_folder),
-                     Button("Back", font, (0, 0), go_back)]))
+world_tabs = list_tabs(small_font, "world", [duplicate_button, delete_button],   # (19.5)
+                       [Button("Import folder", font, (0, 0), lambda: import_with_dialog("folder")),
+                        Button("Import .zip", font, (0, 0), lambda: import_with_dialog("zip"))],
+                       [export_button], [Button("Open folder", font, (0, 0), open_worlds_folder)], width=820,
+                       words={"This": "Make a copy to change in Create, or remove it",
+                              "New": "Bring one in. (Maps are made in Create.)"})
+worlds_menu.add(world_tabs)
+world_list.button = play_button
+worlds_menu.add(Row([play_button, Button("Back", font, (0, 0), go_back)], spacing=60))
 
 # (17b) Duplicate: the new world's name
 world_name_title = Label("Duplicate", font)
@@ -1918,6 +1922,7 @@ confirm_third_button = Button("", font, (0, 0), lambda: answer("third"))   # (16
 confirm_row = Row([confirm_yes_button, confirm_no_button], spacing=60)
 confirm_menu.add(confirm_text)
 confirm_menu.add(confirm_row, space_before=10)
+confirm_menu.cursor.start_last = True   # (19.5: on No or Cancel, so pressing Z twice doesn't delete something)
 
 # --- Character picker and editor (who you play as; see characters.py) ---
 
@@ -1949,10 +1954,10 @@ def open_picker(world_id, from_worlds=False, online=None):
             game.rules_query = NetClient(online["host"], online["port"], "rules")
         if game.pick_rules is not None:
             game.pick_checker = Checker(game.pick_rules.character_rule(world), world.root)
-        pick_bottom.widgets = [pick_import, pick_export, pick_rules_button, pick_back]
+        pick_bottom.widgets = [pick_play, pick_rules_button, pick_back]
     else:
         pick_for.set_text(f"for {world.info.name}")
-        pick_bottom.widgets = [pick_import, pick_export, pick_back]
+        pick_bottom.widgets = [pick_play, pick_back]
     pick_rules_button.enabled = game.pick_rules is not None
     refresh_characters(select_id=settings["last_character"])
     open_menu(pick_menu)
@@ -2116,6 +2121,7 @@ def refresh_characters(select_id=None, note=None):
         rows.append((character.name, character_subtitle(character), color))
     index = next((i for i, c in enumerate(characters) if c.id == select_id), 0 if characters else None)
     character_list.set_items(rows, index)
+    start_tab(pick_tabs, bool(characters))   # (19.5)
     if problems and note is None:
         note = (f"{len(problems)} character file(s) couldn't be read; see the console.", ERROR_COLOR)
     show_character(note=note)
@@ -2173,8 +2179,7 @@ def show_character(_index=None, note=None):
             lines.append(("Getting this server's rules...", GREY))
         rule = game.pick_checker.rule
         if rule.looks == "approved" and not any(a.fingerprint in rule.approved_looks for a in list_looks()):
-            lines.append(("You have none of the looks allowed here yet (content sharing will bring "
-                          "them later).", GREY))
+            lines.append(("None of the looks allowed here is on this PC yet.", GREY))
     character_details.set_lines(lines)
 
 
@@ -2274,7 +2279,7 @@ def agree_before_joining(client, rules, world):
         game.pending_join = None
         client.close()
         open_menu(pick_menu)
-        show_character(note=("To play there, you need to agree to its rules.", ERROR_COLOR))
+        show_character(note=("Playing there means agreeing to its rules.", ERROR_COLOR))
     open_rules("agree", rules, world, f"Rules of {name}",
                note=f"Read the rules of {name}, then agree to play there.",
                character_note=reasons or None, on_agree=agreed, on_leave=leave)
@@ -2323,6 +2328,7 @@ def open_editor(character=None):
     game.edit_elements = tuple(character.elements) if character else DEFAULT_ELEMENTS
     edit_error.set_text("")
     show_edit_choices()
+    edit_tabs.show("Who they are")   # (19.5)
     open_menu(edit_menu)
     name_field.focus()
 
@@ -2382,12 +2388,12 @@ def open_portraits(note=None):
     if from_look:
         lines.append(("These faces come with the look. Click one to make it their usual expression."
                       + (" In a form, chat shows that form's." if len(faces.by_form) > 1 else ""), GREY))
-        lines.append(("Faces of their own (Use a set, or pictures in the Folder) are used instead of the look's.", GREY))
+        lines.append(("Faces of their own (New > Use a set, or pictures in the folder) are used instead of the look's.", GREY))
     elif game.editing is None:
         lines.append(("Save the character first: their portraits live in their own folder.", NOTE_COLOR))
     elif faces is None:
         lines.append(("No portraits yet. Put one .png per expression (neutral.png, happy.png...) in "
-                      "their Folder, then press Refresh.", GREY))
+                      "their folder (Files), then press Refresh.", GREY))
     else:
         if not faces.shareable:
             lines.append((f"These are {faces.total_bytes >> 10} KB: over 256 KB, so others won't see "
@@ -2404,6 +2410,8 @@ def open_portraits(note=None):
                                                            or (own_faces and look_face_count() > 0))   # (19f.1.5)
     save_set_button.enabled = own_faces
     into_look_button.enabled = own_faces   # (19f.1.5)
+    if not portrait_menu.visible:   # (19.5)
+        start_tab(portrait_tabs, own_faces)
     open_menu(portrait_menu)
 
 
@@ -2576,6 +2584,7 @@ def return_to_editor():
     show_edit_choices()
     open_menu(edit_menu)
     if not name_field.text:
+        edit_tabs.show("Who they are")
         name_field.focus()   # (19g.1: a new character: the look came first)
 
 
@@ -2583,6 +2592,7 @@ def finish_edit():
     name, problem = check_name(name_field.text, game.characters, editing=game.editing)
     if problem:
         edit_error.set_text(problem, ERROR_COLOR)
+        edit_tabs.show("Who they are")   # (19.5)
         name_field.focus()
         return
     bio = clean_text(bio_field.text, MAX_BIO)
@@ -2635,6 +2645,17 @@ def report_problems(assets):
     game.look_problems.update(new)
 
 
+def show_for_character(bottom: Any, choose, tabs: Any, make_own_button):
+    """(19.5) A list of looks or voices opened from Create has nobody to choose for: no Choose or Make own."""
+    back = bottom.widgets[-1]
+    bottom.widgets = [back] if game.manage else [choose, back]
+    look_grid.choosing = game.manage is None
+    this = tabs.pages[0]
+    this.widgets = [w for w in this.widgets if w is not make_own_button]
+    if not game.manage:
+        this.widgets.insert(1, make_own_button)
+
+
 def open_look_gallery(note=None, select=None):
     own = game.editing.own_look_file() if game.editing is not None else None
     looks = ([look_asset(own, "character", OWN)] if own is not None else []) + list_looks()
@@ -2647,7 +2668,10 @@ def open_look_gallery(note=None, select=None):
                          if game.manage else f"Badges show what {game.pending_world_name} allows" if badge else
                          "Double-click a look to wear it")
     look_grid.set_looks(looks, select or game.edit_own_name or game.edit_look, badge)
+    show_for_character(look_bottom, choose_look_button, look_tabs, own_look_button)   # (19.5)
     show_gallery_look(note)
+    if not gallery_menu.visible:   # (19.5; Refresh stays on Files)
+        start_tab(look_tabs, bool(looks))
     open_menu(gallery_menu)
 
 
@@ -2662,8 +2686,8 @@ def show_gallery_look(note=None):
     edit_look_button.enabled = export_look_button.enabled = asset is not None and asset.source == "yours"   # (17c)
     lines = [note] if note else []
     if asset is None:
-        lines.append(("No looks yet. Press Import to make one from pictures, or put a look's .png and .json "
-                      "in the Folder, then press Refresh.", GREY))
+        lines.append(("No looks yet. New > Import makes one from pictures, or put a look's .png and .json "
+                      "in the folder (Files), then press Refresh.", GREY))
     elif not asset.usable:
         lines.append((asset.problem, ERROR_COLOR))
     else:
@@ -2690,7 +2714,7 @@ def big_look_note(json_path):
     if not size or size <= SHARE_LIMITS[LOOK]:
         return None
     return (f"This look is {size_text(size)}: other players can only be sent {size_text(SHARE_LIMITS[LOOK])}, "
-            "so online they'd see you as the Default look.")
+            "so online they'd see the Default look.")
 
 
 def choose_look():
@@ -2754,6 +2778,7 @@ def open_voice_list(note=None, select=None):
     game.voices = voices
     badge = rule_badge(VOICE)
     voice_title.set_text("Voices" if game.manage else "Choose a voice")
+    show_for_character(voice_bottom, choose_voice_button, voice_tabs, own_voice_button)   # (19.5)
     voice_for.set_text("Your voices and the game's (drop a .wav or .ogg here to add one)" if game.manage else
                        f"Badges show what {game.pending_world_name} allows" if badge else "Click a voice to hear it")
     rows = []
@@ -2767,6 +2792,8 @@ def open_voice_list(note=None, select=None):
     wanted = select or game.edit_voice
     voice_list.set_items(rows, names.index(wanted) if wanted in names else (0 if names else None))
     show_voice(note=note)
+    if not voice_menu.visible:   # (19.5)
+        start_tab(voice_tabs, bool(voices))
     open_menu(voice_menu)
 
 
@@ -2786,7 +2813,7 @@ def show_voice(index=None, note=None):
     own_voice_button.enabled = usable and voice.source != "character" and game.editing is not None
     lines = [note] if note else []
     if voice is None:
-        lines.append(("No voices. Put a .wav or .ogg in the Voices Folder, then press "
+        lines.append(("No voices. Put a .wav or .ogg in the folder (Files), then press "
                       "Refresh.", GREY))
     elif not usable:
         lines.append((voice.problem, ERROR_COLOR))
@@ -2887,7 +2914,7 @@ def finish_character_import(pending, keep_both):
         open_menu(pick_menu)
         return
     if back is not None:   # (17b)
-        toast.show(f"Imported {character.name}. Pick them when you play a world.", OK_COLOR)
+        toast.show(f"Imported {character.name}. Pick them to play a world.", OK_COLOR)
         back()
         return
     refresh_characters(select_id=character.id, note=(f"Imported {character.name}.", OK_COLOR))
@@ -2930,47 +2957,58 @@ character_list = ListBox(font, small_font, 820, rows=3, on_select=show_character
                          empty_text="No characters yet")
 character_details = TextBlock(small_font, 820, lines=4)
 pick_play = Button("Play", font, (0, 0), play_selected_character)
-pick_new = Button("New", font, (0, 0), lambda: ask_new_character())   # (19g.1: a vessel, or a look you have)
+pick_new = Button("Make one", font, (0, 0), lambda: ask_new_character())   # (19g.1: a vessel, or a look you have)
 pick_edit = Button("Edit", font, (0, 0), lambda: open_editor(selected_character()))
 pick_delete = Button("Delete", font, (0, 0), delete_selected_character)
-pick_menu.add(Label("Choose a character", font))
+pick_menu.add(Label("Choose a character", font, padding=4))
 pick_menu.add(pick_for)
 pick_menu.add(character_list, space_before=4)
 pick_menu.add(character_details)
-pick_menu.add(Row([pick_play, pick_new, pick_edit, pick_delete]), space_before=4)
 pick_back = Button("Back", font, (0, 0), go_back)
 pick_rules_button = Button("Rules", font, (0, 0), show_pick_rules)
 pick_import = Button("Import", font, (0, 0), import_character_with_dialog)
 pick_export = Button("Export", font, (0, 0), export_selected_character)
-pick_bottom = Row([pick_import, pick_export, pick_back], spacing=40)
+pick_tabs = list_tabs(small_font, "character", [pick_edit, pick_delete], [pick_new, pick_import], [pick_export], width=820,   # (19.5)
+                      words={"This": "Change or remove the picked one"})
+pick_menu.add(pick_tabs)
+character_list.button = pick_play
+pick_bottom = Row([pick_play, pick_back], spacing=60)
 pick_menu.add(pick_bottom)
 
 edit_title = Label("New character", font)
-name_field = TextField(font, 600, MAX_NAME, placeholder="Name",
+name_field = TextField(font, 580, MAX_NAME, placeholder="Name",
                        on_enter=lambda: bio_field.focus())
-bio_field = TextField(small_font, 600, MAX_BIO, lines=3,
+bio_field = TextField(small_font, 580, MAX_BIO, lines=3,
                       placeholder="A few words about them (optional)", on_enter=finish_edit)
 look_button = Button("Look: Default", font, (0, 0), lambda: open_look_gallery(), padding=5)
 voice_button = Button("Voice: Default", font, (0, 0), lambda: open_voice_list(), padding=5)
 portraits_button = Button("Portraits: none", font, (0, 0), lambda: open_portraits(), padding=5)
 soul_button = Button("SOUL: Red", font, (0, 0), lambda: open_soul(), padding=5)   # (19a)
-look_preview = SpritePreview()
-edit_error = TextBlock(small_font, 600, lines=2, align="center")
-edit_menu.add(edit_title)
-edit_menu.add(Label("Name", small_font, color=GREY, padding=4), space_before=2)
-edit_menu.add(name_field)
-edit_menu.add(Label("Bio", small_font, color=GREY, padding=4))
-edit_menu.add(bio_field)
-edit_menu.add(Row([look_preview, Column([Row([look_button, voice_button], spacing=12),   # (19a: two by two, with SOUL)
-                                         Row([portraits_button, soul_button], spacing=12)], spacing=4)],
-                  spacing=30))
-edit_menu.add(edit_error)
+look_preview = SpritePreview(size=(190, 362), zoom=6)   # (19.5: bigger, and always there)
+edit_error = TextBlock(small_font, 820, lines=1, align="center")
 spells_button = Button("Old spells: none", small_font, (0, 0), lambda: open_spells())   # (19f.1: in kind_menu)
-kind_button = Button("Human", small_font, (0, 0), lambda: open_kind())   # (19f.1)
-attacks_button = Button("Attacks: none", small_font, (0, 0), lambda: open_attacks())
-edit_menu.add(Row([Button("Save", font, (0, 0), finish_edit), kind_button, attacks_button,
-                   Button("Cancel", font, (0, 0), go_back)], spacing=22))
-spell_list = ListBox(font, small_font, 820, rows=4, on_select=toggle_spell)
+kind_button = Button("Human", font, (0, 0), lambda: open_kind(), padding=5)   # (19f.1)
+attacks_button = Button("Attacks: none", font, (0, 0), lambda: open_attacks(), padding=5)
+
+
+def about(words):
+    """The grey line under a button, saying what it's for."""
+    return Label(words, small_font, color=GREY, padding=4)
+
+
+edit_tabs = Tabs(small_font, 620, [   # (19.5: the character at the left, what you change at the right)
+    ("Who they are", None, Column([about("Name"), name_field, about("Bio"), bio_field, kind_button,
+                                     about("Human or monster: it decides what they can do in battles")], spacing=4)),
+    ("Look", None, Column([look_button, about("What they wear, and every way they stand and move"),
+                           voice_button, about("The sound of their words when they talk"),
+                           portraits_button, about("Their face beside what they say")], spacing=6)),
+    ("Battle", None, Column([soul_button, about("Its colour, and the ability that comes with it"),
+                             attacks_button, about("What they use in battles between players (FIGHT)")], spacing=6))])
+edit_menu.add(edit_title)
+edit_menu.add(Row([look_preview, edit_tabs], spacing=24))
+edit_menu.add(edit_error)
+edit_menu.add(Row([Button("Save", font, (0, 0), finish_edit), Button("Cancel", font, (0, 0), go_back)], spacing=60))
+spell_list = ListBox(font, small_font, 820, rows=4, on_select=toggle_spell, toggles=True)
 spell_note = TextBlock(small_font, 820, lines=1, align="center")
 spell_menu.add(Label("Old spells", font))
 spell_menu.add(Label("Only for worlds and servers that let players use them. They're in MAGIC, and cost TP.", small_font,
@@ -2985,13 +3023,13 @@ second_pick = Cycle("Second element", small_font, list(ELEMENTS), "heal", lambda
                     _element_names)
 kind_words = TextBlock(small_font, 820, lines=8)
 kind_menu.add(Label("Human or monster", font))
-kind_menu.add(Label("It decides what they can do in battles. You can change it any time.", small_font, color=GREY))
+kind_menu.add(Label("It decides what they can do in battles. It can be changed any time.", small_font, color=GREY))
 kind_menu.add(kind_pick)
 kind_menu.add(Row([first_pick, second_pick], spacing=40))
 kind_menu.add(kind_words)
 kind_menu.add(Row([Button("Done", font, (0, 0), return_to_editor), spells_button,
                    Button("Cancel", font, (0, 0), cancel_kind)], spacing=40))
-attack_list = ListBox(font, small_font, 820, rows=4, on_select=toggle_attack)
+attack_list = ListBox(font, small_font, 820, rows=4, on_select=toggle_attack, toggles=True)
 attack_note = TextBlock(small_font, 820, lines=1, align="center")
 attack_menu.add(Label("Attacks", font))
 attack_menu.add(Label("What this character attacks with in battles between players (FIGHT).", small_font, color=GREY))
@@ -3000,72 +3038,86 @@ attack_menu.add(attack_note)
 attack_menu.add(Row([Button("New attack", font, (0, 0), new_attack),
                      Button("Done", font, (0, 0), return_to_editor)], spacing=60))
 
-gallery_for = Label("", small_font, color=GREY)
+gallery_for = Label("", small_font, color=GREY, padding=2)
 big_preview = SpritePreview(size=(180, 310), zoom=6)
 look_grid = LookGrid(font, small_font, on_select=show_gallery_look, on_choose=choose_look)
 gallery_details = TextBlock(small_font, 980, lines=2)
 choose_look_button = Button("Choose", font, (0, 0), choose_look)
-copy_look_button = Button("Copy Fingerprint", font, (0, 0),
+copy_look_button = Button("Copy fingerprint", font, (0, 0),
                           lambda: copy_fingerprint(look_grid.selected_asset, show_gallery_look))
-gallery_title = Label("Choose a look", font)   # (18c: "Looks" from Create)
+gallery_title = Label("Choose a look", font, padding=4)   # (18c: "Looks" from Create)
 gallery_menu.add(gallery_title)
 gallery_menu.add(gallery_for)
 gallery_menu.add(Row([big_preview, look_grid], spacing=30), space_before=4)
 gallery_menu.add(gallery_details)
-own_look_button = Button("Make Own", font, (0, 0), lambda: make_own(LOOK))
+own_look_button = Button("Make own", font, (0, 0), lambda: make_own(LOOK))
 edit_look_button = Button("Edit", font, (0, 0), lambda: edit_selected_look())          # (17c)
 export_look_button = Button("Export", font, (0, 0), lambda: export_selected_look())
 rename_look_button = Button("Rename", font, (0, 0), lambda: rename_selected("look"))   # (18c)
 delete_look_button = Button("Delete", font, (0, 0), lambda: delete_selected("look"))
-gallery_menu.add(Row([choose_look_button, own_look_button, copy_look_button, rename_look_button, delete_look_button,
-                      Button("Back", font, (0, 0), go_back)], spacing=24))
-gallery_menu.add(Row([Button("Vessel", font, (0, 0), lambda: new_vessel_look()),   # (19g.1)
-                      Button("Import", font, (0, 0), lambda: import_look_with_dialog()),
-                      Button("Draw", font, (0, 0), lambda: draw_new_look()), edit_look_button,   # (18b)
-                      export_look_button, Button("Library", font, (0, 0),   # (18c)
-                                                 lambda: open_library("look", back=lambda: open_look_gallery())),
-                      Button("Folder", font, (0, 0), lambda: open_asset_folder(
-                          USER_SPRITES_DIR, "a look's .png and .json", show_gallery_look)),
-                      Button("Refresh", font, (0, 0), refresh_looks)], spacing=24), space_before=-4)
+look_tabs = Tabs(small_font, 1000, [   # (19.5: the same categories, in the same order, on every list)
+    ("This look", "Change or remove the picked one", [edit_look_button, own_look_button, rename_look_button, delete_look_button]),
+    ("New", "Put a look together from parts, bring in pictures, or draw one",
+     [Button("Vessel", font, (0, 0), lambda: new_vessel_look()),   # (19g.1)
+      Button("Import", font, (0, 0), lambda: import_look_with_dialog()),
+      Button("Draw", font, (0, 0), lambda: draw_new_look())]),   # (18b)
+    ("Share", "Save the picked one as a file, or see what others shared",
+     [export_look_button, Button("Library", font, (0, 0),   # (18c)
+                                 lambda: open_library("look", back=lambda: open_look_gallery()))]),
+    ("Files", "Where looks are kept, and the code servers know them by",
+     [Button("Folder", font, (0, 0), lambda: open_asset_folder(
+         USER_SPRITES_DIR, "a look's .png and .json", show_gallery_look)),
+      Button("Refresh", font, (0, 0), refresh_looks), copy_look_button])])
+gallery_menu.add(look_tabs)
+look_back_button = Button("Back", font, (0, 0), go_back)
+look_bottom = Row([choose_look_button, look_back_button], spacing=60)
+gallery_menu.add(look_bottom)
 
 voice_for = Label("", small_font, color=GREY)
 voice_list = ListBox(font, small_font, 900, rows=3, on_select=show_voice, empty_text="No voices")
 voice_details = TextBlock(small_font, 900, lines=2)
 choose_voice_button = Button("Choose", font, (0, 0), choose_voice)
 play_voice_button = Button("Play", font, (0, 0), play_sample)
-copy_voice_button = Button("Copy Fingerprint", font, (0, 0),
+copy_voice_button = Button("Copy fingerprint", font, (0, 0),
                            lambda: copy_fingerprint(selected_voice(), show_voice))
 voice_title = Label("Choose a voice", font)   # (18c: "Voices" from Create)
 voice_menu.add(voice_title)
 voice_menu.add(voice_for)
 voice_menu.add(voice_list, space_before=4)
 voice_menu.add(voice_details)
-own_voice_button = Button("Make Own", font, (0, 0), lambda: make_own(VOICE))
-voice_menu.add(Row([choose_voice_button, play_voice_button, own_voice_button, copy_voice_button,
-                    Button("Voices Folder", font, (0, 0), lambda: open_asset_folder(
-                        USER_VOICES_DIR, "a .wav or .ogg", show_voice))], spacing=20))
+own_voice_button = Button("Make own", font, (0, 0), lambda: make_own(VOICE))
 rename_voice_button = Button("Rename", font, (0, 0), lambda: rename_selected("voice"))   # (18c)
 delete_voice_button = Button("Delete", font, (0, 0), lambda: delete_selected("voice"))
 export_voice_button = Button("Export", font, (0, 0), lambda: export_selected_voice())
-voice_menu.add(Row([Button("Import", font, (0, 0), lambda: import_voice_with_dialog()), rename_voice_button,
-                    delete_voice_button, export_voice_button,
-                    Button("Library", font, (0, 0), lambda: open_library("voice", back=lambda: open_voice_list())),
-                    Button("Refresh", font, (0, 0), refresh_voices), Button("Back", font, (0, 0), go_back)], spacing=22))
+voice_tabs = list_tabs(small_font, "voice", [play_voice_button, own_voice_button, rename_voice_button, delete_voice_button],   # (19.5)
+                       [Button("Import", font, (0, 0), lambda: import_voice_with_dialog())],
+                       [export_voice_button, Button("Library", font, (0, 0),
+                                                    lambda: open_library("voice", back=lambda: open_voice_list()))],
+                       [Button("Folder", font, (0, 0), lambda: open_asset_folder(USER_VOICES_DIR, "a .wav or .ogg", show_voice)),
+                        Button("Refresh", font, (0, 0), refresh_voices), copy_voice_button],
+                       words={"This": "Hear the picked one, or change it", "New": "Bring in a sound: .wav or .ogg",
+                              "Files": "Where voices are kept, and the code servers know them by"})
+voice_menu.add(voice_tabs)
+voice_list.button = choose_voice_button
+voice_back_button = Button("Back", font, (0, 0), go_back)
+voice_bottom = Row([choose_voice_button, voice_back_button], spacing=60)
+voice_menu.add(voice_bottom)
 
-portrait_for = Label("", small_font, color=GREY)
+portrait_for = Label("", small_font, color=GREY, padding=2)
 portrait_strip = PortraitStrip(small_font, width=900, on_pick=pick_portrait, keys=True)
-portrait_big = FacePreview(small_font, (180, 180))
+portrait_big = FacePreview(small_font, (150, 150))
 portrait_details = TextBlock(small_font, 900, lines=3, align="center")
 portraits_folder_button = Button("Folder", font, (0, 0), open_portraits_folder)
-portrait_menu.add(Label("Portraits", font))
+portrait_menu.add(Label("Portraits", font, padding=4))
 portrait_menu.add(portrait_for)
 portrait_menu.add(portrait_big, space_before=4)
 portrait_menu.add(portrait_strip)
 portrait_menu.add(portrait_details)
 soul_picker = SoulPicker(font, small_font, on_change=lambda value: soul_page_buttons())   # (19a) the character's SOUL
 soul_menu.add(Label("SOUL", font))
-soul_menu.add(Label("Your SOUL's colour: one of the seven (each has its own ability), or your own", small_font, color=GREY))
+soul_menu.add(Label("The SOUL's colour: one of the seven (each has its own ability), or a custom one", small_font, color=GREY))
 soul_menu.add(soul_picker, space_before=6)
+soul_menu.cursor.letters = False   # (19.5: WASD try the SOUL)
 build_button = Button("Build its ability", font, (0, 0), lambda: build_ability())   # (19f.2)
 my_souls_button = Button("My SOULs", font, (0, 0), lambda: pick_my_soul())
 keep_soul_button = Button("Save to My SOULs", font, (0, 0), lambda: save_to_my_souls())
@@ -3158,7 +3210,7 @@ def new_with_look():
 
 def ask_new_character():
     """The character picker's New: a vessel, or a look you have."""
-    ask("Make a vessel, put together from parts? Or pick a look you already have?", start_vessel_steps,
+    ask("Make a vessel, put together from parts? Or pick a look that's there already?", start_vessel_steps,
         new_with_look, back_to=pick_menu, yes="Make a vessel", no="Pick a look",
         third=("Cancel", None))
 
@@ -3287,7 +3339,7 @@ def open_vessel_look(vessel, name, look_id=None, draft=False, saved=None):
         vessel_maker.look = vessels.save(made, new_name, vessel_maker.look)
         vessel_maker.where = f"{vessel_maker.look}.json"
         return (f"Saved {new_name}: it's in your looks." if first else
-                f"Saved {new_name}. A character who has it as their own (Make Own) keeps the old one until you press Make Own again."), False
+                f"Saved {new_name}. A character who has it as their own (Make own) keeps the old one until you press Make own again."), False
 
     def leave():
         game.state = "menu"
@@ -3434,9 +3486,14 @@ def soul_now():
 use_set_button = Button("Use a set", font, (0, 0), lambda: open_set_pick())   # (18c)
 save_set_button = Button("Save as a set", font, (0, 0), lambda: save_faces_as_set())
 into_look_button = Button("Put in the look", font, (0, 0), lambda: faces_into_look())   # (19f.1.5)
-portrait_menu.add(Row([use_set_button, save_set_button, into_look_button, portraits_folder_button,
-                       Button("Refresh", font, (0, 0), lambda: open_portraits(note=("Portraits reloaded.", OK_COLOR))),
-                       Button("Done", font, (0, 0), go_back)], spacing=28))
+portrait_tabs = Tabs(small_font, 900, [   # (19.5)
+    ("These faces", "Keep them for other characters, or give them to the look", [save_set_button, into_look_button]),
+    ("New", "Take the faces of a set (Create > Portraits)", [use_set_button]),
+    ("Files", "Where this character's faces are kept", [
+        portraits_folder_button,
+        Button("Refresh", font, (0, 0), lambda: open_portraits(note=("Portraits reloaded.", OK_COLOR)))])])
+portrait_menu.add(portrait_tabs)
+portrait_menu.add(Button("Done", font, (0, 0), go_back))
 
 # Replace / Keep both / Cancel, when importing a character you already have
 clash_text = TextBlock(small_font, 760, lines=7, align="center")
@@ -3476,11 +3533,11 @@ def show_host_master(note=None):
     if note:
         host_error.set_lines([note])
     elif has_master:
-        host_error.set_lines([("You'll get a join code to give friends.", GREY)])
+        host_error.set_lines([("Starting gives a join code to pass on to friends.", GREY)])
     elif master_finder.looking and settings["master_mode"] != "off":
         host_error.set_lines([("Finding the master server...", GREY)])
     else:
-        host_error.set_lines([(f"{no_master()} Only your network and people with your address can join.", GREY)])
+        host_error.set_lines([(f"{no_master()} Only people on the same network, or with the address, can join.", GREY)])
 
 
 def toggle_router(value):
@@ -3493,8 +3550,8 @@ def toggle_router(value):
     def agreed():
         host_router.set_value(True)
         set_setting(settings, "open_router_port", True)
-    ask("Open a port on your router? Anyone online who finds it can try to connect. "
-        "It closes when you stop hosting.", on_yes=agreed, back_to=host_menu)
+    ask("Open a port on the router? Anyone online who finds it can try to connect. "
+        "It closes when hosting stops.", on_yes=agreed, back_to=host_menu)
 
 
 def start_hosting():
@@ -3511,7 +3568,7 @@ def start_hosting():
                                ERROR_COLOR)])
         return
     if wait_for_master(start_hosting, lambda: host_menu.visible):   # (19e fix 2)
-        host_error.set_lines([("Finding the master server, then your server starts...", GREY)])
+        host_error.set_lines([("Finding the master server, then the server starts...", GREY)])
         return
     try:
         master = master_now()
@@ -3545,7 +3602,7 @@ def open_join_menu(note=None):
         try:
             game.finder = LanFinder()
         except OSError as err:
-            note = note or (f"Can't look for games on your network ({err}).", ERROR_COLOR)
+            note = note or (f"Can't look for games on this network ({err}).", ERROR_COLOR)
     join_address_field.set_text(settings["join_address"])
     game.lan_shown = None
     game.online_games, game.master_problem, game.listed_at = [], None, -100.0
@@ -3608,7 +3665,7 @@ def update_lan_list():
         other = version_differs(server.get("game"))   # (16b.5: yellow; grey if it turns you away)
         turned_away = other and server.get("other_versions") == "turn_away"
         detail = (f"{world.get('name', '?')}  -  {server.get('players', '?')}/{server.get('max', '?')}"
-                  f" players  -  {where}") if ok else "A different version that can't connect to yours"
+                  f" players  -  {where}") if ok else "A different version that can't connect to this one"
         rows.append((f"{str(server.get('name', '?'))[:40]}  ({shown_version(server.get('game'))})", detail,
                      GREY if not ok or turned_away else YELLOW if other else WHITE))
     keys = [(s["address"], s.get("code")) for s in servers]
@@ -3695,11 +3752,11 @@ def server_answered(info, host=None, port=None, code=None, rules=None):
     turn_away = info.get("other_versions") or (rules.get("other_versions") if isinstance(rules, dict) else None)
     found = None   # (17a) the copy of its world you have
     if info.get("protocol") != PROTOCOL:
-        problem = (f"{name} runs a different version of Linked Reality that can't connect to yours "
-                   f"({shown_version(theirs)}; you have {shown_version(GAME_VERSION)}).")
+        problem = (f"{name} runs a different version of Linked Reality that can't connect to this one "
+                   f"({shown_version(theirs)}; this is {shown_version(GAME_VERSION)}).")
     elif turn_away == "turn_away" and version_differs(theirs):
         problem = (f"{name} only lets in players on {shown_version(theirs)}. "
-                   f"You have {shown_version(GAME_VERSION)}.")
+                   f"This is {shown_version(GAME_VERSION)}.")
     elif info.get("players", 0) >= info.get("max", 1):
         problem = f"{name} is full."
     else:
@@ -3712,10 +3769,10 @@ def server_answered(info, host=None, port=None, code=None, rules=None):
         else:
             try:
                 open_world(str(world.get("id")))
-                what = (f"{name} runs {world.get('name', 'a world')}, but your copy is different "
+                what = (f"{name} runs {world.get('name', 'a world')}, but the copy here is different "
                         "from theirs.")
             except WorldError:
-                what = f"{name} runs {world.get('name', 'a world')} ({world.get('id')}), which you don't have."
+                what = f"{name} runs {world.get('name', 'a world')} ({world.get('id')}), which isn't on this PC."
             if not versions_has(theirs, "world_download"):
                 problem = (what + " Import it from the Worlds menu: downloading worlds needs "
                            f"{shown_version(FEATURES['world_download'])} or newer on the server.")
@@ -3740,7 +3797,7 @@ def server_answered(info, host=None, port=None, code=None, rules=None):
         then = go_in
     if version_differs(theirs):   # (16b.5) asked every time
         join_status.set_lines([])
-        ask(f"This server runs {shown_version(theirs)} and you have {shown_version(GAME_VERSION)}. "
+        ask(f"This server runs {shown_version(theirs)} and this game is {shown_version(GAME_VERSION)}. "
             "Some things may be missing or work differently. Join anyway?",
             on_yes=then, back_to=join_menu, yes="Join anyway", no="Back")
     else:
@@ -3783,7 +3840,7 @@ def show_download():
         if problem:
             lines.append((problem, ERROR_COLOR))
         else:
-            lines.append((f"{server} runs {world}, and you don't have the same copy. Download it "
+            lines.append((f"{server} runs {world}, and that copy isn't on this PC. Download it "
                           f"({size_text(fetch.need)}, {download_about(fetch.need, fetch.relayed, fetch.relay_kb)}) and join?", WHITE))
             if fetch.reused:
                 lines.append((f"({size_text(fetch.reused)} of it is already on this computer.)", GREY))
@@ -3864,14 +3921,16 @@ host_public = Toggle("List publicly", font, False, lambda value: None)
 host_router = Toggle("Open router port", font, False, toggle_router)
 SECURITY_NOTE = "Not encrypted yet: don't share passwords or personal info in-game."
 host_error = TextBlock(small_font, 640, lines=2, align="center")
-host_menu.add(Label("Host a game", font))
-host_menu.add(Label(SECURITY_NOTE, small_font, color=GREY))
-host_menu.add(host_world, space_before=8)
-host_menu.add(Row([Column([Label("Server name", small_font, color=GREY), host_name_field], spacing=4),
-                   Column([Label("Port", small_font, color=GREY), host_port_field], spacing=4)],
+host_menu.add(Label("Host a game", font, padding=4))
+host_menu.add(Label(SECURITY_NOTE, small_font, color=GREY, padding=4))
+host_menu.add(host_world, space_before=4)
+host_menu.add(Row([Column([Label("Server name", small_font, color=GREY, padding=4), host_name_field], spacing=2),
+                   Column([Label("Port", small_font, color=GREY, padding=4), host_port_field], spacing=2)],
                   spacing=24))
-host_menu.add(Row([host_lan, host_public], spacing=40))
-host_menu.add(host_router)
+host_menu.add(Label("Who can find it", small_font, color=YELLOW, padding=4), space_before=8)   # (19.5)
+host_menu.add(Lines([(host_lan, "Shows it to people on the same network"),
+                     (host_public, "Shows it to everyone, in Join a game"),
+                     (host_router, "Lets people in by address, from anywhere")], small_font, 760))
 host_menu.add(host_error)
 host_menu.add(Row([Button("Start", font, (0, 0), start_hosting),
                    Button("Rules", font, (0, 0), edit_host_rules),
@@ -3882,12 +3941,15 @@ lan_list = ListBox(font, small_font, 760, rows=3, on_select=pick_lan_server,
 join_address_field = TextField(font, 560, 120, placeholder="192.168.1.20:7777 or K7Q-2MX",
                                on_enter=join_typed_address)
 join_status = TextBlock(small_font, 760, lines=2, align="center")
-join_menu.add(Label("Join a game", font))
-join_menu.add(Label(SECURITY_NOTE, small_font, color=GREY))
-join_menu.add(lan_list, space_before=4)
+join_menu.add(Label("Join a game", font, padding=4))
+join_menu.add(Label(SECURITY_NOTE, small_font, color=GREY, padding=4))
+join_menu.add(Label("Open games", small_font, color=YELLOW, padding=4), space_before=8)   # (19.5)
+join_menu.add(lan_list)
+join_menu.add(Label("Or a friend's join code or address", small_font, color=YELLOW, padding=4), space_before=8)
 join_menu.add(join_address_field)
 join_menu.add(join_status)
-join_menu.add(Row([Button("Join", font, (0, 0), join_typed_address),
+lan_list.button = Button("Join", font, (0, 0), join_typed_address)
+join_menu.add(Row([lan_list.button,
                    Button("Back", font, (0, 0), go_back)], spacing=60))
 
 # Settings menu
@@ -3993,7 +4055,7 @@ def show_master_setting(field=True):
     if mode == "off":
         text = "Off: no join codes, online games or library"
     elif own_master():
-        text = "Join codes, online games and the library: your own server"
+        text = "Join codes, online games and the library: the server typed here"
     elif mode == "own":
         text = "Type its address and press Enter. Left empty, it's automatic"
     elif master_finder.looking:
@@ -4078,54 +4140,55 @@ master_field = TextField(font, 400, 120, placeholder="AUTO", on_enter=keep_maste
 master_mode_pick = watch(Cycle("Master server", font, ["auto", "own", "off"], settings["master_mode"], on_master_mode,
                                {"auto": "Automatic", "own": "My own", "off": "Off"}), "master_mode")   # (19e fix 2)
 master_note = TextBlock(small_font, 760, lines=1, align="center")
-settings_menu.add(Label("Settings", font))
-settings_menu.add(Row([volume_slider("Master", "master", release_sound="click", width=290),   # (19d fix 1: side by side,
-                       volume_slider("Music", "music", width=290),                            # so Settings fits)
-                       volume_slider("Sound FX", "sfx", release_sound="click", width=290)], spacing=36), space_before=8)
-settings_menu.add(Row([watch(Toggle("Mute", font, settings["muted"], on_mute_toggled), "muted"), fullscreen_toggle,
-                       watch(Toggle("Animations", font, settings["animations"], on_animations_toggled), "animations")],
-                      spacing=40), space_before=8)   # (19d fix 1: Animations)
-settings_menu.add(Row([watch(Toggle("SOUL hints", font, settings["soul_hints"], on_soul_hints_toggled), "soul_hints"),
-                       watch(Toggle("Coloured numbers", font, settings["colour_numbers"], on_colour_numbers_toggled),
-                             "colour_numbers")], spacing=40))
-settings_menu.add(Row([Button("Chat", font, (0, 0), lambda: open_menu(chat_settings_menu)),
-                       Button("Your data", font, (0, 0), lambda: open_data_menu()),   # (18a fix 1)
-                       Button("Copy my player ID", font, (0, 0), copy_player_id)], spacing=40))
-settings_menu.add(Row([master_mode_pick, master_field], spacing=24))   # (19e fix 2)
-settings_menu.add(master_note)
-refresh_master()   # (looks the address up in the background, if it's Automatic)
-show_master_setting()
-settings_menu.add(Button("Back", font, center=(0, 0), callback=go_back), space_before=8)
-
-# Settings > Chat
-chat_settings_menu.add(Label("Chat", font))
-chat_settings_menu.add(watch(Toggle("IC as boxes", font, settings["chat_boxes"],
-                                    lambda on: set_setting(settings, "chat_boxes", on)), "chat_boxes"), space_before=8)
-chat_settings_menu.add(Label("Show every IC line as a Deltarune box, not a bubble", small_font, color=GREY))
-chat_settings_menu.add(watch(Toggle("Save chat logs", font, settings["chat_logs"], on_chat_logs_toggled), "chat_logs"))
-chat_settings_menu.add(Label("A copy of chat in UserData/chatlogs", small_font, color=GREY))
-chat_settings_menu.add(Row([watch(Toggle("Word filter", font, settings["word_filter"], on_word_filter_toggled), "word_filter"),
-                            Button("Edit list", font, (0, 0), edit_word_list)], spacing=40))
-chat_settings_menu.add(Label("Words on your list show as **** (only for you)", small_font, color=GREY))
-chat_settings_menu.add(watch(Cycle("Trade requests", font, ["everyone", "nobody"], settings["trade_requests"],
-                                   lambda value: set_setting(settings, "trade_requests", value),
-                                   {"everyone": "Everyone", "nobody": "Nobody"}), "trade_requests"))   # (16e)
-chat_settings_menu.add(Label("Who may ask you to trade on a server", small_font, color=GREY))
-chat_settings_menu.add(Button("Back", font, (0, 0), go_back), space_before=8)
-
-# (18a fix 1) Settings > Your data: where it's kept, and bringing an older version's in
-data_where = TextBlock(small_font, 760, lines=2, align="center")
+data_where = TextBlock(small_font, 760, lines=2, align="center")   # (18a fix 1) where it's kept, and an older version's
 data_words = TextBlock(small_font, 760, lines=2, align="center")
 data_note = TextBlock(small_font, 760, lines=3, align="center")
 data_bring_button = Button("Bring in an older version's data", font, (0, 0), lambda: bring_data_with_dialog())
-data_menu.add(Label("Your data", font))
-data_menu.add(Label("Characters, saves, worlds, settings and your player ID", small_font, color=GREY))
-data_menu.add(data_where, space_before=6)
-data_menu.add(data_words)
-data_menu.add(Button("Open the folder", font, (0, 0), lambda: desktop.open_folder(paths.USER_DIR)), space_before=4)
-data_menu.add(data_bring_button)
-data_menu.add(data_note)
-data_menu.add(Button("Back", font, (0, 0), go_back), space_before=4)
+SETTINGS_WIDTH = 860   # the rows inside the box
+settings_tabs = Tabs(small_font, 920, [   # (19.5)
+    ("Sound", None, Column([
+        volume_slider("Master", "master", release_sound="click", width=560),
+        volume_slider("Music", "music", width=560),
+        volume_slider("Sound FX", "sfx", release_sound="click", width=560),
+        watch(Toggle("Mute", font, settings["muted"], on_mute_toggled), "muted")], spacing=14)),
+    ("Screen", None, Lines([
+        (fullscreen_toggle, "The whole screen, or a window"),
+        (watch(Toggle("Animations", font, settings["animations"], on_animations_toggled), "animations"),   # (19d fix 1)
+         "Menus sliding in, screens fading, the gliding heart")], small_font, SETTINGS_WIDTH, spacing=6)),
+    ("Game", None, Lines([
+        (watch(Toggle("SOUL hints", font, settings["soul_hints"], on_soul_hints_toggled), "soul_hints"),
+         "In battles, a line saying what the SOUL's state does"),
+        (watch(Toggle("Coloured numbers", font, settings["colour_numbers"], on_colour_numbers_toggled), "colour_numbers"),
+         "Damage in the SOUL colour of whoever hit")], small_font, SETTINGS_WIDTH, spacing=6)),
+    ("Chat", None, Lines([
+        (watch(Toggle("IC as boxes", font, settings["chat_boxes"], lambda on: set_setting(settings, "chat_boxes", on)),
+               "chat_boxes"), "Every IC line as a Deltarune box, not a bubble"),
+        (watch(Toggle("Save chat logs", font, settings["chat_logs"], on_chat_logs_toggled), "chat_logs"),
+         "A copy of chat in UserData/chatlogs"),
+        (watch(Toggle("Word filter", font, settings["word_filter"], on_word_filter_toggled), "word_filter"),
+         "Words on the list show as **** (only on this PC)"),
+        (Button("Edit list", font, (0, 0), edit_word_list), "The words it hides"),
+        (watch(Cycle("Trade requests", font, ["everyone", "nobody"], settings["trade_requests"],
+                     lambda value: set_setting(settings, "trade_requests", value),
+                     {"everyone": "Everyone", "nobody": "Nobody"}), "trade_requests"),   # (16e)
+         "Who may send trade requests")], small_font, SETTINGS_WIDTH)),
+    ("Online", None, Column([Row([master_mode_pick, master_field], spacing=24), master_note,   # (19e fix 2)
+                             Button("Copy my player ID", font, (0, 0), copy_player_id),
+                             Label("Server owners need it to make someone staff", small_font, color=GREY, padding=0)], spacing=8)),
+    ("Your data", "Characters, saves, worlds, settings and the player ID", Column([
+        data_where, data_words, Button("Open the folder", font, (0, 0), lambda: desktop.open_folder(paths.USER_DIR)),
+        data_bring_button, data_note], spacing=4))])
+settings_menu.add(Label("Settings", font))
+settings_menu.add(settings_tabs)
+refresh_master()   # (looks the address up in the background, if it's Automatic)
+show_master_setting()
+settings_menu.add(Button("Back", font, center=(0, 0), callback=go_back))
+
+
+def data_tab_open():
+    """(19.5) Settings > Your data shows."""
+    return settings_menu.visible and settings_tabs.name == "Your data"
+
 
 # Pause menu (Escape while in a world)
 pause_menu.add(Label("Paused", font))
@@ -4186,7 +4249,7 @@ def handle_menu_event(evt):
     if evt.type == pygame.DROPFILE and pick_menu.visible:   # a character's .zip
         import_character_from(evt.file)
         return
-    if evt.type == pygame.DROPFILE and data_menu.visible:   # (18a fix 1) an older version's folder
+    if evt.type == pygame.DROPFILE and data_tab_open():   # (18a fix 1) an older version's folder
         ask_bring_data(evt.file)
         return
     if evt.type == pygame.DROPFILE:  # (17b) anything dragged onto the window: the one Import
@@ -4202,6 +4265,8 @@ def handle_menu_event(evt):
         if (evt.type == pygame.MOUSEBUTTONDOWN and evt.button == 1
                 and DEV_TRIGGER.collidepoint(evt.pos)):
             count_dev_click()
+            return
+        if title_cursor.key(evt):   # (19.5)
             return
         for b in main_buttons:
             b.handle_event(evt)
@@ -4632,11 +4697,11 @@ def export_selected_voice():
 # Create > Portraits: portrait sets of your own (18c)
 
 sets_list = ListBox(font, small_font, 900, rows=2, on_select=lambda i: show_portrait_set(),
-                    empty_text="No portrait sets yet. New makes one from pictures, or drop a folder of faces here.")
+                    empty_text="No portrait sets yet. New > Make one takes pictures, or drop a folder of faces here.")
 sets_strip = PortraitStrip(small_font, width=900, on_pick=lambda name: pick_set_face(name), keys=False)
 sets_details = TextBlock(small_font, 900, lines=2, align="center")
 set_buttons = {name: Button(name, font, (0, 0), action) for name, action in (
-    ("New", lambda: new_set_with_dialog()), ("Rename", lambda: rename_portrait_set()),
+    ("Make one", lambda: new_set_with_dialog()), ("Rename", lambda: rename_portrait_set()),
     ("Delete", lambda: delete_portrait_set()), ("Export", lambda: export_portrait_set()),
     ("Draw a face", lambda: draw_face()), ("Rename face", lambda: rename_set_face()),
     ("Earlier", lambda: move_set_face(-1)), ("Later", lambda: move_set_face(1)),
@@ -4646,11 +4711,14 @@ portrait_sets_menu.add(Label("Sets of faces (one picture per expression) for any
 portrait_sets_menu.add(sets_list, space_before=4)
 portrait_sets_menu.add(sets_strip)
 portrait_sets_menu.add(sets_details)
-portrait_sets_menu.add(Row([set_buttons[n] for n in ("Draw a face", "Rename face", "Earlier", "Later", "Remove face")],
-                           spacing=22))
-portrait_sets_menu.add(Row([set_buttons[n] for n in ("New", "Rename", "Delete", "Export")] +
-                           [Button("Library", font, (0, 0), lambda: open_library("portraits", back=open_portrait_sets)),
-                            Button("Back", font, (0, 0), go_back)], spacing=22))
+sets_tabs = list_tabs(small_font, "set", [set_buttons["Rename"], set_buttons["Delete"]],   # (19.5)
+                      [set_buttons["Make one"], set_buttons["Draw a face"]],
+                      [set_buttons["Export"], Button("Library", font, (0, 0), lambda: open_library("portraits", back=open_portrait_sets))],
+                      extra=[("This face", "What to do with the picked face",
+                              [set_buttons[n] for n in ("Rename face", "Earlier", "Later", "Remove face")])],
+                      words={"This": "Rename or remove the picked one", "New": "A set from pictures, or one more face for this set"})
+portrait_sets_menu.add(sets_tabs)
+portrait_sets_menu.add(Button("Back", font, (0, 0), go_back))
 game.portrait_sets = []
 game.face_pick = None
 
@@ -4662,6 +4730,8 @@ def open_portrait_sets(note=None, select=None):
     keep = select or (selected_set().id if selected_set() is not None else None)
     sets_list.set_items(rows, ids.index(keep) if keep in ids else (0 if ids else None))
     show_portrait_set(note)
+    if not portrait_sets_menu.visible:   # (19.5)
+        start_tab(sets_tabs, bool(rows))
     open_menu(portrait_sets_menu)
 
 
@@ -4678,7 +4748,7 @@ def show_portrait_set(note=None):
     sets_strip.set_faces(faces, game.face_pick)
     lines = [note] if note else []
     if one is None:
-        lines.append(("New makes a set from pictures (one .png per expression: neutral.png, happy.png...), or drop "
+        lines.append(("Make one takes pictures (one .png per expression: neutral.png, happy.png...), or drop "
                       "them here. A character picks a set in the character editor's Portraits.", GREY))
     else:
         picked = f" Picked: {game.face_pick}." if game.face_pick else ""
@@ -4853,7 +4923,8 @@ set_pick_list = ListBox(font, small_font, 820, rows=4, on_select=lambda i: None,
 set_pick_menu.add(Label("Use a portrait set", font))
 set_pick_menu.add(Label("Its faces are copied into the character (replacing theirs)", small_font, color=GREY))
 set_pick_menu.add(set_pick_list, space_before=4)
-set_pick_menu.add(Row([Button("Use it", font, (0, 0), lambda: use_picked_set()), Button("Cancel", font, (0, 0), go_back)],
+set_pick_list.button = Button("Use it", font, (0, 0), lambda: use_picked_set())
+set_pick_menu.add(Row([set_pick_list.button, Button("Cancel", font, (0, 0), go_back)],
                       spacing=40))
 
 
@@ -4883,7 +4954,7 @@ def faces_into_look():
         return
     if look.source not in ("yours", "character") or game.edit_own_from is not None:
         open_portraits(note=(f"{look.title} isn't one of your looks. Make it {character.name}'s own first "
-                             "(Look > Make Own), then put the faces in.", NOTE_COLOR))
+                             "(Look > Make own), then put the faces in.", NOTE_COLOR))
         return
 
     def go():
@@ -5256,10 +5327,10 @@ def look_import_done(made):
     big = big_look_note(USER_SPRITES_DIR / f"{made}.json") if made is not None else None   # (17c fix 1)
     if game.look_from_gallery:
         if made is not None and look_importer.editing:   # (17c: Edit)
-            note: Any = (f"Saved {made}. A character who has it as their own (Make Own) keeps the old one until "
-                         "you press Make Own again.", OK_COLOR)
+            note: Any = (f"Saved {made}. A character who has it as their own (Make own) keeps the old one until "
+                         "you press Make own again.", OK_COLOR)
         elif made is not None:
-            note = (f"Made the look {made}. Choose it to wear it, or Make Own to keep it with this character.",
+            note = (f"Made the look {made}. Choose it to wear it, or Make own to keep it with this character.",
                     OK_COLOR)
         else:
             note = None
@@ -5792,7 +5863,7 @@ def handle_items_event(evt):
         play_sound("click")
         return
     if evt.type == pygame.DROPFILE:
-        toast.show("Items are made with New in Create > Items.")
+        toast.show("Items are made in Create > Items (New > Make one).")
         return
     if any_submenu_open():
         send_to_open_menu(evt)
@@ -6468,8 +6539,8 @@ def open_place_menu(message):
     if message.get("staff") and "shop" not in kinds:   # (16d: a server older than 16d has no shops)
         buttons.append(("Shop (the server needs 16d)", None, False))
     buttons.append(("Back", close_menu, True))
-    note = ("It goes right in front of you, facing your way; you set it up, then press Place it."
-            + ("" if message.get("staff") else " Yours can say things, but not give anything."))
+    note = ("It goes right in front of the character, facing the same way. Set it up, then press Place it."
+            + ("" if message.get("staff") else " Players' things can talk, but not give anything."))
     show_live_menu("Place something", note, buttons, columns=3)
 
 
@@ -6568,7 +6639,7 @@ def report_thing(room_id, thing):
         game.session.send_live("report", room=room_id, id=thing["id"], reason=reason)
     field.on_enter = send
     show_live_menu(f"Report {thing.get('name') or placelib.KIND_NAMES[thing['kind']]}", f"Placed by {thing.get('by_name', '?')}. The staff "
-                   "get your report.", [("Send", send, True), ("Back", close_menu, True)], field=field)
+                   "get the report.", [("Send", send, True), ("Back", close_menu, True)], field=field)
     field.focus()
 
 
@@ -6709,12 +6780,20 @@ def open_settings(from_character_menu):
     game.settings_from_menu = from_character_menu
     refresh_master()   # (19e fix 2)
     show_master_setting()
+    show_data()   # (19.5: its tab may be the one that shows)
     open_menu(settings_menu)
 
 
 # --- (18a fix 1) Your data: one folder for every version (paths.py, userdata.py) ---
 
 def open_data_menu(note=None):
+    """Settings, on Your data."""
+    show_data(note)
+    settings_tabs.show("Your data")
+    open_menu(settings_menu)
+
+
+def show_data(note=None):
     folder, words = userdata.where()
     data_where.set_text(str(folder), WHITE)
     data_words.set_text(words, GREY)
@@ -6723,10 +6802,9 @@ def open_data_menu(note=None):
     if note is None:
         note = ("Pick the older version's game folder (or its UserData folder), or drag it onto this window. "
                 "It's copied: that folder isn't changed." if on_title else
-                "Bringing data in works from the title screen (not while you're in a world).", GREY)
+                "Bringing data in works from the title screen (not inside a world).", GREY)
     text, color = note if isinstance(note, tuple) else (note, GREY)
     data_note.set_text(text, color)
-    open_menu(data_menu)
 
 
 def bring_data_with_dialog():
@@ -6767,7 +6845,7 @@ def ask_bring_data(folder, fresh=False, name=None):
     else:
         question = (f"Bring the characters, saves and worlds from {name} into your data? Nothing you have now is "
                     "replaced, and that folder isn't changed.")
-        ask(question, lambda: bring_data(source, False), back_to=data_menu, yes="Bring them in", no="Cancel")
+        ask(question, lambda: bring_data(source, False), back_to=settings_menu, yes="Bring them in", no="Cancel")
 
 
 def bring_data(source, fresh):
@@ -6784,9 +6862,9 @@ def bring_data(source, fresh):
     if brought.kept:
         note += f" {brought.kept} already here {'were' if brought.kept != 1 else 'was'} kept as they were."
     if brought.kept_key:
-        note += " Your player ID stays the one you have here (the older version's is different)."
+        note += " The player ID here stays (the older version's is different)."
     toast.show(note, OK_COLOR)
-    if data_menu.visible:
+    if data_tab_open():
         open_data_menu((note, OK_COLOR))
 
 
@@ -6936,6 +7014,20 @@ def form_now():
 
 # --- Main loop ---
 key_repeat = KeyRepeat()   # (17b fix 1: holding Backspace keeps deleting, wherever you type)
+pad = Pad()                # (19.5: controllers)
+
+
+def menu_key(evt):
+    """(19.5) In a menu, X goes back as Escape does (not while you type; a controller's B stops the typing)."""
+    if evt.type != pygame.KEYDOWN or evt.key != pygame.K_x or chat.typing or char_menu.visible or not any_submenu_open():
+        return evt
+    if TextField.focused is None:
+        return pygame.event.Event(pygame.KEYDOWN, key=pygame.K_ESCAPE, mod=0, unicode="", scancode=0)
+    if getattr(evt, "pad", False):
+        TextField.focused.blur()
+    return evt
+
+
 while running:
     mouse_at = pygame.mouse.get_pos()
     game.time += dt
@@ -6949,7 +7041,8 @@ while running:
             blips, wait = blips - 1, 0.07
         game.sample = [sample_path, blips, wait] if blips > 0 else None
 
-    for event in with_paste(key_repeat.feed(pygame.event.get(), dt)):   # (19e fix 2: Ctrl+V)
+    for event in with_paste(key_repeat.feed(pad.feed(pygame.event.get()), dt, any_submenu_open(), pressed())):   # (19e fix 2: Ctrl+V)
+        event = menu_key(event)   # (19.5)
         if event.type == pygame.QUIT:
             running = False
             continue
@@ -7046,7 +7139,7 @@ while running:
     if game.state == "overworld" and games_play.contest is not None:   # (19f.3)
         game.play_time += dt
         game.overworld.animate_others(dt)
-        games_play.contest_update(dt, NoKeys() if chat.typing or any_submenu_open() else pygame.key.get_pressed())
+        games_play.contest_update(dt, NoKeys() if chat.typing or any_submenu_open() else pressed())
         if games_play.contest is not None:
             games_play.contest_draw(screen)
         draw_menus(mouse_at)
@@ -7057,7 +7150,7 @@ while running:
         games_play.update(dt)
         if not paused:
             game.overworld.update(dt, NoKeys() if chat.typing or shop_setup.visible or trade_screen.visible
-                                  else pygame.key.get_pressed())   # (16d, 16e: you stand still)
+                                  else pressed())   # (16d, 16e: you stand still)
             if game.overworld.save_wanted and not game.overworld.busy:
                 save_progress()  # a new room, or a script's {"do": "save"}
         elif game.session is not None:
@@ -7080,7 +7173,7 @@ while running:
         if game.transition is not None:
             pass   # (19b: the battle waits for its intro to finish)
         elif not paused:
-            game.view.update(dt, NoKeys() if chat.typing else pygame.key.get_pressed())
+            game.view.update(dt, NoKeys() if chat.typing else pressed())
         elif game.view.shared:
             game.view.update(dt, NoKeys())   # co-op: the others don't wait for your menu
         elif game.session is not None:
@@ -7114,7 +7207,7 @@ while running:
                        "drawface": face_editor, "transitions": transition_editor, "souls": soul_editor,
                        "vessel": vessel_maker, "vesselsteps": vessel_steps, "parts": parts_editor}[game.state]
         if not asking:
-            editor_view.update(dt, pygame.key.get_pressed())
+            editor_view.update(dt, pressed())
         if game.state == "enemies" and not (enemy_editor.visible or enemy_editor.importer.visible):
             screen.fill("black")   # (the editor is away: a pattern's "Start from" shows over nothing)
         editor_view.draw(screen)
@@ -7125,8 +7218,10 @@ while running:
             for one_menu in submenus:
                 one_menu.update(mouse_at)
         else:  # main buttons are hidden behind a submenu, so they can't be hovered
+            pointed_at = title_cursor.mouse(mouse_at)   # (19.5)
             for main_button in main_buttons:
-                main_button.update(mouse_at)
+                main_button.update(pointed_at)
+            title_cursor.show()
 
         screen.blit(main_menu_surface, (0, 0))
         screen.blit(version_label, version_label.get_rect(bottomright=(WINDOW_SIZE[0] - 14, WINDOW_SIZE[1] - 10)))
@@ -7134,6 +7229,7 @@ while running:
         if not any_submenu_open():
             for main_button in main_buttons:
                 main_button.draw(screen)
+            title_cursor.draw(screen, "title")
 
         for one_menu in submenus:
             one_menu.draw(screen)

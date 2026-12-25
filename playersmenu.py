@@ -18,7 +18,7 @@ from typing import Any
 
 from rulesmenu import Stack
 from versions import note as version_note
-from ui import GREY, WHITE, YELLOW, Button, Cycle, Label, ListBox, Menu, Row, TextBlock, TextField
+from ui import GREY, WHITE, YELLOW, Button, Cycle, Label, ListBox, Menu, Row, Tabs, TextBlock, TextField
 
 BODY = (940, 400)
 WARN_COLOR = (255, 200, 120)
@@ -42,11 +42,10 @@ class PlayersScreen:
         self.kick_warned = None     # (player id, when): a kick without a reason, warned once
         self.title = Label("Players", font)
         self.note = TextBlock(small, 940, lines=1, align="center")
-        self.tab_row = Row([], spacing=36)
         self.body = Stack(BODY, spacing=8)
-        self.menu_items = [self.title, self.note, self.tab_row, self.body,
-                           Row([Button("Back", font, (0, 0), self.back)], spacing=60)]
-        for widget in self.menu_items:
+        self.back_row = Row([Button("Back", font, (0, 0), self.back)], spacing=60)
+        self.tab_buttons = {}
+        for widget in (self.title, self.note, self.body, self.back_row):
             self.menu.add(widget)
         s = small
         # Players
@@ -127,15 +126,14 @@ class PlayersScreen:
             if session.can("ban"):
                 self.tabs.append("Bans")
             self.tabs.append("Admin log")
-        self.tab_buttons = {name: Button(name, self.font, (0, 0), lambda n=name: self.show_tab(n))
-                            for name in self.tabs}
-        self.tab_row.widgets = list(self.tab_buttons.values()) if len(self.tabs) > 1 else []   # (one: no tabs)
-        self.tab_row.measure()
+        self.tab_box = Tabs(self.small, BODY[0] + 28, [(name, None, self.body) for name in self.tabs], on_change=self.show_tab)   # (19.5)
+        self.tab_buttons = dict(zip(self.tabs, self.tab_box.heads))
+        middle = self.tab_box if len(self.tabs) > 1 else self.body   # (one: no tabs)
+        self.menu.items = [(widget, 0) for widget in (self.title, self.note, middle, self.back_row)]
 
     def show_tab(self, name, keep_note=False):
         self.tab = name
-        for tab, button in self.tab_buttons.items():
-            button.color = YELLOW if tab == name else WHITE
+        self.tab_box.show(name)
         if not keep_note:
             self._say("")
         builder = {"Players": self._players_tab, "Reports": self._reports_tab, "Bans": self._bans_tab,
@@ -250,7 +248,7 @@ class PlayersScreen:
         callback: Any = self.callbacks.get("on_challenge")
         if target is not None and callback:
             if target.get("id") == self.session.you:
-                self._say("You can't challenge yourself.", WARN_COLOR)
+                self._say("Nobody can challenge themselves.", WARN_COLOR)
                 return
             self.close()
             callback(target)

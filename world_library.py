@@ -237,7 +237,7 @@ def prepare_import(source):
     source = source.resolve()
     worlds_dir = WORLDS_DIR.resolve()
     if source == worlds_dir or worlds_dir in source.parents:
-        raise WorldImportError("That world is already in your worlds folder.")
+        raise WorldImportError("That world is already in the worlds folder.")
 
     archive = None
     if source.is_dir():

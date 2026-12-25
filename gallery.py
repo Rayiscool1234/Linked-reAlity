@@ -43,6 +43,7 @@ class LookGrid(Widget):
         self.scroll = 0          # first visible row
         self.frames = 0
         self.last_click: Any = (None, -99)
+        self.choosing = True     # (19.5) False: there's nobody to choose for (Create > Looks)
 
     # --- Filling it ---
 
@@ -77,18 +78,37 @@ class LookGrid(Widget):
             double = name == index and self.frames - frame <= DOUBLE_CLICK_FRAMES
             self.last_click = (index, self.frames)
             self._select(index)
-            if double and self.on_choose:
+            if double and self.on_choose and self.choosing:
                 self.on_choose()
         elif evt.type == pygame.MOUSEWHEEL and self.rect.collidepoint(pygame.mouse.get_pos()):
             self.scroll = max(0, min(self._max_scroll(), self.scroll - evt.y))
-        elif evt.type == pygame.KEYDOWN and self.assets:
-            step = {pygame.K_LEFT: -1, pygame.K_RIGHT: 1,
-                    pygame.K_UP: -self.cols, pygame.K_DOWN: self.cols}.get(evt.key)
-            if step is not None:
-                current = self.selected if self.selected is not None else 0
-                self._select(max(0, min(len(self.assets) - 1, current + step)))
-            elif evt.key in (pygame.K_RETURN, pygame.K_KP_ENTER) and self.on_choose:
-                self.on_choose()
+
+    # --- With keys (19.5: ui.KeyCursor) ---
+
+    def takes_keys(self):
+        return bool(self.assets)
+
+    def key_move(self, dx, dy):
+        """To the look beside, above or below; past the edge, the heart leaves."""
+        at = self.selected or 0
+        new = at + dx + dy * self.cols
+        if dy > 0 and new >= len(self.assets) and at // self.cols < (len(self.assets) - 1) // self.cols:
+            new = len(self.assets) - 1   # (a shorter last row)
+        if not 0 <= new < len(self.assets) or dx and new // self.cols != at // self.cols:
+            return False
+        self._select(new)
+        return True
+
+    def key_press(self):
+        if not self.choosing:
+            return False
+        self.on_choose()
+        play_sound("click")
+        return True
+
+    def heart_at(self):
+        tile = self._tile_rect((self.selected or 0) - self.scroll * self.cols)
+        return tile.left + 6, tile.top + 6
 
     def reset(self):
         self.hover = None
@@ -260,6 +280,23 @@ class PortraitStrip(Widget):
             index = evt.key - pygame.K_1
             if index < len(names):
                 self.pick(names[index])
+
+    def takes_keys(self):   # (19.5: ui.KeyCursor)
+        return bool(self._names())
+
+    def key_move(self, dx, dy):
+        names = self._names()
+        new = (names.index(self.selected) if self.selected in names else 0) + dx
+        if not dx or not 0 <= new < len(names):
+            return False
+        self.pick(names[new])
+        play_sound("hover")
+        return True
+
+    def heart_at(self):
+        names = self._names()
+        slot = (names.index(self.selected) if self.selected in names else 0) - self.scroll
+        return self.rect.left + slot * (self.face + self.gap) + 6, self.rect.top + 6
 
     def reset(self):
         self.hover = None

@@ -19,7 +19,7 @@ folder (for a character in that world). An existing .json is only replaced with 
     python sprite_tool.py --fingerprint "C:/path/to/look.json"     (or a .wav / .ogg voice)
 
 prints the look's or voice's fingerprint, for a world's or server's approved list
-(see assets.py). The look gallery's Copy Fingerprint button gives the same value.
+(see assets.py). The look gallery's Copy fingerprint button gives the same value.
 """
 import argparse
 import json

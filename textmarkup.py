@@ -20,6 +20,7 @@ how long the typewriter waits before showing it. Nothing here needs pygame.
 """
 import re
 from dataclasses import dataclass
+from typing import Any
 
 WHITE = (255, 255, 255)
 COLORS = {
@@ -91,7 +92,7 @@ def parse(text, base_color=WHITE):
             add("[")
             i += 2
             continue
-        match = _TAG.match(text, i) if text[i] == "[" else None
+        match: Any = _TAG.match(text, i) if text[i] == "[" else None
         if not match:
             add(text[i])
             i += 1

@@ -60,6 +60,13 @@ def reusable_socket():
     return sock
 
 
+class Dropped(ConnectError):
+    """(19.5) The connection went away before an answer came."""
+
+
+MASTER_DOWN = "Couldn't reach the master server. It may be down; you can still join by address."
+
+
 class Line:
     """Messages on one connection, waited for with a deadline (for helper threads)."""
 
@@ -88,11 +95,11 @@ class Line:
             if left <= 0:
                 return None
             if self.conn.closed:
-                raise ConnectError(self.conn.close_reason or f"Lost the connection to {what}.")
+                raise Dropped(self.conn.close_reason or f"Lost the connection to {what}.")
             try:
                 select.select([self.conn.sock], [], [], min(left, 0.5))
             except (OSError, ValueError):
-                raise ConnectError(f"Lost the connection to {what}.") from None
+                raise Dropped(f"Lost the connection to {what}.") from None
             try:
                 self.waiting += self.conn.receive()
             except ProtocolError:
@@ -130,8 +137,7 @@ def open_master(address, reuse=False):
         raise ConnectError("Couldn't find the master server (no internet, or a wrong address "
                            "in Settings).") from None
     except OSError:
-        raise ConnectError("Couldn't reach the master server. It may be down; "
-                           "you can still join by address.") from None
+        raise ConnectError(MASTER_DOWN) from None
     return Line(sock, address)
 
 
@@ -190,6 +196,8 @@ class MasterQuery:
             line = open_master(address)
             line.send(message)
             self.result = line.next(time.monotonic() + MASTER_TIMEOUT)
+        except Dropped:
+            self.error = MASTER_DOWN   # (it went down just as it was asked)
         except ConnectError as err:
             self.error = str(err)
         finally:

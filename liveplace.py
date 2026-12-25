@@ -305,7 +305,7 @@ class LiveRooms:
         problem = problem or why
         now = time.monotonic()
         if problem is None and not self._staff(player):
-            last = self.last_place.get(player.player_id)
+            last: Any = self.last_place.get(player.player_id)
             if last is not None and now - last < PLACE_WAIT:
                 problem = f"Wait a moment: one /place every {PLACE_WAIT:g} seconds."
             elif self._count(player.player_id) >= self.rules.live_limit:

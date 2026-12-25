@@ -157,7 +157,7 @@ class Wave:
         left: Any
         top: Any
         left, top = self.box[0], self.box[1]
-        pairs = {(getattr(p, "state", "red"), getattr(p, "direction", "down")) for p, _s, _src in attacks}
+        pairs = {(str(getattr(p, "state", "red")), str(getattr(p, "direction", "down"))) for p, _s, _src in attacks}
         self.clash = len(pairs) > 1   # (19a) enemies together with different states: red
         self.state, self.direction = next(iter(pairs)) if len(pairs) == 1 and states else ("red", "down")
         self.hint = state_hint(self.state, self.direction)

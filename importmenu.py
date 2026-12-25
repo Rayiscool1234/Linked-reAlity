@@ -20,9 +20,9 @@ class ImportWhere:
         self.title = Label("Import", font)
         self.question = Label("Into which world?", small, color=GREY)
         self.list = ListBox(font, small, WIDTH, rows=4, on_select=lambda i: None,
-                            empty_text="You have no worlds of your own")
+                            empty_text="No worlds of your own yet")
         self.note = TextBlock(small, WIDTH, lines=2, align="center")
-        self.import_button = Button("Import", font, (0, 0), self.pick)
+        self.import_button = self.list.button = Button("Import", font, (0, 0), self.pick)
         self.menu.add(self.title)
         self.menu.add(self.question)
         self.menu.add(self.list)
@@ -56,7 +56,7 @@ class ImportWhere:
                 rows.append((place.name, "Used last time" if place.key == last_key else "One of your worlds", WHITE))
         self.list.set_items(rows, 0 if rows else None)
         if worlds or yours:
-            self.note.set_text("It's checked first, and you're asked before anything is replaced.", GREY)
+            self.note.set_text("It's checked first, and nothing is replaced without asking.", GREY)
         else:
             self.note.set_text("Built-in and downloaded worlds can't be changed. Duplicate one in Worlds "
                                "to make a world of your own, then import it again.", GREY)

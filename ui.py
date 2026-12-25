@@ -14,6 +14,9 @@ Row        widgets side by side, e.g. a row of buttons
 Column     widgets stacked, e.g. two options beside a picture
 TextField  a box to type into (names, bios)
 Cycle      a button that steps through a few options: "Voice: < low >"
+Tabs       (19.5) widgets sorted into categories, one shown at a time (list_tabs: the ones every list has)
+Lines, Columns  (19.5) buttons lined up with what they do beside them; settings side by side
+KeyCursor  (19.5) the heart that arrow keys or a controller move through a menu
 KeyRepeat  (17b fix 1) holding Backspace keeps deleting, wherever you type
 with_paste, clip_key  (19e fix 2) Ctrl+V, Ctrl+C and Ctrl+X, wherever you type
 Glide      (19d fix 1) something that glides where it's put next: the SOUL heart that
@@ -168,6 +171,208 @@ class Widget:
     def reset(self):
         """Called when the menu closes: clear any hover or drag state."""
 
+    # (19.5) With keys (see KeyCursor)
+
+    def takes_keys(self):
+        """The heart can go here."""
+        return False
+
+    def key_move(self, dx, dy):
+        """An arrow key while the heart is here. True: it was for something in here; False: the heart moves on."""
+        return False
+
+    def key_press(self):
+        """Z or Enter while the heart is here. False: nothing to press."""
+        return False
+
+    def key_enter(self, dy):
+        """The heart came here, from above (dy 1), below (-1) or beside (0)."""
+
+    def key_show(self):
+        """Every frame the heart is here: look pointed at."""
+
+    def heart_at(self):
+        """Where the heart goes: its top-left."""
+        return self.rect.left - 14, self.rect.centery - 7
+
+
+class KeyCursor:
+    """(19.5) The heart the arrow keys (or a controller: pad.py) move between a menu's buttons, boxes and
+    lists. WASD work too, except where you type. Z, Enter or Space presses what it's on; Page Up and Page Down
+    go to the category beside this one. A menu shows it once keys are used, and hides it when the mouse moves.
+
+        cursor = KeyCursor(lambda: widgets)    # the widgets now; ones with .widgets of their own are looked into
+        cursor.opened(); used = cursor.key(evt); pos = cursor.mouse(pos); cursor.draw(surface)
+
+    What a widget does with keys is its own: takes_keys(), key_move(), key_press(), key_show(), heart_at()."""
+    in_use = False            # keys were used last, not the mouse
+    mouse_was: Any = None     # where the mouse was then: moving it from there takes over
+    ARROWS = {pygame.K_LEFT: (-1, 0), pygame.K_RIGHT: (1, 0), pygame.K_UP: (0, -1), pygame.K_DOWN: (0, 1)}
+    LETTERS = {pygame.K_a: (-1, 0), pygame.K_d: (1, 0), pygame.K_w: (0, -1), pygame.K_s: (0, 1)}
+    PRESS = (pygame.K_z, pygame.K_RETURN, pygame.K_KP_ENTER, pygame.K_SPACE)
+    PAGES = {pygame.K_PAGEUP: -1, pygame.K_PAGEDOWN: 1}
+
+    def __init__(self, widgets, letters=True, start_last=False):
+        self.widgets = widgets
+        self.letters = letters          # False: WASD are for something else here
+        self.start_last = start_last    # True: starts on the last button (No, Cancel)
+        self.at: Any = None             # the widget it's on
+        self.was: Any = None            # ...and where that was, in case it goes
+
+    def everything(self):
+        """Every widget that shows, the ones in rows, columns and tabs too."""
+        found, stack = [], list(self.widgets())
+        while stack:
+            widget = stack.pop(0)
+            found.append(widget)
+            stack[:0] = list(getattr(widget, "widgets", None) or [])
+        return found
+
+    def spots(self):
+        """Where it can go, in reading order."""
+        return [widget for widget in self.everything() if widget.takes_keys()]
+
+    def start(self) -> Any:
+        """Where it starts: a list if there is one, else the first button or box that isn't a category's name."""
+        spots = self.spots()
+        if self.start_last and spots:
+            return spots[-1]
+        plain = [w for w in spots if not isinstance(w, TabName)]
+        return next((w for w in plain if isinstance(w, ListBox) or hasattr(w, "sheets")), (plain or spots or [None])[0])
+
+    def here(self) -> Any:
+        """The widget it's on now: the box you're typing in, or the nearest one if its own went away."""
+        spots = self.spots()
+        if TextField.focused in spots:
+            self.at = TextField.focused
+        elif self.at is not None and self.at not in spots:
+            x, y = (self.was or self.at.rect).center
+            self.at = min(spots, key=lambda w: abs(w.rect.centerx - x) + 3 * abs(w.rect.centery - y), default=None)
+        if self.at is not None:
+            self.was = self.at.rect.copy()
+        return self.at
+
+    def opened(self):
+        """The menu opened: it's at the start, if keys are what's being used, or where it was left in a menu
+        without a list."""
+        start = self.start() if KeyCursor.in_use else None
+        if start is None or self.start_last or not isinstance(start, Button) or self.at not in self.spots():
+            self.at = start
+
+    @staticmethod
+    def mouse(pos):
+        """What the widgets see of the mouse: nothing, while keys are used."""
+        if KeyCursor.in_use and pos != KeyCursor.mouse_was:
+            KeyCursor.in_use = False
+        return (-9999, -9999) if KeyCursor.in_use else pos
+
+    def show(self):
+        """After the widgets' update(): the one it's on looks pointed at."""
+        if KeyCursor.in_use and self.here() is not None:
+            self.at.key_show()
+
+    def draw(self, surface, key):
+        """The heart. True if it was drawn."""
+        if not KeyCursor.in_use or self.here() is None:
+            return False
+        x, y = GLIDE.at(key, *self.at.heart_at())
+        draw_heart(surface, x, y)
+        return True
+
+    # --- Keys ---
+
+    def key(self, evt):
+        """True if the key was for it."""
+        if evt.type == pygame.MOUSEBUTTONDOWN:
+            KeyCursor.in_use = False
+        if evt.type != pygame.KEYDOWN:
+            return False
+        key, typing = evt.key, TextField.focused is not None
+        way = self.ARROWS.get(key) or (self.LETTERS.get(key) if self.letters and not typing and not _with_ctrl(evt) else None)
+        if key in self.PAGES:
+            return self._turn_page(self.PAGES[key])
+        if typing and (way is None or way[0]):
+            return False
+        if way is None and key not in self.PRESS:
+            return False
+        fresh = not KeyCursor.in_use
+        KeyCursor.in_use, KeyCursor.mouse_was = True, pygame.mouse.get_pos()
+        if self.here() is None or fresh and not typing:   # (keys after the mouse: from what it pointed at)
+            pointed = next((w for w in self.spots() if getattr(w, "hovered", False)), None)
+            self.at = pointed or self.at or self.start()
+            if self.here() is None:
+                return False
+            if isinstance(self.at, Button):   # (the first press only shows where you are)
+                play_sound("hover")
+                return True
+        if way:
+            self.move(*way)
+        else:
+            self.press()
+        return True
+
+    def move(self, dx, dy, leave=False):
+        """An arrow. leave: out of what it's on, wherever in it the heart is."""
+        at = self.here()
+        if not leave and at.key_move(dx, dy):
+            return
+        spots = [w for w in self.spots() if w is not at]
+        to: Any = self._beside(at, spots, dx) if dx else self._above_or_below(at, spots, dy)
+        if to is None:
+            if dx and isinstance(at, Cycle):   # (nothing beside it: the arrows it shows)
+                at.step(dx)
+                play_sound(at.click_sound)
+            return
+        if TextField.focused is at:
+            at.blur()
+        self.at = to
+        to.key_enter(dy)
+        play_sound("hover")
+        if isinstance(to, TabName) and not to.current:
+            to.callback()
+
+    def press(self):
+        at = self.here()
+        if not at.key_press():
+            self.move(0, 1, leave=True)   # (a list you've picked from: on to what to do with it)
+
+    def _turn_page(self, step):
+        tabs: Any = next((w for w in self.everything() if isinstance(w, Tabs)), None)
+        if tabs is None:
+            return False
+        KeyCursor.in_use, KeyCursor.mouse_was = True, pygame.mouse.get_pos()
+        if TextField.focused is not None:
+            TextField.focused.blur()
+        tabs.heads[(tabs.index + step) % len(tabs.heads)].callback()
+        self.at = next((w for w in KeyCursor(lambda: [tabs.pages[tabs.index]]).spots()), tabs.heads[tabs.index])
+        self.was = self.at.rect.copy()
+        play_sound("click")
+        return True
+
+    @staticmethod
+    def _beside(at, spots, dx):
+        """The nearest one on the same line."""
+        r = at.rect
+        line = [w for w in spots if w.rect.top < r.bottom - 4 and w.rect.bottom > r.top + 4 and (w.rect.centerx - r.centerx) * dx > 0]
+        return min(line, key=lambda w: abs(w.rect.centerx - r.centerx) + abs(w.rect.centery - r.centery), default=None)
+
+    @staticmethod
+    def _above_or_below(at, spots, dy):
+        """The one straight above or below: the closest line that way, then the closest on it. Past the end, round again."""
+        r = at.rect
+        others = [w for w in spots if not (w.rect.top < r.bottom - 4 and w.rect.bottom > r.top + 4)]
+        that_way = [w for w in others if (w.rect.centery - r.centery) * dy > 0]
+        if not others:
+            return None
+        if that_way:
+            first = min(that_way, key=lambda w: (w.rect.top - r.bottom) if dy > 0 else (r.top - w.rect.bottom))
+        else:
+            first = min(others, key=lambda w: w.rect.centery * dy)
+        near = first.rect.height // 2
+        line = [w for w in that_way or others if abs(w.rect.centery - first.rect.centery) <= max(6, min(w.rect.height // 2, near))]
+        current = next((w for w in line if isinstance(w, TabName) and w.current), None)   # (into the names: the category that's open)
+        return current or min(line, key=lambda w: min(abs(w.rect.centerx - r.centerx), abs(w.rect.left - r.left)))
+
 
 class Label(Widget):
     """Non-interactive text."""
@@ -260,6 +465,17 @@ class Button(Label):
 
     def reset(self):
         self.hovered = False
+
+    def takes_keys(self):
+        return self.enabled
+
+    def key_press(self):
+        self.callback()
+        play_sound(self.click_sound)
+        return True
+
+    def key_show(self):
+        self.hovered = self.enabled
 
 
 class Toggle(Button):
@@ -397,6 +613,24 @@ class Slider(Widget):
             if self.on_change:
                 self.on_change(self.value)
 
+    def takes_keys(self):
+        return True
+
+    def key_move(self, dx, dy):
+        new_value = self.snap(self.value + dx * self.step)
+        if dx and new_value != self.value:
+            self.value = new_value
+            if self.on_change:
+                self.on_change(self.value)
+            self._finish_drag()   # (saved at once: there's no letting go)
+        return bool(dx)
+
+    def key_show(self):
+        self.hovered = True
+
+    def heart_at(self):
+        return self.rect.left - 22, self.track.centery - 7
+
     def _finish_drag(self):
         self.dragging = False
         if self.on_release:
@@ -448,6 +682,8 @@ class ListBox(Widget):
     `rows` is how many rows show at once; the box sizes itself to fit them.
     set_items([(title, subtitle, title_colour), ...], selected=index)
     on_select(index) runs when a row is clicked. The mouse wheel scrolls.
+    (19.5) With keys, Up and Down pick a row and Z presses `button`, if it has one. A list whose clicks do
+    something (toggles=True: they switch a row on or off) has a row the heart is on, and Z clicks it.
     """
 
     PAD = 8
@@ -455,8 +691,11 @@ class ListBox(Widget):
     HOVER_BG = (32, 32, 32)
 
     def __init__(self, font_obj, small_font, width, rows, on_select=None,
-                 empty_text="Nothing here"):
+                 empty_text="Nothing here", button=None, toggles=False):
         super().__init__()
+        self.button: Any = button
+        self.toggles = toggles
+        self.row: Any = 0      # (a list that toggles) where the heart is
         self.font = font_obj
         self.small = small_font
         self.row_h = font_obj.get_height() + small_font.get_height() + self.PAD * 2
@@ -507,6 +746,56 @@ class ListBox(Widget):
 
     def reset(self):
         self.hover = None
+
+    def _key_row(self) -> Any:
+        """The row keys are on."""
+        if not self.items:
+            return None
+        return min(self.row, len(self.items) - 1) if self.toggles else self.selected
+
+    def takes_keys(self):
+        return bool(self.items)
+
+    def key_move(self, dx, dy):
+        row = self._key_row()
+        new = 0 if row is None else row + dy
+        if not dy or not 0 <= new < len(self.items):
+            return False
+        self._key_pick(new)
+        play_sound("hover")
+        return True
+
+    def _key_pick(self, row):
+        self.scroll_to(row)
+        if self.toggles:
+            self.row = row
+            return
+        self.selected = row
+        if self.on_select:
+            self.on_select(row)
+
+    def key_press(self):
+        if self.toggles:
+            self.on_select(self._key_row())
+        elif self.button is not None and self.button.enabled and self.selected is not None:
+            self.button.callback()
+        else:
+            return False
+        play_sound("click")
+        return True
+
+    def key_enter(self, dy):
+        if self.toggles and dy:
+            self._key_pick(0 if dy > 0 else len(self.items) - 1)
+        elif self._key_row() is None:
+            self._key_pick(0)
+
+    def key_show(self):
+        self.hover = self._key_row()
+
+    def heart_at(self):
+        y = (self._key_row() or 0) * self.row_h - self.scroll + self.row_h // 2
+        return self.rect.left - 20, self.rect.top + max(8, min(self.rect.height - 8, y)) - 7
 
     def draw(self, surface):
         w, h = self.rect.size
@@ -615,6 +904,216 @@ class Column(Row):
             y += widget.rect.height + self.spacing
 
 
+class Lines(Row):
+    """(19.5) Rows of (widget, words): the widgets line up at the left, and what each does stands beside it in grey."""
+    GAP = 26
+
+    def __init__(self, rows, small, width, spacing=0):
+        self.width = width
+        self.lefts = [widget for widget, _words in rows]
+        self.words = [Label(words, small, color=GREY, padding=0) for _widget, words in rows]
+        super().__init__([part for pair in zip(self.lefts, self.words) for part in pair], spacing)
+
+    def measure(self):
+        height = sum(w.rect.height for w in self.lefts) + self.spacing * max(len(self.lefts) - 1, 0)
+        self.rect = pygame.Rect(self.rect.x, self.rect.y, self.width, height)
+
+    def set_center(self, center):
+        self.measure()
+        self.rect.center = center
+        self._place()
+
+    def _place(self):
+        """Every row in its place, whatever the buttons say now ("On" is narrower than "Off")."""
+        widest: int = max((w.rect.width for w in self.lefts), default=0)
+        column = widest + self.GAP
+        y = self.rect.top
+        for widget, words in zip(self.lefts, self.words):
+            middle = y + widget.rect.height // 2
+            widget.set_center((self.rect.left + widget.rect.width // 2, middle))
+            words.set_center((self.rect.left + column + words.rect.width // 2, middle))
+            y += widget.rect.height + self.spacing
+
+    def draw(self, surface):
+        for widget in self.lefts:
+            if isinstance(widget, Label):
+                widget.set_text(widget.text)
+        self._place()
+        super().draw(surface)
+
+
+class Columns(Row):
+    """(19.5) Settings side by side: columns of [(heading or None, [widgets])], every widget lined up at its column's left."""
+
+    def __init__(self, columns, small, width, spacing=0):
+        self.width = width
+        self.columns = [([Label(heading, small, color=YELLOW, padding=4)] if heading else []) + list(widgets) for heading, widgets in columns]
+        super().__init__([widget for column in self.columns for widget in column], spacing)
+
+    def measure(self):
+        height: int = max(sum(w.rect.height for w in c) + self.spacing * (len(c) - 1) for c in self.columns)
+        self.rect = pygame.Rect(self.rect.x, self.rect.y, self.width, height)
+
+    def set_center(self, center):
+        self.measure()
+        self.rect.center = center
+        self._place()
+
+    def _place(self):
+        for i, column in enumerate(self.columns):
+            x, y = self.rect.left + i * self.width // len(self.columns), self.rect.top
+            for widget in column:
+                widget.set_center((x + widget.rect.width // 2, y + widget.rect.height // 2))
+                y += widget.rect.height + self.spacing
+
+    def draw(self, surface):
+        for widget in self.widgets:
+            if isinstance(widget, Label):
+                widget.set_text(widget.text)
+        self._place()
+        super().draw(surface)
+
+
+class TabName(Button):
+    """(19.5) A category's name at the top of Tabs."""
+
+    def __init__(self, text, font_obj, callback):
+        super().__init__(text, font_obj, (0, 0), callback)
+        self.current = False
+
+    def _render(self, color):
+        super()._render(color)
+        self.rect = pygame.Rect(0, 0, self.text_rect.width + 2 * Tabs.NAME_PAD, Tabs.NAME_HEIGHT)
+        self.rect.center = self.text_rect.center
+
+    def set_center(self, center):
+        self.text_rect = self.text_surface.get_rect(center=center)
+        self.rect = pygame.Rect(0, 0, self.text_rect.width + 2 * Tabs.NAME_PAD, Tabs.NAME_HEIGHT)
+        self.rect.center = center
+
+    def heart_at(self):
+        return self.rect.left + 1, self.rect.centery - 7
+
+    def draw(self, surface):
+        self._render(YELLOW if self.current else WHITE if self.hovered else GREY)
+        surface.blit(self.text_surface, self.text_rect)
+
+
+class Tabs(Row):
+    """(19.5) A menu's widgets sorted into categories, one shown at a time: their names in a line, and
+    under them a box with the picked one's words and widgets. The box is as high as the highest, so the
+    menu doesn't jump about.
+
+    pages: [(name, words, widget or [buttons])]; words can be None. show(name) goes to one (so does a click
+    on it); `name` is the one that shows. on_change(name) runs after a click. Widgets of the others aren't
+    drawn and take no clicks; everything() has them all."""
+    NAME_PAD, NAME_HEIGHT, BOX_PAD, EDGE = 21, 34, 12, 2
+
+    def __init__(self, small, width, pages, on_change=None, line=GREY):
+        self.width = width
+        self.line = line
+        self.on_change = on_change
+        self.names = [name for name, _words, _widget in pages]
+        self.words = [Label(words, small, color=GREY, padding=4) if words else None for _name, words, _widget in pages]
+        self.pages = [widget if isinstance(widget, Widget) else Row(widget, spacing=24) for _name, _words, widget in pages]
+        self.heads = [TabName(name, small, lambda name=name: self._clicked(name)) for name in self.names]
+        self.index = 0
+        super().__init__([])
+
+    @property
+    def name(self):
+        return self.names[self.index]
+
+    @property
+    def widgets(self):
+        """What shows now: the names, and the picked category's words and widgets."""
+        words = self.words[self.index]
+        return [*self.heads, *([words] if words is not None else []), self.pages[self.index]]
+
+    @widgets.setter
+    def widgets(self, _none):
+        """(Row sets it; there's nothing to keep.)"""
+
+    def everything(self):
+        """Every category's widgets, shown or not: [(name, widget)]."""
+        return list(zip(self.names, self.pages))
+
+    def _clicked(self, name):
+        self.show(name)
+        if self.on_change is not None:
+            self.on_change(name)
+
+    def show(self, name):
+        index = self.names.index(name)
+        if index != self.index:
+            self.pages[self.index].reset()
+            self.index = index
+        self.set_center(self.rect.center)
+
+    def _tall(self, index):
+        words = self.words[index]
+        return self.pages[index].rect.height + (words.rect.height if words is not None else 0)
+
+    def measure(self):
+        for page in self.pages:
+            if isinstance(page, Row):
+                page.measure()
+        tallest: int = max(self._tall(i) for i in range(len(self.pages)))
+        self.rect = pygame.Rect(self.rect.x, self.rect.y, self.width, self.NAME_HEIGHT + 2 * self.BOX_PAD + tallest)
+
+    @property
+    def box(self):
+        return pygame.Rect(self.rect.left, self.rect.top + self.NAME_HEIGHT, self.rect.width, self.rect.height - self.NAME_HEIGHT)
+
+    def set_center(self, center):
+        self.measure()
+        self.rect.center = center
+        x = self.rect.centerx - sum(h.rect.width for h in self.heads) // 2
+        for i, head in enumerate(self.heads):
+            head.current = i == self.index
+            head.set_center((x + head.rect.width // 2, self.rect.top + self.NAME_HEIGHT // 2))
+            x += head.rect.width
+        box = self.box
+        for i, page in enumerate(self.pages):
+            y = box.centery - self._tall(i) // 2
+            words = self.words[i]
+            if words is not None:
+                words.set_center((box.centerx, y + words.rect.height // 2))
+                y += words.rect.height
+            page.set_center((box.centerx, y + page.rect.height // 2))
+
+    def draw(self, surface):
+        box, head, e = self.box, self.heads[self.index].rect, self.EDGE
+        for line in ((box.left, box.top, box.width, e), (box.left, box.bottom - e, box.width, e),
+                     (box.left, box.top, e, box.height), (box.right - e, box.top, e, box.height),
+                     (head.left, head.top, head.width, e), (head.left, head.top, e, head.height + e),
+                     (head.right - e, head.top, e, head.height + e)):
+            surface.fill(self.line, line)
+        surface.fill(BLACK, (head.left + e, box.top, head.width - 2 * e, e))   # (the picked one's name opens into the box)
+        super().draw(surface)
+
+    def reset(self):
+        for widget in (*self.heads, *self.pages):
+            widget.reset()
+
+
+def list_tabs(small, what, this=(), new=(), share=(), files=(), width=900, words=None, extra=()):
+    """(19.5) The categories every list has, always in this order: This `what` (what you do with the picked
+    one), New, Share and Files. A category with no buttons is left out. `words` changes a category's line:
+    {"New": "..."}; `extra`: [(name, words, buttons)] of a list's own, after the first."""
+    words = {"This": "Change, copy or remove the picked one", "New": "Make one, or bring one in from a file",
+             "Share": "Save the picked one as a file" + (", or see what others shared" if len(share) > 1 else ", to send"),
+             "Files": "Where they're kept on this computer", **(words or {})}
+    pages = [(f"This {what}", words["This"], list(this)), *extra, ("New", words["New"], list(new)),
+             ("Share", words["Share"], list(share)), ("Files", words["Files"], list(files))]
+    return Tabs(small, width, [page for page in pages if page[2]])
+
+
+def start_tab(tabs, any_there):
+    """(19.5) The category a list opens on: what to do with the picked one, or New when there's nothing yet."""
+    tabs.show(tabs.names[0] if any_there or "New" not in tabs.names else "New")
+
+
 class TextField(Widget):
     """A box to type into. Click it, or call focus(), then type; Backspace deletes
     (Ctrl+Backspace a whole word) and Enter or Tab calls on_enter. Only one field
@@ -639,6 +1138,7 @@ class TextField(Widget):
         self.rect = pygame.Rect(0, 0, width, lines * self.line_h + 2 * self.PAD)
         self.hovered = False
         self.frames = 0       # for the blinking caret
+        self.by_key = False   # (19.5) Z just started the typing: that z isn't text
 
     @property
     def has_focus(self):
@@ -660,6 +1160,23 @@ class TextField(Widget):
     def update(self, pos):
         self.hovered = self.rect.collidepoint(pos)
         self.frames += 1
+        if self.frames > 1:
+            self.by_key = False
+
+    def takes_keys(self):
+        return True
+
+    def key_press(self):
+        self.focus()
+        self.by_key = True
+        play_sound("click")
+        return True
+
+    def key_show(self):
+        self.hovered = True
+
+    def heart_at(self):
+        return self.rect.left - 20, self.rect.centery - 7
 
     def handle_event(self, evt):
         if evt.type == pygame.MOUSEBUTTONDOWN and evt.button == 1:
@@ -671,6 +1188,8 @@ class TextField(Widget):
         if not self.has_focus or evt is TextField._last_event:
             return
         TextField._last_event = evt
+        if evt.type == pygame.TEXTINPUT and self.by_key:
+            return
         if evt.type == pygame.TEXTINPUT:
             added = "".join(ch for ch in evt.text if self._drawable(ch))
             self.text = (self.text + added)[:self.max_chars]
@@ -895,6 +1414,8 @@ class Menu:
         self.spacing = spacing
 
         self.visible = False
+        self.cursor = KeyCursor(lambda: [widget for widget, _ in self.items])   # (19.5)
+        self.own_keys = False    # (19.5) True: its keys are looked after somewhere else
         self.items = []  # (widget, space_before) pairs, top to bottom
         self.rect = pygame.Rect(0, 0, 0, 0)
         self.bg_surface = None
@@ -941,6 +1462,7 @@ class Menu:
         self.slide_next = False
         self.layout()  # widget sizes may have changed since the last time
         self.visible = True
+        self.cursor.opened()   # (19.5)
 
     def close(self):
         if self.visible and ANIMATIONS:   # (19d fix 1) it fades out as it was
@@ -996,25 +1518,16 @@ class Menu:
 
     def _pointed(self):
         """(19d fix 1) The button the mouse is over, if any (in rows and columns too)."""
-        stack = [widget for widget, _ in self.items]
-        while stack:
-            widget = stack.pop(0)
-            if isinstance(widget, Row):
-                stack[:0] = list(widget.widgets)
-            elif isinstance(widget, Button) and widget.hovered and widget.enabled and self._shows(widget):
-                return widget
-        return None
-
-    def _shows(self, widget):
-        return True
+        return next((w for w in self.cursor.spots() if isinstance(w, Button) and w.hovered), None)
 
     def _draw_heart(self, surface):
-        """(19d fix 1) A small heart beside the button the mouse is over, gliding between them."""
-        widget = self._pointed()
-        if widget is None:
+        """(19d fix 1) A small heart beside the button the mouse is over, gliding between them.
+        (19.5: or where the keys have it.)"""
+        if not self.own_keys and self.cursor.draw(surface, ("menu", id(self))):
             return
-        x, y = GLIDE.at(("menu", id(self)), widget.rect.left - 14, widget.rect.centery - 7)
-        draw_heart(surface, x, y)
+        widget = self._pointed()
+        if widget is not None:
+            draw_heart(surface, *GLIDE.at(("menu", id(self)), *widget.heart_at()))
 
     def toggle(self):
         if self.visible:
@@ -1025,8 +1538,12 @@ class Menu:
     def update(self, pos):
         if not self.visible:
             return
+        if not self.own_keys:
+            pos = self.cursor.mouse(pos)   # (19.5)
         for widget, _ in self.items:
             widget.update(pos)
+        if not self.own_keys:
+            self.cursor.show()
 
     def draw(self, surface):
         if not self.visible:
@@ -1047,104 +1564,9 @@ class Menu:
         self._draw_heart(surface)
 
     def handle_event(self, evt):
-        if not self.visible:
+        if not self.visible or not self.own_keys and self.cursor.key(evt):   # (19.5)
             return
         for widget, _ in self.items:
-            widget.handle_event(evt)
-
-
-class ScrollMenu(Menu):
-    """(18c) A Menu of a fixed height whose widgets scroll when they don't all fit: the
-    mouse wheel over it, or Up and Down (when nothing is being typed). Widgets out of
-    view aren't drawn and don't take clicks; "more" shows there's more above or below."""
-
-    STEP = 48
-    most: int
-
-    def __init__(self, panel, center, size, small, padding=(40, 46), spacing=12):
-        self.scroll = 0
-        self.small = small
-        super().__init__(panel, center, size=size, padding=padding, spacing=spacing)
-
-    def _inner(self):
-        """Where widgets show: inside the padding, which keeps room for "more above/below"."""
-        pad_x, pad_y = self.padding
-        return self.rect.inflate(-2 * pad_x + 20, -2 * pad_y + 8)
-
-    def layout(self):
-        pad_x, pad_y = self.padding
-        widgets = [widget for widget, _ in self.items]
-        content_h = (sum(w.rect.height for w in widgets) + sum(extra for _, extra in self.items)
-                     + self.spacing * max(len(widgets) - 1, 0))
-        width = self.size[0] or max(max((w.rect.width for w in widgets), default=0) + 2 * pad_x, self.min_size[0])
-        least_w, least_h = self.panel.min_size
-        self.rect = pygame.Rect(0, 0, max(width, least_w), max(self.size[1] or 0, least_h))
-        self.rect.center = (self.center[0], self.center[1] - getattr(self, "drop", 0))   # (19d fix 1: sliding in)
-        if self.bg_surface is None or self.bg_surface.get_size() != self.rect.size:
-            self.bg_surface = self.panel.build(self.rect.size)
-        self.most = max(0, content_h - (self.rect.height - 2 * pad_y))
-        self.scroll = max(0, min(self.scroll, self.most))
-        y = self.rect.top + pad_y - self.scroll
-        for widget, extra in self.items:
-            y += extra
-            widget.set_center((self.rect.centerx, y + widget.rect.height // 2))
-            y += widget.rect.height + self.spacing
-
-    def shown(self, widget):
-        inner = self._inner()
-        return widget.rect.top >= inner.top - 4 and widget.rect.bottom <= inner.bottom + 4
-
-    def scroll_by(self, amount):
-        self.scroll = max(0, min(self.most, self.scroll + amount))
-        self.layout()
-
-    def scroll_to(self, widget):
-        """Scroll so a widget is in view."""
-        inner = self._inner()
-        if widget.rect.top < inner.top:
-            self.scroll_by(widget.rect.top - inner.top)
-        elif widget.rect.bottom > inner.bottom:
-            self.scroll_by(widget.rect.bottom - inner.bottom)
-
-    def open(self):
-        self.scroll = 0
-        super().open()
-
-    def update(self, pos):
-        if not self.visible:
-            return
-        for widget, _ in self.items:
-            widget.update(pos if self.shown(widget) else (-1, -1))
-
-    def _shows(self, widget):
-        return self.shown(widget)
-
-    def _draw_contents(self, surface):
-        surface.blit(self.bg_surface, self.rect)
-        for widget, _ in self.items:
-            if self.shown(widget):
-                widget.draw(surface)
-        if self.scroll > 0:
-            image = self.small.render("more above (scroll)", True, GREY)
-            surface.blit(image, (self.rect.centerx - image.get_width() // 2, self.rect.top + 16))
-        if self.scroll < self.most:
-            image = self.small.render("more below (scroll)", True, GREY)
-            surface.blit(image, (self.rect.centerx - image.get_width() // 2, self.rect.bottom - 16 - image.get_height()))
-
-    def handle_event(self, evt):
-        if not self.visible:
-            return
-        if evt.type == getattr(pygame, "MOUSEWHEEL", -1):
-            if self.rect.collidepoint(pygame.mouse.get_pos()):
-                self.scroll_by(-int(round(getattr(evt, "precise_y", evt.y) or evt.y)) * self.STEP)
-            return
-        if evt.type == pygame.KEYDOWN and TextField.focused is None and evt.key in (pygame.K_UP, pygame.K_DOWN):
-            self.scroll_by(self.STEP if evt.key == pygame.K_DOWN else -self.STEP)
-            return
-        pos = getattr(evt, "pos", None)
-        for widget, _ in self.items:
-            if pos is not None and not self.shown(widget):
-                continue
             widget.handle_event(evt)
 
 
@@ -1250,22 +1672,28 @@ class KeyRepeat:
     DELAY seconds it's pressed again RATE times a second until it's let go. Only KEYS
     repeat (Backspace), so a held Enter, Escape or Z still acts once. Every place you type
     handles Backspace already, so repeated presses reach them all.
+    (19.5) feed(..., arrows=True) repeats the arrow keys too, a little slower: while a menu is open.
 
         repeat = KeyRepeat()
         for event in repeat.feed(pygame.event.get(), dt): ...
     """
     DELAY = 0.45
     RATE = 20
+    ARROW_RATE = 9
+    ARROWS = tuple(KeyCursor.ARROWS)
 
     def __init__(self, keys=None):
         self.keys = tuple(keys) if keys is not None else (pygame.K_BACKSPACE,)
         self.held = {}        # key -> seconds until its next repeat
 
-    def feed(self, events, dt):
-        """This frame's events, plus a repeated press for each key held long enough."""
+    def feed(self, events, dt, arrows=False, pressed: Any = None):
+        """This frame's events, plus a repeated press for each key held long enough. pressed: what's held now,
+        when a controller holds some (pad.py)."""
         events = list(events)
+        keys = self.keys + (self.ARROWS if arrows else ())
+        self.held = {key: left for key, left in self.held.items() if key in keys}
         for evt in events:
-            if evt.type == pygame.KEYDOWN and getattr(evt, "key", None) in self.keys:
+            if evt.type == pygame.KEYDOWN and getattr(evt, "key", None) in keys:
                 self.held[evt.key] = self.DELAY
             elif evt.type == getattr(pygame, "KEYUP", -1) and getattr(evt, "key", None) in self.held:
                 del self.held[evt.key]
@@ -1274,7 +1702,7 @@ class KeyRepeat:
         if not self.held:
             return events
         try:
-            pressed = pygame.key.get_pressed()
+            pressed = pressed or pygame.key.get_pressed()
         except pygame.error:
             pressed = None
         for key in list(self.held):
@@ -1285,6 +1713,6 @@ class KeyRepeat:
             while left <= 0:
                 events.append(pygame.event.Event(pygame.KEYDOWN, key=key, mod=pygame.key.get_mods(),
                                                  unicode="\b" if key == pygame.K_BACKSPACE else "", scancode=0))
-                left += 1 / self.RATE
+                left += 1 / (self.ARROW_RATE if key in self.ARROWS else self.RATE)
             self.held[key] = left
         return events
