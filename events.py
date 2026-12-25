@@ -88,6 +88,13 @@ Cutscenes (19e). Spots are room pixels, [x, y], where feet stand:
   {"do": "effect", "effect": "sparkles", "on": "guide"}   one of the game's effects (sparkles,
       dust, smoke) once, on someone ("player" too), or "at": [x, y]
   {"do": "warp", ..., "transition": "circle"}           a warp can pick its transition
+Parties (20a), online:
+  {"do": "party"}                                       from here on, the whole party in this room is in
+      it: they read along, choices are the party's (parties.py) and what the story remembers
+      (set, add, stamp) counts for everyone; items and money go to the one whose game runs it.
+      As a script's first step the leader's game runs it, whoever started it. Alone, it does
+      nothing. "spots": [[x, y], ...] sends the others to spots of their own, in the order of the
+      party ("facing" if given). A cutscene without spots shows only the one it's about
 The player can't walk while a script moves someone or the camera. Fades, flashes, shakes
 and the camera only show for the player whose script it is.
 
@@ -113,6 +120,7 @@ MAX_STEPS = 2000          # per script, including everything nested inside it
 MAX_DEPTH = 32            # nested "if"s and "run"s
 MAX_INSTANT_STEPS = 10000  # steps run without a pause, before we decide it's stuck
 MAX_WAIT = 60.0
+MAX_SPOTS = 3             # (20a) spots for the rest of a party in a cutscene
 MAX_CHOICES = 4
 MAX_CHOICE_CHARS = 40
 DEFAULT_VOICE = "default"
@@ -176,6 +184,7 @@ ACTIONS = {
                "spared": ("steps", False), "fled": ("steps", False), "lost": ("steps", False)},
     "shop": {"shop": ("id", True), "server": ("bool", False)},   # (16d)
     "travel": {},   # (19f.3)
+    "party": {"spots": ("spots", False), "facing": ("facing", False)},   # (20a)
     "game": {"game": ("id", True)}, "seat": {"seat": ("id", True)}, "spot": {"spot": ("id", True)},
     # (19e) cutscenes
     "move": {"who": ("id", False), "to": ("point", False), "by": ("point", False), "path": ("path", False),
@@ -393,6 +402,9 @@ def _check_arg(kind, value):
         spots = [_point(v) for v in value]
         bad = next((error for _spot, error in spots if error), None)
         return (None, bad) if bad else ([spot for spot, _e in spots], None)
+    if kind == "spots":   # (20a) where the rest of the party stands
+        spots, error = _check_arg("path", value)
+        return (spots[:MAX_SPOTS], None) if not error else (None, error)
     if kind == "curve":
         return (value, None) if value in CURVES else (None, f"must be one of {', '.join(CURVES)}")
     if kind == "color":
@@ -452,6 +464,11 @@ def walk(steps):
 
 # --- Running scripts ---
 
+def is_party(steps):
+    """(20a) Whether a script is for the whole party from its first step."""
+    return bool(steps) and isinstance(steps[0], Action) and steps[0].name == "party"
+
+
 class ScriptRunner:
     """Plays a script, one step at a time, through `context`, which provides:
 
@@ -472,6 +489,8 @@ class ScriptRunner:
         context.do_flash(args), context.do_shake(args), context.do_effect(args)
         context.do_transition(name, done)  a transition plays; done() at its swap moment
         context.script_over()              the script ended: the camera and fades come back
+        context.do_party(args, done)       (20a) from here on it's the whole party's; done() once they're in
+        context.party_step(name, args)     (20a) an action is about to happen (the party's games show it too)
 
     on_end runs when the script is over. Call update(dt) every frame (for "wait").
     """
@@ -533,6 +552,9 @@ class ScriptRunner:
     def _do(self, action):
         """Run one action. Returns False when the script must wait or has ended."""
         name, args, state, context = action.name, action.args, self.context.state, self.context
+        shared = getattr(context, "party_step", None)   # (20a: the rest of the party sees it too)
+        if shared is not None:
+            shared(name, args)
         if name == "set":
             state.set(args["flag"], args.get("value", True))
         elif name == "add":
@@ -616,6 +638,12 @@ class ScriptRunner:
             if travel is None:
                 return True
             travel(self._resume)
+            return False
+        elif name == "party":   # (20a)
+            act = getattr(context, "do_party", None)
+            if act is None:
+                return True
+            act(args, self._resume)
             return False
         elif name in ("game", "seat", "spot"):   # (19f.3)
             use = getattr(context, "use_" + name, None)

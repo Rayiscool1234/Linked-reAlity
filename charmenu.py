@@ -8,6 +8,8 @@
 Left: a card with your name, LV, HP and money, and the tabs SELF, ITEMS, PARTY and
 CONFIG. Right: the open tab. SELF shows your stats and equipment (and any extra lines
 the world's stats.json adds); ITEMS lists what you carry, with USE / EQUIP and DROP.
+PARTY (20a, on a server) is the party screen: its members with LV, HP, room and FOLLOWING or
+DETACHED, then everyone else online, and what can be done with whoever the heart is on.
 
 Keys, as in Undertale: arrows or WASD move the heart, Z / Enter picks, X / Shift goes
 back, C closes. The mouse works too: pointing moves the heart, clicking picks,
@@ -42,6 +44,7 @@ LINE = 40                  # SELF lines
 ROW = 44                   # ITEMS rows
 ITEM_ROWS = 7
 SMALL_LINE = 28
+MEMBER_ROW, ONLINE_ROW, ONLINE_ROWS = 62, 30, 5   # (20a) PARTY: members, then the others online
 STATUS_COLOR = YELLOW
 HP_BAR = (112, 12)
 HP_BACK, HP_FILL = (128, 0, 0), (255, 255, 0)
@@ -70,7 +73,9 @@ class CharacterMenu:
         self.on_settings = on_settings
         self.overworld = None
         self.name = "Player"   # the character's name (main.py sets it)
-        self.session = None    # online.OnlineSession when on a server: PARTY lists who's on
+        self.session: Any = None    # online.OnlineSession when on a server: PARTY lists who's on
+        self.play: Any = None       # (20a) partyplay.PartyPlay, and invite_why(id): why someone can't be
+        self.invite_why: Any = lambda _pid: None   # invited, or None (main.py sets both)
         self.visible = False
 
         self.card_rect = pygame.Rect(LEFT_X, TOP, LEFT_W, CARD_H)
@@ -81,10 +86,14 @@ class CharacterMenu:
                             for r in (self.card_rect, self.tabs_rect, self.right_rect)]
 
         self.tab = 0
-        self.focus = "tabs"    # "tabs", "items", "actions" or "config"
+        self.focus = "tabs"    # "tabs", "items", "actions", "config", "party" or "partyact"
+        self.pick = None       # (20a) PARTY: the id the heart is on
+        self.party_action = self.party_scroll = 0
+        self.party_armed = None   # (20a) (id, action) that asks once more
         self.item_ids = []
         self.item_index = 0
         self.scroll = 0
+        self.online_y = 0      # (20a) where PARTY's "Others online" starts
         self.action = 0        # 0 = USE / EQUIP, 1 = DROP
         self.drop_armed = None
         self.status = None     # (text, colour) shown instead of the item's description
@@ -96,6 +105,8 @@ class CharacterMenu:
         self.focus = "config" if TABS[self.tab] == "CONFIG" else "tabs"
         self.item_index = self.scroll = self.action = 0
         self.drop_armed = self.status = None
+        self.pick = self.party_armed = None
+        self.party_action = self.party_scroll = 0
         self.refresh()
         self.visible = True
 
@@ -108,9 +119,12 @@ class CharacterMenu:
     def back(self):
         """X / Escape: one step back; at the top, leave the menu."""
         self.drop_armed = None
+        self.party_armed = None
         if self.focus == "actions":
             self.focus = "items"
-        elif self.focus in ("items", "config"):
+        elif self.focus == "partyact":
+            self.focus = "party"
+        elif self.focus in ("items", "config", "party"):
             self.focus = "tabs"
         elif self.on_exit:
             self.on_exit()
@@ -130,6 +144,104 @@ class CharacterMenu:
         elif evt.type == pygame.MOUSEWHEEL and self.focus in ("items", "actions", "tabs") \
                 and TABS[self.tab] == "ITEMS" and self.item_ids:
             self._move_item(-evt.y)
+        elif evt.type == pygame.MOUSEWHEEL and TABS[self.tab] == "PARTY" and self.has_parties:
+            self._move_pick(-evt.y)
+
+    # --- The party (20a) ---
+
+    @property
+    def has_parties(self):
+        return self.session is not None and self.play is not None and self.session.server_has("parties") \
+            and self.session.rules.parties
+
+    def party_rows(self):
+        """The ids PARTY lists: the party's members, then everyone else online ("you" first without a party)."""
+        party = self.play.party
+        members = [m["id"] for m in party["members"]] if party is not None else [self.session.you]
+        return members, [p["id"] for p in self.session.roster if p.get("id") not in members]
+
+    def picked(self):
+        """The id the heart is on (the first if it's gone)."""
+        members, others = self.party_rows()
+        if self.pick not in members + others:
+            self.pick, self.party_action, self.party_armed = self.session.you, 0, None
+        return self.pick
+
+    def party_actions(self):
+        """[(label, enabled, what it does)] for who the heart is on: two at most."""
+        play, pid = self.play, self.picked()
+        party, you = play.party, self.session.you
+        if party is None and pid == you:
+            return []
+        members = self.party_rows()[0]
+        if pid not in members:
+            return [("INVITE", self.invite_why(pid) is None, lambda: play.send("invite", to=pid))]
+        leave = ("LEAVE?" if self.party_armed == (pid, "leave") else "LEAVE", True,
+                 lambda: self._sure(pid, "leave", lambda: play.send("leave")))
+        if pid == you and play.leads:
+            other = "vote" if play.mode == "leader" else "leader"
+            return [("LET ALL VOTE" if other == "vote" else "LEADER PICKS", True, lambda: play.send("mode", mode=other)), leave]
+        if pid == you:
+            return [("DETACH", True, lambda: play.follow(False)) if play.following else
+                    ("FOLLOW", True, lambda: play.follow(True)), leave]
+        if not play.leads:
+            return []
+        return [("MAKE LEADER?" if self.party_armed == (pid, "lead") else "MAKE LEADER", True,
+                 lambda: self._sure(pid, "lead", lambda: play.send("lead", id=pid))),
+                ("REMOVE?" if self.party_armed == (pid, "kick") else "REMOVE", True,
+                 lambda: self._sure(pid, "kick", lambda: play.send("kick", id=pid)))]
+
+    def _sure(self, pid, action, do):
+        if self.party_armed == (pid, action):
+            self.party_armed = None
+            do()
+        else:
+            self.party_armed = (pid, action)
+
+    def party_note(self):
+        """A line about who the heart is on."""
+        play, pid = self.play, self.picked()
+        party: Any = play.party
+        you = self.session.you
+        if self.party_armed is not None and self.party_armed[0] == pid:
+            return {"leave": "Pick LEAVE again to leave the party.", "lead": "Pick it again to hand over the lead.",
+                    "kick": "Pick REMOVE again to do it."}[self.party_armed[1]]
+        if party is None and pid == you:
+            others = self.party_rows()[1]
+            return "Not in a party. Pick someone online to invite them." if others else "Nobody else is online yet."
+        if pid not in self.party_rows()[0]:
+            why = self.invite_why(pid)
+            return f"Can't be invited: {why}." if why else "Invites them to a party." if party is None else "Invites them along."
+        if pid == you and play.leads:
+            return "Democratic: everyone votes on choices." if play.mode == "vote" else \
+                "Authoritative: the leader picks, seeing what the others want."
+        if pid == you:
+            return "In the line behind the leader. A walk key steps out." if play.following else \
+                "Walking freely. FOLLOW goes behind the leader."
+        return "Leads the party." if party is not None and party["leader"] == pid else ""
+
+    def _move_pick(self, step):
+        members, others = self.party_rows()
+        rows = members + others
+        new = max(0, min(len(rows) - 1, rows.index(self.picked()) + step))
+        if rows[new] != self.pick:
+            self._pick_row(rows[new])
+            play_sound("hover")
+
+    def _pick_row(self, pid):
+        self.pick, self.party_action, self.party_armed = pid, 0, None
+        others = self.party_rows()[1]
+        if pid in others:
+            at = others.index(pid)
+            self.party_scroll = max(at - ONLINE_ROWS + 1, min(self.party_scroll, at))
+
+    def _do_party_action(self):
+        actions = self.party_actions()
+        if self.party_action < len(actions):
+            _label, enabled, do = actions[self.party_action]
+            play_sound("click" if enabled else "hover")
+            if enabled:
+                do()
 
     # --- Items ---
 
@@ -250,6 +362,26 @@ class CharacterMenu:
                 play_sound("hover")
             elif confirm:
                 self.do_action(self.action)
+        elif self.focus == "party":   # (20a)
+            if key in UP_KEYS or key in DOWN_KEYS:
+                self._move_pick(-1 if key in UP_KEYS else 1)
+            elif key in LEFT_KEYS:
+                self.focus = "tabs"
+                play_sound("hover")
+            elif (confirm or key in RIGHT_KEYS) and self.party_actions():
+                self.focus, self.party_action = "partyact", 0
+                play_sound("click")
+        elif self.focus == "partyact":
+            count = len(self.party_actions())
+            if key in LEFT_KEYS or key in RIGHT_KEYS:
+                self.party_action = max(0, min(count - 1, self.party_action + (1 if key in RIGHT_KEYS else -1)))
+                self.party_armed = None
+                play_sound("hover")
+            elif key in UP_KEYS or key in DOWN_KEYS or not count:
+                self.focus = "party"
+                self._move_pick(-1 if key in UP_KEYS else 1 if key in DOWN_KEYS else 0)
+            elif confirm:
+                self._do_party_action()
         elif self.focus == "config":
             if confirm:
                 play_sound("click")
@@ -269,6 +401,10 @@ class CharacterMenu:
         name = TABS[self.tab]
         if name == "ITEMS" and self.item_ids:
             self.focus = "items"
+            play_sound("click")
+        elif name == "PARTY" and self.has_parties:   # (20a)
+            self.focus = "party"
+            self.picked()
             play_sound("click")
         elif name == "CONFIG":
             self.focus = "config"
@@ -290,6 +426,13 @@ class CharacterMenu:
                 for i in range(2):
                     if self._action_rect(i).collidepoint(pos):
                         return "action", i
+        elif name == "PARTY" and self.has_parties:   # (20a)
+            for pid, rect in self._party_rects():
+                if rect.collidepoint(pos):
+                    return "party", pid
+            for i in range(len(self.party_actions())):
+                if self._party_action_rect(i).collidepoint(pos):
+                    return "partyact", i
         elif name == "CONFIG" and self._config_rect().collidepoint(pos):
             return "config", 0
         return None
@@ -311,6 +454,14 @@ class CharacterMenu:
             play_sound("hover")
         elif kind == "action" and (self.focus != "actions" or index != self.action):
             self.focus, self.action = "actions", index
+            play_sound("hover")
+        elif kind == "party" and (self.focus != "party" or index != self.pick):   # (20a)
+            self.focus = "party"
+            if index != self.pick:
+                self._pick_row(index)
+            play_sound("hover")
+        elif kind == "partyact" and (self.focus != "partyact" or index != self.party_action):
+            self.focus, self.party_action, self.party_armed = "partyact", index, None
             play_sound("hover")
         elif kind == "config" and self.focus != "config":
             self.focus = "config"
@@ -334,6 +485,14 @@ class CharacterMenu:
         elif kind == "action":
             self.focus, self.action = "actions", index
             self.do_action(index)
+        elif kind == "party":   # (20a)
+            if index != self.pick:
+                self._pick_row(index)
+            self.focus, self.party_action = "partyact" if self.party_actions() else "party", 0
+            play_sound("click")
+        elif kind == "partyact":
+            self.focus, self.party_action = "partyact", index
+            self._do_party_action()
         elif kind == "config":
             self.focus = "config"
             play_sound("click")
@@ -357,6 +516,25 @@ class CharacterMenu:
     def _action_rect(self, i):
         y = self.right_rect.bottom - self.edge - 52
         return pygame.Rect(self._content_x() + i * 240, y, 200, 44)
+
+    def _party_rects(self):
+        """(20a) [(id, its row)] as PARTY shows them now."""
+        members, others = self.party_rows()
+        width = self.right_rect.width - 2 * self.edge - 56
+        x, y = self._content_x(), self.right_rect.y + self.edge + 68
+        rects = []
+        for pid in members:
+            rects.append((pid, pygame.Rect(x, y, width, MEMBER_ROW)))
+            y += MEMBER_ROW
+        self.online_y = y + 6
+        self.party_scroll = max(0, min(self.party_scroll, len(others) - ONLINE_ROWS))
+        for i, pid in enumerate(others[self.party_scroll:self.party_scroll + ONLINE_ROWS]):
+            rects.append((pid, pygame.Rect(x, self.online_y + 32 + i * ONLINE_ROW, width, ONLINE_ROW)))
+        return rects
+
+    def _party_action_rect(self, i):
+        y = self.right_rect.bottom - self.edge - 52
+        return pygame.Rect(self._content_x() + i * 320, y, 300, 44)
 
     def _config_rect(self):
         return pygame.Rect(self._content_x(), self.right_rect.y + self.edge + 84, 300, 44)
@@ -525,6 +703,9 @@ class CharacterMenu:
         width = self.right_rect.right - self.edge - 28 - x
         self._text(surface, "PARTY", (x, y))
         y += 56
+        if self.session is not None and self.has_parties:
+            self._draw_party_screen(surface, x, width)
+            return
         if self.session is not None:
             self._draw_online(surface, x, y, width)
             return
@@ -534,8 +715,79 @@ class CharacterMenu:
             self._text(surface, line, (x, y), GREY, small=True)
             y += SMALL_LINE
 
+    def _draw_party_screen(self, surface, x, width):
+        """(20a) The party's members, everyone else online, and what can be done."""
+        play, session, party = self.play, self.session, self.play.party
+        you, pick = session.you, self.picked()
+        rooms = {p.get("id"): str(p.get("room") or "").replace("_", " ").title() for p in session.roster}
+        names = {p.get("id"): str(p.get("name", "?")) for p in session.roster}
+        right = x + width
+        heading = {"vote": "Democratic", "leader": "Authoritative"}[play.mode] if party is not None else \
+            " - ".join([str(session.server_info.get("name", ""))] + session.status_lines()[:1])
+        shown = fit_text(self.small, heading, width - 180)
+        self._text(surface, shown, (right - self.small.size(shown)[0], self.right_rect.y + self.edge + 24), GREY, small=True)
+        members, others = self.party_rows()
+        heart = self.focus in ("party", "partyact")
+        for pid, rect in self._party_rects():
+            color = YELLOW if heart and pid == pick else WHITE
+            if heart and pid == pick and self.focus == "party":
+                _draw_heart(surface, rect.x, rect.y + 10 if pid in members else rect.y + 5)
+            if pid in members:
+                self._draw_member(surface, pid, rect, color, party, names, rooms)
+            else:
+                self._text(surface, names.get(pid, "?"), (rect.x + 36, rect.y), color, small=True, max_width=300)
+                self._text(surface, rooms.get(pid) or "Somewhere", (rect.x + 360, rect.y), GREY, small=True, max_width=width - 360)
+        self._text(surface, f"Others online: {len(others)}" if others else "Nobody else is online.", (x, self.online_y), GREY, small=True)
+        if len(others) > ONLINE_ROWS:
+            top = self.online_y + 32
+            if self.party_scroll > 0:
+                _draw_arrow(surface, right - 6, top + 4, up=True)
+            if self.party_scroll < len(others) - ONLINE_ROWS:
+                _draw_arrow(surface, right - 6, top + ONLINE_ROWS * ONLINE_ROW - 16, up=False)
+        y = self._party_action_rect(0).y
+        surface.fill(DISABLED, (x, y - 44, width, 2))
+        self._text(surface, self.party_note(), (x, y - 34), YELLOW if self.party_armed else GREY, small=True, max_width=width)
+        if party is None and pick != you and session.version_of(pick) is None:
+            return
+        for i, (label, enabled, _do) in enumerate(self.party_actions()):
+            rect = self._party_action_rect(i)
+            ty = rect.y + (rect.height - self.font.get_height()) // 2
+            self._text(surface, label, (rect.x + 36, ty), WHITE if enabled else DISABLED, max_width=rect.width - 36)
+            if self.focus == "partyact" and i == self.party_action:
+                _draw_heart(surface, rect.x, ty + (self.font.get_height() - 20) // 2)
+
+    def _draw_member(self, surface, pid, rect, color, party: Any, names, rooms):
+        you = self.session.you
+        member: Any = next((m for m in party["members"] if m["id"] == pid), None) if party is not None else None
+        leads = party is not None and party["leader"] == pid
+        role = "  LEADS" if leads else ""
+        used = self._text(surface, names.get(pid) or (member["name"] if member else self.name), (rect.x + 36, rect.y), color,
+                          max_width=300)
+        if pid == you or role:
+            self._text(surface, ("(you)" if pid == you else "") + role, (rect.x + 36 + used + 12, rect.y + 6), GREY, small=True)
+        x, y = rect.x + 36, rect.y + 34
+        if member is None:
+            self._text(surface, rooms.get(pid) or "", (x, y), GREY, small=True, max_width=rect.width - 40)
+            return
+        if not leads:
+            word = "FOLLOWING" if member["following"] else "DETACHED"
+            self._text(surface, word, (rect.right - self.small.size(word)[0], rect.y + 6),
+                       YELLOW if member["following"] else GREY, small=True)
+        hidden = self.state.limits.hidden if self.state.limits is not None else (lambda _key: False)
+        parts = [] if hidden("lv") else [f"LV {member['lv']}"]
+        if member["max_hp"] > 0 and not hidden("hp"):
+            parts.append(f"HP {member['hp']}/{member['max_hp']}")
+        used = self._text(surface, "   ".join(parts), (x, y), small=True)
+        if member["max_hp"] > 0 and not hidden("hp"):
+            bar = pygame.Rect(x + used + 14, y + (self.small.get_height() - HP_BAR[1]) // 2, 90, HP_BAR[1])
+            surface.fill(HP_BACK, bar)
+            surface.fill(HP_FILL, (bar.x, bar.y, round(bar.width * max(0, min(1, member["hp"] / member["max_hp"]))), bar.height))
+            used += 104
+        self._text(surface, rooms.get(pid) or "", (max(x + used + 20, rect.x + 360), y), GREY, small=True,
+                   max_width=rect.right - max(x + used + 20, rect.x + 360))
+
     def _draw_online(self, surface, x, y, width):
-        """Who's on the server, and where (parties themselves come later)."""
+        """Who's on the server, and where (a server without parties: older, or its rules say so)."""
         session = self.session
         server = str(session.server_info.get("name", "this server"))
         roster = session.roster

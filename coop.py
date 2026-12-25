@@ -145,6 +145,7 @@ class CoopBattleScreen(BattleScreen):
         self.safe_text = ""        # (19f.1) why this attack isn't yours to dodge (someone used Draw)
         self.wait_text = ""
         self.ended = False
+        self.friends = set()       # leader: (20a) the ids of their party, who come in without asking
         self.asks = []             # leader: who's asking to join, oldest first (16b.5):
         # {"pid", "me", "name", "version", "since"}
         self.ask_areas = []        # (rect, choice) of the box's answers, as last drawn
@@ -227,6 +228,10 @@ class CoopBattleScreen(BattleScreen):
             self.coop.net("answer", to=pid, ok=False, reason=reason)
             return
         asking: Any = next((a for a in self.asks if a["pid"] == pid), None)
+        if pid in self.friends:   # (20a: their game was a bit late: in at the next turn)
+            self.asks.insert(0, {"pid": pid, "me": me, "name": "", "version": None, "since": time.monotonic()})
+            self.answer_ask("yes")
+            return
         if asking is not None:   # asked again: same question, their newest character
             asking["me"] = me
             return
@@ -235,6 +240,11 @@ class CoopBattleScreen(BattleScreen):
         self.asks.append({"pid": pid, "me": me, "name": name, "version": version,
                           "since": time.monotonic() if not self.asks else None})
 
+    def bring_in(self, pids):
+        """(20a) Leader: the party members who are in it from the start get their copy of it."""
+        for pid in pids:
+            self._send("joining", to=pid)
+
     def _join_refusal(self, pid, me):
         """Why someone can't join right now, or None."""
         players = len([m for m in self.fight.party if m.player and not m.left]) + len(self.pending)
@@ -242,7 +252,7 @@ class CoopBattleScreen(BattleScreen):
             return "That battle is ending."
         if players >= MAX_PLAYERS:
             return "That party is full."
-        if _joiner(pid, me) is None:
+        if joiner(pid, me) is None:
             return "Couldn't join (your character didn't come through)."
         return None
 
@@ -266,10 +276,10 @@ class CoopBattleScreen(BattleScreen):
                       "late": f"{leader} didn't answer."}.get(choice, "That battle is ending.")
         self.coop.net("answer", to=pid, ok=reason is None, reason=reason)
         if reason is None:
-            joiner = _joiner(pid, me)
-            joiner.sheet = self.coop.sheet_for(pid, None)
-            joiner.form = self.coop.form_for(pid) if self.coop.form_for else None   # (17c)
-            self.pending.append(joiner)
+            member: Any = joiner(pid, me)
+            member.sheet = self.coop.sheet_for(pid, None)
+            member.form = self.coop.form_for(pid) if self.coop.form_for else None   # (17c)
+            self.pending.append(member)
             self._send("joining", to=pid)
         if choice in ("yes", "no", "refuse"):
             self._sound("click")
@@ -1186,7 +1196,7 @@ def take_kind(member, data):
         member.built_used = data.get("built_used") is True
 
 
-def _joiner(pid, me: Any):
+def joiner(pid, me: Any):
     """A Member for someone joining (from what their game sent), or None."""
     if not isinstance(me, dict) or pid is None:
         return None

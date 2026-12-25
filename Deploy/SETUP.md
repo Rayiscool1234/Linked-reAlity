@@ -238,6 +238,12 @@ sudo systemctl restart linked-reality-master linked-reality-relay
 Hosts need this version for worlds over 10 MB, since the host's game is what said no. Who
 joins can have an older one.
 
+### Updating to 20a
+
+Nothing changes for the master or the relay. A world server needs the new game files for
+parties: `bash ~/linked-reality/Deploy/update.sh` copies them and restarts it. Players on an
+older version can still join; they just can't be in a party.
+
 ### Updating to 19g.2
 
 The master needs the new `library.py` (the library takes packs of vessel parts now):

@@ -66,6 +66,7 @@ SYSTEM_COLOR = GREY
 REPLY_COLOR = (255, 200, 120)
 MARKER_COLOR = (255, 200, 90)
 MSG_COLOR = (255, 160, 220)
+PARTY_COLOR = (140, 210, 255)   # (20a)
 ROLL_COLOR = (150, 230, 170)
 BADGES = {"owner": "[Owner]", "admin": "[Admin]", "moderator": "[Mod]"}
 TABS = ("IC", "OOC", "System")
@@ -266,7 +267,8 @@ class Chat:
     # Names the server uses for commands (never taken as poses)
     session_commands = {"me", "shout", "whisper", "w", "ooc", "msg", "pm", "tell", "reply", "r", "roll",
                         "dice", "flip", "afk", "who", "help", "report", "mute", "unmute", "kick", "ban",
-                        "unban", "role", "reports", "adminlog", "place", "unstuck", "shop", "trade"}
+                        "unban", "role", "reports", "adminlog", "place", "unstuck", "shop", "trade",
+                        "party", "p", "follow"}
 
     def _clean(self, text):
         """Text as you see it: with the word filter on, listed words are starred out."""
@@ -372,6 +374,10 @@ class Chat:
                 self.log.add("OOC", f"[from {named}] {text}", MSG_COLOR, stamp)
                 if not (self.log.visible and self.log.tab == "OOC"):
                     self.report(f"Message from {name}: {text}"[:200])
+        elif kind == "party" and text:   # (20a) to the party only
+            self.log.add("OOC", f"[party] {name}: {text}", PARTY_COLOR, stamp, unread=not mine)
+            if not mine and not (self.log.visible and self.log.tab == "OOC"):
+                self.report(f"[party] {name}: {text}"[:200])
         elif kind == "system" and text:
             reply = m.get("reply") is True
             for i, line in enumerate(text.split("\n")):
@@ -523,6 +529,8 @@ class ChatInput:
         self.visible = False
         self.text = ""
         self.ooc = False
+        self.party = False          # (20a) to your party only (while party_on: you're in one)
+        self.party_on = False
         self.top = False
         self.sent = []              # lines sent, for Up and Down
         self.recall = None
@@ -607,7 +615,7 @@ class ChatInput:
                 return True
             if self.rect.collidepoint(evt.pos):
                 if evt.pos[0] < self.rect.x + self.tag_width:
-                    self.ooc = not self.ooc
+                    self._next_mode()
                     play_sound("click")
                 return True
             return self.faces is not None and self.strip_area.collidepoint(evt.pos)
@@ -624,12 +632,14 @@ class ChatInput:
             if text:
                 if not self.sent or self.sent[-1] != text:
                     self.sent = (self.sent + [text])[-20:]
+                if self.to_party and not text.startswith("/"):
+                    text = f"/p {text}"
                 self.on_send(text, self.ooc, self.face if self.faces is not None else None)
             self.close()
         elif key == pygame.K_ESCAPE:
             self.close()
         elif key == pygame.K_TAB:
-            self.ooc = not self.ooc
+            self._next_mode()
             play_sound("hover")
         elif key == pygame.K_BACKSPACE and self.text:
             if ctrl:
@@ -653,7 +663,22 @@ class ChatInput:
                 self.strip.pick(self.faces.names[index])
                 play_sound("hover")
 
+    @property
+    def to_party(self):
+        return self.party and self.party_on
+
+    def _next_mode(self):
+        """Tab: in character, out of character, and (20a) in a party: to the party."""
+        if self.to_party:
+            self.party = False
+        elif self.ooc:
+            self.ooc, self.party = False, self.party_on
+        else:
+            self.ooc = True
+
     def _mode(self):
+        if self.to_party and not self.text.startswith("/"):
+            return "PARTY", PARTY_COLOR
         if self.ooc or self.text.startswith("(("):
             return "OOC", OOC_COLOR
         if self.text.startswith("/") and not self.text.startswith("//"):
@@ -662,7 +687,7 @@ class ChatInput:
 
     @property
     def tag_width(self):
-        return self.font.size("OOC")[0] + 28
+        return self.font.size("PARTY" if self.party_on else "OOC")[0] + 28
 
     def draw(self, surface):
         if not self.visible:
@@ -682,14 +707,15 @@ class ChatInput:
         pygame.draw.rect(surface, color, tag_box, width=2)
         surface.blit(tag, tag.get_rect(center=tag_box.center))
         hint = self.small.render(f"{len(self.text)}/{MAX_CHAT}" if len(self.text) > MAX_CHAT - 60
-                                 else "Enter send   Tab IC/OOC   Esc cancel", True,
+                                 else f"Enter send   Tab IC/OOC{'/PARTY' if self.party_on else ''}   Esc cancel", True,
                                  REPLY_COLOR if len(self.text) > MAX_CHAT - 60 else DISABLED)
         surface.blit(hint, hint.get_rect(midright=(rect.right - 14, rect.centery)))
         x = tag_box.right + 14
         room = hint.get_rect(midright=(rect.right - 14, rect.centery)).left - 20 - x
         y = rect.centery - self.font.get_height() // 2
         if not self.text:
-            placeholder = ("Talk out of character (everyone on the server sees it)" if self.ooc
+            placeholder = ("Say something to the party" if self.to_party else
+                           "Talk out of character (everyone on the server sees it)" if self.ooc
                            else "Say something to those near you  (/help for commands)")
             surface.blit(self.font.render(fit_text(self.font, placeholder, room), True, DISABLED), (x, y))
             shown = ""

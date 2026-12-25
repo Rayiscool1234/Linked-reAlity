@@ -37,6 +37,7 @@ DEFAULTS = {
     "chat_boxes": False,   # show every IC chat line as a Deltarune-style box, not a bubble
     "chat_logs": False,    # keep a copy of chat in UserData/chatlogs/
     "word_filter": False,  # star out words on UserData/wordfilter.txt in chat (wordfilter.py)
+    "party_invites": "everyone",   # (20a) who may invite you to a party: "everyone" or "nobody"
     "trade_requests": "everyone",   # (16e) who may ask you to trade: "everyone" or "nobody"
     "last_import_world": "",       # (17b) the world the one Import put something into last ("world:<id>")
     "pens": [],                    # (18b) the sprite maker's saved pens: [[size, "square" or "round"], ...]
@@ -158,7 +159,7 @@ def _coerce(key, value):
     if isinstance(default, bool):
         return value if isinstance(value, bool) else default
 
-    if key == "trade_requests":
+    if key in ("trade_requests", "party_invites"):
         return value if value in ("everyone", "nobody") else default
     if key == "master_mode":
         return value if value in ("auto", "own", "off") else default

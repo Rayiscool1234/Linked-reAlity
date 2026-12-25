@@ -42,6 +42,8 @@ class TextBox:
     voice: Any
     choices: list
     on_done: Any
+    on_pick: Any
+    locked: bool
     text_x: int
     chunks: list
     shown: int
@@ -69,9 +71,11 @@ class TextBox:
 
     # --- Showing a page ---
 
-    def say(self, text, face=None, voice=None, choices=(), on_done=None, top=False):
+    def say(self, text, face=None, voice=None, choices=(), on_done=None, top=False, on_pick=None, locked=False):
         """Show a page of text. face: a Surface or None; voice: a function that plays
-        one blip, or None for silence; choices: up to 4 short strings."""
+        one blip, or None for silence; choices: up to 4 short strings. (20a) on_pick(index):
+        picking a choice calls it and the page stays (a vote; choose() ends it); locked: Z
+        doesn't move past the page (someone else does)."""
         if self.grow and ui.ANIMATIONS and not self.active and self.time - self.ended_at > 0.05:
             self.opening = 0.0   # (19d: it wasn't showing: grow open first)
         self._reset_page()
@@ -80,6 +84,7 @@ class TextBox:
         self.voice = voice
         self.choices = [str(c) for c in choices][:4]
         self.on_done = on_done
+        self.on_pick, self.locked = on_pick, locked
 
         glyphs, self.warnings = parse(text)
         self.text_x = self.PAD_X + (self.FACE_AREA if self.face else 0)
@@ -114,11 +119,23 @@ class TextBox:
         if not self.active or self.typing:
             return
         if self.choosing:
-            self._end(self.selected)
+            self._pick(self.selected)
         elif self.chunk < len(self.chunks) - 1:
             self._start_chunk(self.chunk + 1)
-        else:
+        elif not self.locked:
             self._end(None)
+
+    def _pick(self, index):
+        if self.on_pick is not None:   # (20a: a vote)
+            play_sound("click")
+            self.on_pick(index)
+        elif not self.locked:
+            self._end(index)
+
+    def choose(self, index):
+        """(20a) The vote is over: on with this choice."""
+        if self.active:
+            self._end(index)
 
     def close(self):
         """Take the box away without calling on_done (e.g. leaving the world)."""
@@ -174,7 +191,7 @@ class TextBox:
                 index = self._choice_at(evt.pos)
                 if index is not None:
                     self.selected = index
-                    self._end(index)
+                    self._pick(index)
             elif self.typing:
                 self.finish_page()
             else:
@@ -219,7 +236,8 @@ class TextBox:
                 if k == self.selected:
                     self._draw_heart(surface, self.rect.x + cx - 30,
                                      self.rect.y + cy + (label.get_height() - 15) // 2)
-        elif not self.typing and (self.time % 0.8) < 0.5:  # blinking "more" arrow
+        elif not self.typing and (self.time % 0.8) < 0.5 and not (self.locked and self.chunk == len(self.chunks) - 1):
+            # the blinking "more" arrow
             self._draw_arrow(surface, self.rect.right - self.PAD_X, self.rect.bottom - 26)
 
     # --- Inner workings ---
@@ -229,6 +247,7 @@ class TextBox:
         self.sequence, self.shown, self.timer = [], 0, 0.0
         self.choices, self.choice_spots, self.selected = [], [], 0
         self.face = self.voice = self.on_done = None
+        self.on_pick, self.locked = None, False   # (20a)
         self.text_x = self.PAD_X
         self.last_blip = -1.0
 

@@ -8,7 +8,7 @@
 <p align="center">
   <img alt="Python 3.13" src="https://img.shields.io/badge/python-3.13-3776AB?logo=python&logoColor=white">
   <img alt="pygame 2.6" src="https://img.shields.io/badge/pygame-2.6-2E8B57">
-  <img alt="Progress: step 19g of 20" src="https://img.shields.io/badge/progress-step%2019g%20of%2020-FFD700">
+  <img alt="Progress: step 20a of 20" src="https://img.shields.io/badge/progress-step%2020a%20of%2020-FFD700">
   <img alt="Status: in development" src="https://img.shields.io/badge/status-in%20development-orange">
 </p>
 
@@ -59,6 +59,7 @@ from other people are safe to play.
 | 🛒 **Shops** | DELTARUNE-style shops (**Create > Shops**): what they sell and for how much, stock that refills, what they buy back, talk topics and the shopkeeper's lines, a background and music. Put the shopkeeper in a room with the room editor, and try a shop as any character with pretend money |
 | 🏪 **Player shops** | On a server, **/shop** opens your own shop: sell from your bag and buy from others at your prices. Others press **Z** on you to shop; every sale is checked by the server and both games. The rules say who may open one: off, staff, or everyone |
 | 🤝 **Trades** | On a server, press **Z** on someone and pick **Trade** (or type **/trade** and their name): both put items and money on the table, both confirm, and the server swaps them, checked by both games. **Settings > Chat** says who may ask you; the rules say who may trade |
+| 👥 **Parties** | On a server, press **Z** on someone and pick **Invite to party** (or type **/party** and their name): up to three players walk in a line, go through doors together and start battles together. Talks and cutscenes can be for the whole party, with choices the party votes on or its leader picks. **C > PARTY** is the party screen (20a) |
 | 🌐 **Multiplayer** | Host or join on your network or online: join codes, a public game list, a relay when routers get in the way; a warning before you join a server on another version of the game |
 | 📥 **World downloads** | Join a server whose world you don't have and the game offers to download it (after a small change, only what changed). Downloaded worlds are kept apart from your own, checked before they're used, and listed in **Worlds**; hosts can turn sharing off in the rules |
 | 📦 **Sharing by hand** | One **Import** for everything (**Create > Library > Import**, or drop the file on the window): worlds, characters, patterns, enemies, battles, shops and transitions are told apart by what's inside, and you're asked which of your worlds it goes into. Export a whole world as one `.zip`, or a shop with its items. **Worlds > Duplicate** makes any world (built-in or downloaded too) into one of your own to change |
@@ -309,6 +310,7 @@ Every format is explained at the top of the file that reads it:
 | Shops | [`shoplib.py`](shoplib.py) |
 | Players' shops on a server | [`playershops.py`](playershops.py) |
 | Trades between players | [`trades.py`](trades.py) |
+| Parties | [`parties.py`](parties.py), [`partyplay.py`](partyplay.py) |
 | Sharing a server's world, and downloaded worlds | [`worldshare.py`](worldshare.py), [`downloads.py`](downloads.py) |
 | What the one Import recognises, and how | [`importer.py`](importer.py) |
 | Making a release, and crash reports | [`release/build_release.py`](release/build_release.py), [`crashlog.py`](crashlog.py) |
@@ -835,6 +837,44 @@ is. With **Settings > Screen > Animations** off, shakes are a gentle nudge and f
 The room editor's pages take them too (**Add an effect**, up to 12 a page): Walk, Camera,
 Fade, Flash, Shake, Transition, Sparkles etc. and Wait, played in turn after the page.
 
+### Parties (20a)
+
+On a server, up to three players can stay together. **Z** on someone > **Invite to party**, the
+**PARTY** tab (**C**), or `/party Name` asks them; whoever invites first leads.
+
+- **Following.** Members in the leader's room walk behind them in a line and go through doors
+  with them. A walk key steps out of the line (DETACHED: walking freely, and staying when the
+  leader goes elsewhere). **Follow** in the PARTY tab, **Z** on the leader or `/follow` goes back in.
+- **Battles.** When anyone in the party starts one, members in the same room are in it from the
+  first turn, intro included. Others can still ask to join a free place.
+- **The PARTY tab** shows everyone's LV, HP, room and FOLLOWING or DETACHED, with Leave, and for
+  the leader Make leader, Remove, and how choices are made.
+- **Party chat:** `/p text`, or Tab in the chat box. Also `/party leave`, `/party kick Name`,
+  `/party lead Name` and `/follow off`.
+
+When the leader leaves, whoever joined next leads. **Settings > Chat > Party invites** turns
+invites off, and the Rules screen's **People** tab turns parties off for a server (`"parties": false`).
+
+**Talks for the whole party.** By default a talk or cutscene is only for whoever started it. In the
+room editor, **Talk > Whole party** makes it everyone's in the party who's in the room: they read along, the
+flags it sets are set for all of them, and items and money go to the leader. Choices depend on
+the party: **Authoritative** (the leader picks, and sees beside each choice who wants it) or
+**Democratic** (most votes win; a tie goes to the leader's).
+
+In a script it's a step, from which on the script is the party's:
+
+```json
+"arrival": [
+  {"do": "party", "spots": [[180, 120], [220, 120]], "facing": "up"},
+  {"do": "move", "to": [200, 100], "wait": true},
+  "* You made it. All of you."
+]
+```
+
+`"spots"` are where the second and third member stand (the page effect **Party stands**); a
+cutscene without them shows only the leader. In Tiled, a bool `party` on something that talks, or
+on a trigger, does the same as the step. Alone, or in a game older than 20a, it's an ordinary talk.
+
 ### Building a SOUL's ability (19f.2)
 
 A SOUL of your own colour has an ability you build. Until you do, it has a small one,
@@ -951,7 +991,8 @@ Releases page, and says so on the title screen with a button that opens it. Noth
 - [x] The vessel maker: characters from parts, two outfits, and rooms that are in the Light World or the Dark World (19g.1)
 - [x] Vessel parts of your own: drawn on a sheet or in the game, and shared (19g.2)
 - [x] Tidier menus: categories, tabs on the character page and in Settings, and every menu by keyboard or controller (19.5)
-- [ ] Parties: player parties, following, and companions (20)
+- [x] Player parties: following, shared battles, talks the whole party is in, votes, and a party screen (20a)
+- [ ] Companions: recruited by a world's story, or players' own (20b, 20c)
 
 ## ✦ Credits
 

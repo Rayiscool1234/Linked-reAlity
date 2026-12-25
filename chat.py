@@ -20,6 +20,7 @@ The game sends each line as it was typed; everything is decided here:
     /flip                a coin, flipped by the server, seen nearby
     /afk [reason]        you're away (shown in /who and the Players screen) until you
                          move or chat; /who lists who's on
+    /p text              (20a) to your party only (parties.py: /party, /follow)
     /help                the commands you can use
     //text               a line that starts with "/" but isn't a command
 Lines can be up to MAX_CHAT characters, and each player can send RATE_COUNT every
@@ -34,6 +35,7 @@ What players get: chat {kind, from {id, name}, text, time, ...}
     kind roll              a /roll or /flip; text is the result ("rolls 2d6: 3 + 4 = 7")
     kind ooc               everyone
     kind msg               a private message; also to {id, name}
+    kind party             (20a) to their party only
     kind system            from the server; reply: true when it answers what you typed,
                            staff: true for staff news (reports, other staff's actions)
 from also carries role (owner, admin, moderator) for staff.

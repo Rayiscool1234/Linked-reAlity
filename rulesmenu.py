@@ -219,6 +219,7 @@ class RulesScreen:
     trades_ok: bool
     magic_ok: bool
     people_ok: bool
+    parties_ok: bool
     players: list
     cast: Any
     person: Any
@@ -262,7 +263,7 @@ class RulesScreen:
 
     def open(self, rules, world, mode="view", title="Rules", note=None, character_note=None,
              editable=True, versions=True, placing=True, shops=True, trades=True, share=True, magic=True, built=True,
-             people=True, players=(), **callbacks):
+             people=True, parties=True, players=(), **callbacks):
         """callbacks: on_back(), on_agree(), on_leave(), on_save(rules) as the mode needs
         (on_save returns a problem to show, or None); live: what to say after saving.
         versions: False when the server's version has no rule for other versions."""
@@ -273,6 +274,7 @@ class RulesScreen:
         self.trades_ok = trades   # (16e) False: ...nor trades
         self.magic_ok = magic     # (19f.1) False: ...nor SOUL abilities
         self.people_ok = people   # (19f.3) False: ...nor the People tab
+        self.parties_ok = parties   # (20a) False: ...nor parties
         self.players = list(players)   # (19f.3) [(player id, name)] who can act as someone
         self.cast = None               # (19f.3) the world's characters, once the tab asks
         self.person = None             # (19f.3) the picked one's key
@@ -394,6 +396,7 @@ class RulesScreen:
         self.people_text = TextBlock(s, BODY[0], lines=2)
         self.travel_mode = Cycle("Travel doors", s, [True, False], True, self._set_travel, {True: "On", False: "Off"}, padding=4)
         self.games_mode = Cycle("Games at signs", s, [True, False], True, self._set_games, {True: "On", False: "Off"}, padding=4)
+        self.parties_mode = Cycle("Parties", s, [True, False], True, self._set_parties, {True: "On", False: "Off"}, padding=4)   # (20a)
         self.people_list = ListBox(s, s, BODY[0], rows=3, on_select=self._pick_person,
                                    empty_text="This world has no characters with a name and a look")
         self.person_mode = Cycle("They", s, list(people_lib.MODES), "show", self._set_person,
@@ -538,7 +541,8 @@ class RulesScreen:
                                    next((i for i, c in enumerate(cast) if c.key == self.person), None))
         if not editing:
             lines = [(f"Travel doors are {'on' if rules.travel else 'off'} here, and games at signs are "
-                      f"{'on' if rules.games else 'off'}.", GREY),
+                      f"{'on' if rules.games else 'off'}."
+                      + (f" Players {'can' if rules.parties else 'can' + chr(39) + 't'} make parties." if self.parties_ok else ""), GREY),
                      ("These characters are hidden, or step aside while a player acts as them:" if cast
                       else "Every character of the world is here.", GREY)]
             self.people_text.set_lines(lines)
@@ -548,7 +552,9 @@ class RulesScreen:
         self.people_text.set_lines([("When players act as the world's characters: someone who steps aside is gone while "
                                      "their player is online. Hiding someone can stop a story that needs them.", GREY)])
         self.games_mode.set_value(rules.games)
-        widgets = [Row([self.travel_mode, self.games_mode], spacing=60), self.people_text, self.people_list]
+        self.parties_mode.set_value(rules.parties)
+        switches = [self.travel_mode, self.games_mode] + ([self.parties_mode] if self.parties_ok else [])
+        widgets = [Row(switches, spacing=60), self.people_text, self.people_list]
         if picked is None:
             return widgets + [Label("Click a character to change them.", self.small, color=GREY, padding=4)]
         entry = rules.people.get(picked.key, {"mode": "show"})
@@ -579,6 +585,10 @@ class RulesScreen:
 
     def _set_games(self, value):
         self.rules.games = value
+        self._changed()
+
+    def _set_parties(self, value):
+        self.rules.parties = value
         self._changed()
 
     def _set_person(self, mode):

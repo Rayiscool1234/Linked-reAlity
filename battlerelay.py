@@ -4,6 +4,8 @@ it never needs to know the rules of a fight.
 
     {"t": "coop", "do": ...}   from a player:
         open                 the leader started a battle: players nearby are invited
+        gather               (20a) the leader is about to start one: their party's members in
+                             the room are pulled in first, without anyone being asked
         join {with}          join the battle that player (`with`, an id) is in; "me" carries
                              your character for the leader: {name, hp, max_hp, at, df, spells, lv}
         answer {to, ok, reason}   the leader lets them in (or not: the party's full; since
@@ -22,6 +24,8 @@ it never needs to know the rules of a fight.
                              server tells the room: "Kris won a friendly battle against Susie!")
     and to a player:
         invite {battle, from}       someone near you is in a battle; join? (from: {id, name})
+        gather {ids}                (20a, to the leader) whose join to wait for before it starts
+        pull {battle, from}         (20a) someone in your party starts one: your game joins
         join {from, me}             (to the leader) someone wants to join
         answer {ok, reason, battle, from}   (to who asked) in, or not
         data {from, data}           what send / tell / share passed on
@@ -87,13 +91,28 @@ class BattleRelay:
         if handler is not None:
             handler(player, message)
 
-    def _open(self, player, _message):
+    def _new_battle(self, player):
         self._leave(player, None)
         rules = self.server.rules
         battle = Battle(self.next_id, player, coop=rules.coop and rules.battles != "off")
         self.next_id += 1
         self.battles[battle.id] = battle
         self.of[player] = battle
+        return battle
+
+    def _gather(self, player, _message):
+        """(20a) Before a battle's intro: the party members here come in at the start."""
+        battle = self._new_battle(player)
+        pulled = self.server.parties.with_leader(player)[:MAX_PLAYERS - 1] if battle.coop else []
+        player.conn.send({"t": "coop", "do": "gather", "ids": [p.id for p in pulled]})
+        for other in pulled:
+            other.conn.send({"t": "coop", "do": "pull", "battle": battle.id,
+                             "from": {"id": player.id, "name": player.name}})
+
+    def _open(self, player, _message):
+        battle: Any = self.of.get(player)
+        if battle is None or battle.leader is not player or battle.duel or battle.invited:
+            battle = self._new_battle(player)   # (20a: unless it gathered the party already)
         if not battle.coop:
             return
         for other in self.server.chat.near(player):

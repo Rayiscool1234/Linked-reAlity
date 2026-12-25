@@ -89,6 +89,7 @@ from assets import LOOK, PORTRAITS, VOICE, Checker, list_looks, list_voices, wor
 from characters import MAX_BIO, MAX_NAME, clean_text
 from gamestate import GameState
 from games import Games   # (19f.3)
+from parties import Parties   # (20a)
 from liveplace import LiveRooms
 from playershops import PlayerShops
 from trades import Trades
@@ -286,6 +287,7 @@ class Server:
         self.shops = PlayerShops(self)   # (16d) players' own shops (/shop)
         self.trades = Trades(self)       # (16e) trades between two players (/trade)
         self.games = Games(self, self.data_dir)   # (19f.3) games at signs
+        self.parties = Parties(self)   # (20a) players who stay together (/party)
 
     # --- Starting and stopping ---
 
@@ -429,6 +431,7 @@ class Server:
             self.shops.tick()   # (16d: sales nobody answered are called off)
             self.trades.tick()  # (16e: likewise trade requests and swaps)
             self.games.tick()   # (19f.3)
+            self.parties.tick()   # (20a: invites nobody answered)
             self.public_info = self.info()
             if self.router is not None and self.router.due():
                 threading.Thread(target=self.router.renew, name="upnp", daemon=True).start()
@@ -568,6 +571,7 @@ class Server:
             self.shops.leaving(player, game=True)   # (16d: their shop closes; a customer leaves it)
             self.trades.leaving(player, game=True)  # (16e: their trade or request ends)
             self.games.leaving(player)              # (19f.3: nor are they in a game any more)
+            self.parties.leaving(player)            # (20a: out of their party)
             self._leave_room(player)
             self.log(f"[server] {player.name} left" + (f" ({reason})" if reason else ""))
             self._send_roster()
@@ -666,6 +670,7 @@ class Server:
             self.link.rules_changed()
         self.log(f"[server] the rules changed ({len(rules.rules)} written rules)")
         self._send_roster()   # (19f.3: who steps aside)
+        self.parties.rules_changed()   # (20a)
         for player in [p for p in self.players.values() if p.status == "joined"]:
             status, reasons, wear = self._judge(player.own)
             if status == "blocked":
@@ -1058,6 +1063,7 @@ class Server:
         if player.room is not None and room_id != player.room:
             self.shops.leaving(player)   # (16d: a shop doesn't follow you to another room)
             self.trades.leaving(player)  # (16e: nor a trade)
+        before = player.room
         self._leave_room(player)
         player.room = room_id
         player.x, player.y = x, y
@@ -1072,6 +1078,7 @@ class Server:
         for other in [p for p in self._in_room(room_id) if p is not player]:
             other.conn.send({"t": "appear", "player": player.snapshot()})
         self._send_roster()
+        self.parties.entered(player, before)   # (20a: those who follow them come too)
 
     def _on_move(self, player, message):
         if player.room is None or not player.agreed:
@@ -1208,6 +1215,11 @@ class Server:
         """(19f.3) Games at a sign: the dodge contest, musical chairs, hide and seek (games.py)."""
         if player.agreed and player.room is not None:
             self.games.on_message(player, message)
+
+    def _on_party(self, player, message):
+        """(20a) Parties: invites, following, and the talks they share (parties.py)."""
+        if player.agreed:
+            self.parties.on_message(player, message)
 
     def hide_player(self, player):
         """(19f.3) They're in a hiding spot: the others in the room don't see them any more."""

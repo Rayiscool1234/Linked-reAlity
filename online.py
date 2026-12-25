@@ -87,6 +87,7 @@ class OnlineSession:
         self.live_events = []  # (16c.5) for the game: answers, /place, /unstuck, taken, history
         self.shop_events = []  # (16d) player shops: for the game (playershop.py; the server's is playershops.py)
         self.game_events = []    # (19f.3) games at signs: for gamesplay.py (the server's is games.py)
+        self.party_events = []   # (20a) parties: for the game (partyplay.py; the server's is parties.py)
         self.trade_events = []   # (16e) trades: for the game (tradescreen.py; the server's is trades.py)
         world = overworld.world
         world.live = self.live
@@ -208,6 +209,8 @@ class OnlineSession:
             self.shop_events.append(message)
         elif kind == "trade":   # (16e)
             self.trade_events.append(message)
+        elif kind == "party":   # (20a)
+            self.party_events.append(message)
         elif kind == "game":   # (19f.3) games at signs (gamesplay.py)
             self.game_events.append(message)
         elif kind == "moves":
@@ -418,6 +421,14 @@ class OnlineSession:
 
     def take_games(self):
         events, self.game_events = self.game_events, []
+        return events
+
+    def send_party(self, action, **fields):
+        """(20a) Tell the server something about your party (parties.py lists the actions)."""
+        self.client.send(dict(fields, t="party", do=action))
+
+    def take_party(self):
+        events, self.party_events = self.party_events, []
         return events
 
     @property

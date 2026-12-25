@@ -32,7 +32,7 @@ from characters import (MAX_BIO, MAX_CHARACTERS, MAX_NAME, OWN, CharacterImportE
                         save_character, DEFAULT_SPRITE, DEFAULT_VOICE)
 from battle import SPELLS, BattleDef, BattleError, EnemyAttack, EnemyDef, Fight, Member
 import battlescreen   # (19d: COLOUR_NUMBERS, a Settings switch)
-from coop import ASK_TIME as JOIN_ASK_TIME, Coop, CoopBattleScreen, joiner_stats
+from coop import ASK_TIME as JOIN_ASK_TIME, MAX_PLAYERS, Coop, CoopBattleScreen, joiner, joiner_stats
 from duel import Duel, DuelScreen, side_from
 from patterns import PatternBook
 from ownattacks import OWN as OWN_ATTACK, Limits, pack as pack_own, unpack as unpack_own
@@ -117,7 +117,9 @@ from souleditor import SoulEditor
 import vesselpacks   # (19g.2)
 import vessels
 from partseditor import PartsEditor
+from parties import MAX_PARTY   # (20a)
 from partsmenu import PartsScreen, sheet_kind
+from partyplay import PartyPlay   # (20a)
 from vesselmaker import VesselMaker
 from vesselset import SetError
 from vesselsteps import VesselSteps
@@ -301,6 +303,8 @@ class Game:
     shop_view: Any = None       # 16d: the player's shop you're in (a PlayerShopView)
     trade_ask: Any = None            # 16e: {"request", "name", "from", "at"} someone asked you to trade
     trade_ask_shown = False
+    party_ask: Any = None            # 20a: {"invite", "name", "from", "at", "party"} someone invited you
+    party_ask_shown: Any = False
     trade: Any = None           # 16e: the trade you're in (its id), shown by trade_screen
     import_back: Any = None          # 17b: a character import from the one Import: where to go afterwards
     duplicating: Any = None     # 17b: the world Worlds > Duplicate is copying (its entry)
@@ -374,6 +378,7 @@ rules_screen = RulesScreen(panel, screen_center, font, small_font)   # a server'
 players_screen = PlayersScreen(panel, screen_center, font, small_font)   # Pause > Players; playersmenu.py
 emote_menu = EmoteMenu(panel, screen_center, font, small_font, on_pick=lambda name: play_pose(name),
                        on_form=lambda form: pick_form(form))  # E (17c: and forms)
+party_play = PartyPlay(toast, small_font, lambda: free_for_party())   # (20a) your side of a party
 games_play = GamesPlay(panel, screen_center, font, small_font, WINDOW_SIZE, audio, SimpleNamespace(   # (19f.3)
     session=lambda: game.session if not game.walk_test else None, overworld=lambda: game.overworld,
     soul=lambda: soul_now(), flip=lambda: kind_now()[0] == "monster", won=lambda flag: won_game(flag),
@@ -778,6 +783,7 @@ def begin_world(world_id, character, online=None):
                                      server=game.server, exchange=game.exchange,
                                      on_content=lambda _kind, fp: game.look_cache.pop(fp, None))
         char_menu.session = game.session
+        party_play.attach(game.session, overworld)   # (20a)
         chat.start(game.session, character, world, shared_store(), faces=game.joining_faces)
         world.text_filter = live_text   # (16c.5: what live things say goes through your word filter)
     game.overworld = overworld
@@ -797,6 +803,7 @@ def leave_online(reason="The host left the game."):
         game.session = None
     game.soul_here = game.kind_here = None   # (19a, 19f.1)
     char_menu.session = None
+    party_play.detach()   # (20a)
     chat.stop()
     for client in (game.joining, game.asking, game.pending_join, game.rules_query):
         if client is not None:
@@ -820,8 +827,9 @@ def leave_world_from_pause():
 
 # --- Battles (battle.py, battlescreen.py) ---
 
-def start_battle(args, done):
-    """A script's {"do": "battle"}. The server's rules come first, then the world's."""
+def start_battle(args, done, joins=None):
+    """A script's {"do": "battle"}. The server's rules come first, then the world's.
+    joins (20a): the party members who come in at the start, [(id, their character), ...]."""
     overworld = game.overworld
     world, state = overworld.world, overworld.state
     rules: Any = game.session.rules if game.session is not None else None
@@ -838,13 +846,16 @@ def start_battle(args, done):
         toast.show(str(err), ERROR_COLOR)
         done(None)
         return
+    if joins is None and game.session is not None and not game.walk_test \
+            and party_play.gather(lambda joined: start_battle(args, done, joined)):
+        return   # (20a: the party's games answer first, so everyone's in it from the start)
     kind, elements = kind_now()   # (19f.1)
     you = Member(game.character.name, state.stats["hp"], state.stats["max_hp"], state.stat("at"),
                  state.stat("df"), spells=game.character.spells, sheet=overworld.player.sprite,
                  player=True, lv=state.stat("lv"), kind=kind, elements=elements)
     you.form = overworld.player.form   # (17c: a form's battle poses, if it has them)
-    party = [you]
-    for ally in fight_def.party:
+    party = [you] + (party_joining(joins) if joins else [])   # (20a)
+    for ally in fight_def.party[:MAX_PLAYERS - len(party)] if joins else fight_def.party:
         sheet = world.sheet(ally.sprite)[0] if ally.sprite else None
         party.append(Member(ally.name, ally.hp, ally.hp, ally.at, ally.df, ally.spells, sheet, rogue=ally.rogue,
                             sprite=ally.sprite))
@@ -869,6 +880,8 @@ def start_battle(args, done):
                         spells=None if rules is None else rules.spells,
                         alert=chat.alert, lock=chat.lock, background=background,
                         coop=coop_setup() if game.session is not None and not game.walk_test else None)
+    battle_screen.friends = {m["id"] for m in party_play.party["members"]} if party_play.party else set()   # (20a)
+    battle_screen.bring_in([m.pid for m in party if m.remote])
 
     def begin():   # (19b: at the intro's swap; the battle waits for the rest of it)
         game.battle_starting = False
@@ -882,6 +895,38 @@ def start_battle(args, done):
             game.session.send_status(True)
             game.session.send_coop("open")   # players near you are asked to join (if the server allows)
     battle_intro(world.transition("battle_start", fight_def.start_transition), overworld, begin, then=going)
+
+
+def party_joining(joins):
+    """(20a) The party's members as they come into a battle at its start (the server is told they're in)."""
+    setup = coop_setup()
+    members = []
+    for pid, me in joins:
+        member = joiner(pid, me)
+        if member is not None:
+            member.sheet = setup.sheet_for(pid, None)
+            member.form = setup.form_for(pid)
+            members.append(member)
+        game.session.send_coop("answer", to=pid, ok=member is not None)
+    return members
+
+
+def pulled_into_battle(message):
+    """(20a) Someone in your party starts a battle here: your game goes along at once."""
+    sender = message.get("from") if isinstance(message.get("from"), dict) else {}
+    if game.state != "overworld" or game.walk_test or game.battle_starting or game.transition is not None:
+        return
+    if chat.typing:
+        chat.input.close()
+    game.overworld.player.walking = False
+    game.session.send_coop("join", **{"with": sender.get("id"), "battle": message.get("battle"), "me": joining_me()})
+
+
+def joining_me():
+    """Your character as it is now, for someone else's battle."""
+    me = joiner_stats(game.overworld.state, game.character.name, game.character.spells, *kind_now(), built_now())
+    me["soul"] = soulstates.clean(soul_now())   # (19d: older games ignore it)
+    return me
 
 
 def battle_intro(transition, overworld, begin, walked_into=True, then=None):
@@ -1000,7 +1045,11 @@ def coop_setup():
 def handle_coop(message):
     """A co-op message from the server (battlerelay.py)."""
     action = message.get("do")
-    if action == "invite":
+    if party_play.gather_message(message):   # (20a)
+        return
+    if action == "pull":
+        pulled_into_battle(message)
+    elif action == "invite":
         sender = message.get("from") if isinstance(message.get("from"), dict) else {}
         if game.state == "overworld" and game.invite is None:
             game.invite = {"battle": message.get("battle"), "id": sender.get("id"),
@@ -1013,7 +1062,9 @@ def handle_coop(message):
             game.invite, game.invite_shown = None, False
     elif action == "answer":
         sender = message.get("from") if isinstance(message.get("from"), dict) else {}
-        if message.get("ok") is True:
+        if message.get("ok") is True and sender.get("id") in party_ids():
+            pass   # (20a: the party comes along without asking)
+        elif message.get("ok") is True:
             toast.show(f"Joining {clean_text(str(sender.get('name') or 'their'), 20)}'s battle...")
         else:
             toast.show(str(message.get("reason") or "You couldn't join that battle.")[:200], ERROR_COLOR)
@@ -1072,10 +1123,7 @@ def ask_to_join(player_id, battle_id, name=None, asked=False):
         ask(join_question(player_id, name), back_to=False,
             on_yes=lambda: ask_to_join(player_id, battle_id, name, asked=True))
         return True
-    state = overworld.state
-    me = joiner_stats(state, game.character.name, game.character.spells, *kind_now(), built_now())
-    me["soul"] = soulstates.clean(soul_now())   # (19d: older games ignore it)
-    session.send_coop("join", **{"with": player_id, "battle": battle_id, "me": me})
+    session.send_coop("join", **{"with": player_id, "battle": battle_id, "me": joining_me()})
     toast.show(f"Asking {name} to let you in...")
     toast.time_left = JOIN_ASK_TIME   # (their answer, or "didn't answer", replaces it)
     return True
@@ -1157,7 +1205,7 @@ def offer_player(other):
     if session is None or game.state != "overworld" or game.overworld.busy:
         return False
     shop = other.shop and session.server_has("shops")
-    if not session.server_has("trades") and not shop:
+    if not session.server_has("trades") and not shop and not session.server_has("parties"):
         return offer_to_challenge(other.id, other.name)
 
     def enter_shop():
@@ -1177,6 +1225,7 @@ def offer_player(other):
     if session.server_has("trades"):
         why = trade_why_not(other)
         buttons.append((f"Trade ({why})" if why else "Trade", ask_trade, why is None))
+    buttons += party_buttons(other)   # (20a)
     buttons += [("Challenge", challenge, True),
                 ("Back", close_menu, True)]
     if shop:
@@ -1185,6 +1234,48 @@ def offer_player(other):
         note = "(trading)" if other.trading else ""
     show_live_menu(f"{other.name}'s shop" if shop else other.name, note, buttons)
     return True
+
+
+def party_buttons(other):
+    """(20a) What Z on another player can do about parties."""
+    session = game.session
+    if not session.server_has("parties") or not session.rules.parties:
+        return []
+
+    def do(action, **fields):
+        close_menu()
+        party_play.send(action, **fields)
+
+    def follow():
+        close_menu()
+        party_play.follow(True)
+    if other.id in party_ids():
+        if party_play.party["leader"] == other.id and not party_play.following:
+            return [("Follow", follow, True)]
+        return []
+    why = party_why_not(other.id)
+    return [(f"Invite to party ({why})" if why else "Invite to party", lambda: do("invite", to=other.id), why is None)]
+
+
+char_menu.play, char_menu.invite_why = party_play, lambda pid: party_why_not(pid)
+
+
+def party_ids():
+    return {m["id"] for m in party_play.party["members"]} if party_play.party is not None else set()
+
+
+def party_why_not(player_id):
+    """(20a) Why someone can't be invited, in a few words, or None (the server checks again)."""
+    session = game.session
+    if not session.rules.parties:
+        return "off on this server"
+    if party_play.party is not None and not party_play.leads:
+        return "only the leader can"
+    if party_play.party is not None and len(party_play.party["members"]) >= MAX_PARTY:
+        return "the party is full"
+    if not versions_has(session.version_of(player_id), "parties"):
+        return f"they need {shown_version(FEATURES['parties'])}"
+    return None
 
 
 def trade_why_not(other):
@@ -1516,6 +1607,7 @@ def return_to_title(save=True):
     shop_setup.close()
     trade_screen.close()   # (16e)
     game.trade, game.trade_ask, game.trade_ask_shown = None, None, False
+    game.party_ask, game.party_ask_shown = None, False   # (20a)
     if game.keeping.holding and game.overworld is not None:   # (16d: a sale half done goes back; 16e: a trade)
         game.keeping.give_back(game.overworld.state)
     game.keeping = Keeping()
@@ -2091,6 +2183,7 @@ def show_session_rules():
                    magic=session.server_has("abilities"),   # (19f.1: nor turning abilities off)
                    built=session.server_has("built_abilities"),   # (19f.2: nor limits for built ones)
                    people=session.server_has("rp"), players=people_choices(),   # (19f.3)
+                   parties=session.server_has("parties"),   # (20a)
                    live="Sent. Everyone online gets the new rules once the server has them.")
     else:
         open_rules("view", session.rules, world, f"Rules of {name}", back_to=pause_menu)
@@ -4170,7 +4263,11 @@ settings_tabs = Tabs(small_font, 920, [   # (19.5)
         (watch(Cycle("Trade requests", font, ["everyone", "nobody"], settings["trade_requests"],
                      lambda value: set_setting(settings, "trade_requests", value),
                      {"everyone": "Everyone", "nobody": "Nobody"}), "trade_requests"),   # (16e)
-         "Who may send trade requests")], small_font, SETTINGS_WIDTH)),
+         "Who may send trade requests"),
+        (watch(Cycle("Party invites", font, ["everyone", "nobody"], settings["party_invites"],
+                     lambda value: set_setting(settings, "party_invites", value),
+                     {"everyone": "Everyone", "nobody": "Nobody"}), "party_invites"),   # (20a)
+         "Who may invite to a party")], small_font, SETTINGS_WIDTH)),
     ("Online", None, Column([Row([master_mode_pick, master_field], spacing=24), master_note,   # (19e fix 2)
                              Button("Copy my player ID", font, (0, 0), copy_player_id),
                              Label("Server owners need it to make someone staff", small_font, color=GREY, padding=0)], spacing=8)),
@@ -6235,6 +6332,61 @@ def offer_trade_ask():
         back_to=False, yes="Accept", no="Decline")
 
 
+def handle_party_events():
+    """(20a) Parties: being invited, and everything partyplay.py takes care of."""
+    session = game.session
+    for message in session.take_party():
+        action = message.get("do")
+        name = clean_text(str(message.get("name") or "They"), 20)
+        if action == "asked":
+            sender = message.get("from") if isinstance(message.get("from"), dict) else {}
+            if settings.get("party_invites") == "nobody":
+                session.send_party("answer", invite=message.get("invite"), yes=False, why="nobody")
+            elif game.party_ask is not None or game.walk_test:
+                session.send_party("answer", invite=message.get("invite"), yes=False, why="busy")
+            else:
+                others = [clean_text(str(n), 20) for n in message.get("party") or [] if n != sender.get("name")]
+                game.party_ask = {"invite": message.get("invite"), "from": sender.get("id"), "others": others[:3],
+                                  "name": clean_text(str(sender.get("name") or "Someone"), 20)}
+                game.party_ask_shown = False
+        elif action == "dropped":
+            if game.party_ask is not None and game.party_ask["invite"] == message.get("invite"):
+                if game.party_ask_shown and confirm_menu.visible:
+                    close_menu()
+                game.party_ask, game.party_ask_shown = None, False
+        elif action == "sent":
+            toast.show(f"Invited {name} to the party.")
+        elif action == "declined":
+            toast.show({"nobody": f"{name} isn't taking party invites.", "busy": f"{name} is busy right now.",
+                        "time": f"{name} didn't answer."}.get(message.get("why"), f"{name} doesn't want to join right now."))
+        else:
+            party_play.handle(message)
+    chat.input.party_on = party_play.party is not None
+    party_play.update(dt)
+
+
+def offer_party_ask():
+    """(20a) Ask about an invite once you're free to answer."""
+    ask_ = game.party_ask
+    if ask_ is None or game.party_ask_shown or not free_for_party() or game.overworld.busy or chat.typing:
+        return
+    game.party_ask_shown = True
+    session = game.session
+
+    def answer_(yes):
+        game.party_ask, game.party_ask_shown = None, False
+        session.send_party("answer", invite=ask_["invite"], yes=yes)
+    others = f" with {' and '.join(ask_['others'])}" if ask_["others"] else ""
+    ask(f"{ask_['name']} sent an invite to a party{others}.", on_yes=lambda: answer_(True), on_no=lambda: answer_(False),
+        back_to=False, yes="Join", no="Decline")
+
+
+def free_for_party():
+    """(20a) Nothing else is on screen, so a talk can start here or a question be asked."""
+    return not (game.state != "overworld" or any_submenu_open() or rules_screen.visible or shop_setup.visible
+                or trade_screen.visible or game.transition is not None or games_play.contest is not None or game.walk_test)
+
+
 def save_real():
     """Save the world you're in on the server now (also from a Walk around: the real one)."""
     if game.walk_back is None:
@@ -6986,6 +7138,7 @@ def update_session():
         handle_shop_events()   # (16d)
         handle_trade_events()  # (16e)
         handle_games()         # (19f.3)
+        handle_party_events()  # (20a)
     if game.session is None:
         return
     for incoming in session.take_chat():
@@ -6996,6 +7149,7 @@ def update_session():
     offer_invite()
     offer_challenge()
     offer_trade_ask()   # (16e)
+    offer_party_ask()   # (20a)
     if session.lost:
         return_to_title(save=False)
         toast.show(f"Disconnected: {session.lost}", ERROR_COLOR)
@@ -7155,6 +7309,7 @@ while running:
         elif game.session is not None:
             game.overworld.animate_others(dt)   # other players keep walking
         game.overworld.draw(screen)
+        party_play.draw(screen)   # (20a: who wants which choice)
         chat.draw_world(screen, game.overworld)   # speech bubbles and "*" boxes
         games_play.draw(screen)   # (19f.3)
         if shop_setup.visible:   # (16d: /shop's screen, over the world, which goes on)

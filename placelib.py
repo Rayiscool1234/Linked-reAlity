@@ -81,7 +81,9 @@ TALK is "talk": {"pages": [...]} or "script": "<one of the world's scripts>":
     {"do": "fade", "color": "black"}  or "back": true      {"do": "flash", "color": "white"}
     {"do": "shake", "strength": 6}   {"do": "transition", "name": "circle"}
     {"do": "effect", "effect": "sparkles", "on": "pip"}   {"do": "wait", "seconds": 1}
-    Up to 12 a page
+    (20a) {"do": "party", "x": 80, "y": 120, "x2": 160, "y2": 120}   where the rest of a party
+    stands (the second and third of them). Up to 12 a page
+(20a) "party": true beside "pages" makes the talk the whole party's (events.py's "party" step).
 
 In the game, placed things become map objects like the ones made in Tiled (worlds.py) and
 their talk becomes scripts (events.py) named "placed-<room>-<id>-<page>", added to the
@@ -118,7 +120,7 @@ TALKERS = ("person", "sign", "trigger")
 FACINGS = ("down", "left", "right", "up")
 LAYERS = ("under", "over")
 EFFECTS = ("set", "clear", "give", "take", "money", "heal", "battle", "warp",
-           "move", "camera", "fade", "flash", "shake", "transition", "effect", "wait")   # (19e: cutscenes)
+           "move", "camera", "fade", "flash", "shake", "transition", "effect", "wait", "party")   # (19e: cutscenes; 20a: party)
 CUTSCENE_COLORS = ("black", "white", "red", "orange", "yellow", "green", "cyan", "blue", "purple", "pink")
 CUTSCENE_EFFECTS = ("sparkles", "dust", "smoke")
 MAX_WAIT = 10
@@ -386,7 +388,8 @@ def check_talk(raw, where, problems):
         if effects:
             cleaned["effects"] = effects
         pages.append(cleaned)
-    return {"talk": {"pages": pages}} if pages else {}
+    party = {"party": True} if wf.is_yes(talk.get("party")) else {}   # (20a)
+    return {"talk": {"pages": pages, **party}} if pages else {}
 
 
 def _check_effect(raw):
@@ -454,6 +457,11 @@ def _check_effect(raw):
     elif do == "effect":
         out["effect"] = raw.get("effect") if raw.get("effect") in CUTSCENE_EFFECTS else "sparkles"
         out["on"] = _who(raw.get("on"))
+    elif do == "party":   # (20a) spots for the others of a party
+        spots = {k: to_number(raw.get(k)) for k in ("x", "y", "x2", "y2")}
+        if any(v is None for v in spots.values()):
+            return None
+        out.update(spots)
     elif do == "wait":
         seconds = raw.get("seconds")
         if isinstance(seconds, bool) or not isinstance(seconds, (int, float)) or not 0 < seconds <= MAX_WAIT:
@@ -954,6 +962,8 @@ def effect_steps(effect):
         return [{"do": "effect", "effect": effect["effect"], "on": effect.get("on", "player")}]
     if do == "wait":
         return [{"do": "wait", "seconds": effect["seconds"]}]
+    if do == "party":   # (20a)
+        return [{"do": "party", "spots": [[effect["x"], effect["y"]], [effect["x2"], effect["y2"]]]}]
     return []
 
 
@@ -978,6 +988,8 @@ def talk_scripts(base, talk):
         else:
             after = [{"do": "goto", "script": f"{base}-{n + 1}"}] if n + 1 < len(pages) else []
             out[f"{base}-{n}"] = [shown] + effects + after
+    if talk.get("party") and out:   # (20a)
+        out[f"{base}-0"].insert(0, {"do": "party"})
     return out
 
 

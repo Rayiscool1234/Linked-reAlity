@@ -108,7 +108,8 @@ EFFECT_NAMES = {"set": "Set a flag", "clear": "Clear a flag", "give": "Give an i
                 "money": "Money", "heal": "Heal", "battle": "Start a battle", "warp": "Go to a room",
                 # (19e) cutscenes
                 "move": "Walk", "camera": "Camera", "fade": "Fade", "flash": "Flash", "shake": "Shake",
-                "transition": "Transition", "effect": "Sparkles etc.", "wait": "Wait"}
+                "transition": "Transition", "effect": "Sparkles etc.", "wait": "Wait",
+                "party": "Party stands"}   # (20a)
 COLOR_NAMES = {c: c.title() for c in lib.CUTSCENE_COLORS}
 FACING_NAMES = {"down": "Down", "left": "Left", "right": "Right", "up": "Up"}
 _CONDITION = re.compile(r"[^A-Za-z0-9_!-]")
@@ -1731,6 +1732,10 @@ class RoomEditor(TilesTab, FormEditor):
             rows.append(self._choice_row("Script", base + ("script",), [(s, s) for s in self.offer.scripts],
                                          "Which of the world's scripts it runs."))
             return rows
+        if self.staff:   # (20a)
+            rows.append(self._toggle_row("Whole party", base + ("talk", "party"), "On: everyone in the party who's in the room "
+                                         "takes part. They read along and have a say in the choices, and what the story "
+                                         "remembers counts for all of them (items and money go to the leader).", default=False))
         pages = self._get(base + ("talk", "pages")) or []
         for n in range(len(pages)):
             rows += self.page_rows(base + ("talk", "pages"), n, len(pages))
@@ -1870,6 +1875,10 @@ class RoomEditor(TilesTab, FormEditor):
                 fresh.update(effect="sparkles", on="player")
             elif new == "wait":
                 fresh["seconds"] = 1.0
+            elif new == "party":   # (20a) on both sides of where the thing stands
+                thing = self.model["things"][self.selected[1]] if self.selected and self.selected[0] == "placed" else {}
+                x, y = round(thing.get("x", 100)), round(thing.get("y", 100))
+                fresh.update(x=max(0, x - 30), y=y + 20, x2=x + 30, y2=y + 20)
             self._set(path, fresh)
 
         def draw(surface, x, y):
@@ -1906,13 +1915,13 @@ class RoomEditor(TilesTab, FormEditor):
                 spawns = [(s, s) for s in self.offer.spawns_of(effect.get("room"), self.model)]
                 self._choice(surface, pygame.Rect(ax + half + 4, y, half, 30), path + ("spawn",), spawns,
                              "Where you come out.")
-            elif do in ("move", "camera", "fade", "flash", "shake", "transition", "effect", "wait"):   # (19e)
+            elif do in ("move", "camera", "fade", "flash", "shake", "transition", "effect", "wait", "party"):   # (19e, 20a)
                 self._draw_cutscene_effect(surface, ax, y, width, path, effect)
             else:
                 self._text(surface, "all HP", (ax, y + 2), GREY)
             self._button(surface, (PANEL.right - 36, y, 30, 30), "x", lambda: self._remove(effects_path, e),
                          "Remove this effect.", enabled=not self.place.read_only)
-        two_lines = do == "move" or (do == "camera" and not effect.get("back") and "follow" not in effect)   # (19e)
+        two_lines = do in ("move", "party") or (do == "camera" and not effect.get("back") and "follow" not in effect)   # (19e)
         return ROW * 2 if two_lines else ROW, draw
 
     def _people(self):
@@ -1922,11 +1931,11 @@ class RoomEditor(TilesTab, FormEditor):
         names += [o.name for o in self.tiled if o.name and "sprite" in o.properties]
         return [("player", "You")] + [(n, n) for n in dict.fromkeys(names)]
 
-    def _spot_fields(self, surface, ax, y, path, word):
-        """(19e) A spot in the room, x and y, on its own line under an effect."""
+    def _spot_fields(self, surface, ax, y, path, word, which=""):
+        """(19e) A spot in the room, x and y, on its own line under an effect. which: "2" for a second one."""
         self._text(surface, word, (ax - 40, y + 4), GREY)
-        self._number(surface, ax, y, path + ("x",), "x", width=56)
-        self._number(surface, ax + 116, y, path + ("y",), "y", width=56)
+        self._number(surface, ax, y, path + ("x" + which,), "x", width=56)
+        self._number(surface, ax + 116, y, path + ("y" + which,), "y", width=56)
 
     def _draw_cutscene_effect(self, surface, ax, y, width, path, effect):
         """(19e) The fields of a page's cutscene action, after its kind."""
@@ -1986,6 +1995,9 @@ class RoomEditor(TilesTab, FormEditor):
                          "Who it plays on.", default="player")
         elif do == "wait":
             self._number(surface, ax, y, path + ("seconds",), "seconds", width=60)
+        elif do == "party":   # (20a) where the leader's two companions in it go
+            self._spot_fields(surface, ax + 44, y, path, "2nd")
+            self._spot_fields(surface, ax + 44, y + ROW, path, "3rd", which="2")
 
     # --- The panel: Room ---
 

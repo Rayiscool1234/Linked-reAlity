@@ -26,7 +26,7 @@ import people   # (19f.3)
 import ui   # (19d fix 1: ui.ANIMATIONS)
 from areas import NO_BATTLES, been_flag, clean_area, clean_side
 from dialogue import DEFAULT_VOICE, pages_from_text
-from events import Page, ScriptRunner, color_rgb
+from events import Action, Page, ScriptRunner, color_rgb, is_party
 from tween import ease, lerp
 from sprites import FACINGS, load_look, load_look_file
 from transitions import Run
@@ -289,6 +289,8 @@ class Overworld:
         self.flash_fx = None      # (19e) (rgb, start, seconds)
         self.shake_fx = None      # (19e) (strength, start, seconds)
         self.last_flash = -10.0
+        self.party: Any = None    # (20a) partyplay.PartyPlay while in a party (online)
+        self.unseen = set()       # (20a) party members a cutscene doesn't show: like `hidden`
         self.on_npc_move = None   # (19e) online: on_npc_move(name, path, seconds, run, curve, facing)
         if start is None or not self.resume(start):
             self.enter(world.info.start_room, world.info.start_spawn)
@@ -324,6 +326,15 @@ class Overworld:
         self.arrived = None
         return True
 
+    def leave_line(self):
+        """(20a) Out of the party's line: a door or trigger underfoot has to be left first."""
+        self.warp_lock = {id(w) for w in self._touching_warps()}
+        self.trigger_lock = {id(t) for t in self._touching_triggers()}
+
+    def go_to(self, room_id, x, y, facing):
+        """(20a) To a spot in another room, with the world's warp transition: behind the party's leader."""
+        self._start_warp(_SpotWarp(room_id, x, y, facing))
+
     def snapshot(self):
         """(room id, x, y, facing): where the player is, for saving."""
         p = self.player
@@ -347,6 +358,8 @@ class Overworld:
         self.actors = {id(obj): Actor(obj, sheet) for obj, sheet in room.npcs}
         self.talking_to = None
         self.others = {}          # the server sends who's in the new room
+        if self.party is not None:
+            self.party.arrived()   # (20a)
         # Arriving on top of a warp or trigger mustn't set it off: leave it first
         self.warp_lock = {id(w) for w in self._touching_warps()}
         self.trigger_lock = {id(t) for t in self._touching_triggers()}
@@ -404,7 +417,11 @@ class Overworld:
         if warp is None:
             return
         try:
-            self.enter(warp.room, warp.spawn)
+            if isinstance(warp, _SpotWarp):   # (20a)
+                self.arrive(self.world.room(warp.room), warp.x, warp.y, warp.facing)
+                self.arrived = None
+            else:
+                self.enter(warp.room, warp.spawn)
         except WorldError as err:
             self.report(f"Warp '{warp.name}' failed: {err}")
             print(f"[overworld] Warp '{warp.name}' in '{self.room.id}' failed: {err}")
@@ -485,11 +502,15 @@ class Overworld:
         steps = self.world.dialogue().get(name)
         if steps is None:
             self.report(f"Room '{self.room.id}' {why} script '{name}' doesn't exist")
+        elif self.party is not None and is_party(steps) and self.party.comes_along():
+            return   # (20a: the leader's game runs it, for everyone)
         else:
             self.queue.append(steps)
 
     def _script_done(self):
         self.runner = None
+        if self.party is not None:
+            self.party.script_ended()   # (20a)
         self.talked = None
         if self.talking_to is not None:
             self.talking_to.facing = self.talking_to.home   # back to what it was doing
@@ -535,18 +556,47 @@ class Overworld:
         steps = self._steps_for(obj)
         if not steps:
             return False
+        if self.party is not None and is_party(steps) \
+                and self.party.ask_leader(thing_key(obj), lambda: self._talk_now(obj, steps)):
+            return True   # (20a: the leader's game runs it, unless they can't)
+        return self._talk_now(obj, steps)
+
+    def _talk_now(self, obj, steps, turn=True):
+        """Its script or text, in this game. turn: a character turns to the player."""
         if obj.properties.get("chest") == "closed":   # (19d fix 1) sparkles as it opens
             left, top, right, _bottom = _object_box(obj)
             self.burst("sparkles", (left + right) / 2, top + 4, "over")
         actor: Any = self.actors.get(id(obj))
-        if actor is not None and actor.turns:
+        if actor is not None and actor.turns and turn:
             actor.facing = OPPOSITE[self.player.facing]   # look at the player
             self.talking_to = actor
         self.talked = actor   # (19b: before run(), which may start a battle straight away)
         self.run(steps)
         return True
 
+    def talk_for_party(self, key):
+        """(20a) A party member started a talk for everyone, and asks this game to run it.
+        Returns False if it can't (the leader is busy, or it isn't there for them)."""
+        if self.busy or self.textbox is None or self.hop is not None:
+            return False
+        for obj in self.room.talkables:
+            if thing_key(obj) == key and self.present(obj):
+                steps = self._steps_for(obj)
+                return bool(steps) and is_party(steps) and self._talk_now(obj, steps, turn=False)
+        for trigger in self.room.triggers:
+            if thing_key(trigger.obj) == key and self.present(trigger.obj):
+                return self._set_off(trigger)
+        return False
+
     def _steps_for(self, obj):
+        """What something says or does when it's talked to. (20a: "party": true makes it the
+        whole party's, like a script that starts with that step.)"""
+        steps: Any = self._own_steps_for(obj)
+        if steps and obj.properties.get("party") is True and not is_party(steps):
+            return [Action("party", {})] + list(steps)
+        return steps
+
+    def _own_steps_for(self, obj):
         props = obj.properties
         if "dialogue" in props:
             steps = self.world.dialogue().get(props["dialogue"])
@@ -575,8 +625,23 @@ class Overworld:
         voice_path = self.world.voice(page.voice) if page.voice else None
         voice = (lambda: self.audio.play_sfx(voice_path)) if voice_path else None
         feet_on_screen = (self.player.y - self.camera[1]) * ZOOM
-        self.textbox.say(self.state.fill(page.text), face=face, voice=voice, choices=labels,
-                         on_done=done, top=feet_on_screen > TEXTBOX_TOP_BELOW)
+        text, more = self.state.fill(page.text), {}
+        if self.party is not None:   # (20a: the party reads along, and may have a say)
+            text, done, more = self.party.page(page, text, labels, done)
+        self.textbox.say(text, face=face, voice=voice, choices=labels,
+                         on_done=done, top=feet_on_screen > TEXTBOX_TOP_BELOW, **more)
+
+    def do_party(self, args, done):
+        """(20a) A script's {"do": "party"}: from here on it's the whole party's."""
+        if self.party is None:
+            done()
+        else:
+            self.party.begin(args, done)
+
+    def party_step(self, name, args):
+        """(20a) A script is about to do something: the rest of the party sees it too."""
+        if self.party is not None:
+            self.party.step(name, args)
 
     def battle(self, args, done):
         """A script's {"do": "battle"}: the game shows it; done(outcome) when it's over."""
@@ -668,6 +733,8 @@ class Overworld:
         if self.textbox is not None:
             self.textbox.close()
         self.talking_to = None
+        if self.party is not None:
+            self.party.script_ended()   # (20a)
         self.movers = [m for m in self.movers if not m.local]   # (19e)
         self.cam = self.fade_fx = self.flash_fx = self.shake_fx = None
 
@@ -783,6 +850,9 @@ class Overworld:
             self._update_camera()
             return
         step = min(dt, MAX_STEP)
+        if self.party is not None and self.hop is None and not self.held and self.party.walk(dt, keys):
+            self._update_camera()   # (20a: behind the leader; doors and triggers are the leader's)
+            return
         self._move(step, keys)
         self._check_warps()
         self._check_triggers()
@@ -956,6 +1026,28 @@ class Overworld:
         left, top, right, bottom = self.player.box()
         return rect.left < right and left < rect.right and rect.top < bottom and top < rect.bottom
 
+    def _trigger_steps(self, trigger):
+        steps = self.world.dialogue().get(trigger.script)
+        if steps and trigger.obj.properties.get("party") is True and not is_party(steps):   # (20a)
+            return [Action("party", {})] + list(steps)
+        return steps
+
+    def _set_off(self, trigger):
+        """Run a trigger's script. Returns False if it was done before, or there's no such script."""
+        key = f"{self.room.id}:{trigger.name}"
+        if trigger.once:
+            if key in self.state.once:
+                return False
+            self.state.once.add(key)
+        steps = self._trigger_steps(trigger)
+        if steps is None:
+            self.report(f"Trigger '{trigger.name}' runs script '{trigger.script}', which doesn't exist")
+            return False
+        if trigger.once and self.party is not None:
+            self.party.once = key   # (20a: once for everyone in it)
+        self.run(steps)
+        return True
+
     def _check_triggers(self):
         touching = self._touching_triggers()
         self.trigger_lock &= {id(t) for t in touching}
@@ -964,17 +1056,13 @@ class Overworld:
                 continue
             self.trigger_lock.add(id(trigger))
             key = f"{self.room.id}:{trigger.name}"
-            if trigger.once:
-                if key in self.state.once:
-                    continue
-                self.state.once.add(key)
-            steps = self.world.dialogue().get(trigger.script)
-            if steps is None:
-                self.report(f"Trigger '{trigger.name}' runs script '{trigger.script}', "
-                            "which doesn't exist")
+            if trigger.once and key in self.state.once:
                 continue
-            self.run(steps)
-            return
+            if self.party is not None and is_party(self._trigger_steps(trigger) or ()) \
+                    and self.party.ask_leader(thing_key(trigger.obj), lambda t=trigger: self._set_off(t)):
+                return   # (20a)
+            if self._set_off(trigger):
+                return
 
     def _check_warps(self):
         touching = self._touching_warps()
@@ -999,6 +1087,10 @@ class Overworld:
         p = self.player
         if target[0] == "spot":
             return target[1], target[2]
+        if target[0] == "other":   # (20a) another player: the one a shared cutscene is about
+            other: Any = self.others.get(target[1])
+            return (other.draw_x, other.draw_y - other.sheet.size[1] / 2) if other is not None else \
+                (p.x, p.y - p.sprite.size[1] / 2)
         if target[0] == "follow":
             x, y = self._spot_of(target[1])
             return x, y - self._height_of(target[1]) / 2
@@ -1148,6 +1240,8 @@ class Overworld:
         """A script's camera: pans to a spot, follows someone, or comes back to you."""
         if args.get("back"):
             target = ("player",)
+        elif "other" in args:   # (20a)
+            target = ("other", args["other"])
         elif "follow" in args:
             who = self._who(args["follow"])
             if who is None:
@@ -1388,7 +1482,7 @@ class Overworld:
         room.draw(view, cam_x, cam_y, above=False)
         self._draw_effects(view, "under")   # (19d)
         # Characters stand on their feet: whoever is lower on screen is drawn in front
-        hidden = self.hidden
+        hidden = self.hidden | self.unseen if self.unseen else self.hidden   # (20a)
         standing = [] if "player" in hidden or p.in_spot else [(round(p.y), round(p.y - p.lift), round(p.x), p.frame())]
         for obj, _sheet in room.npcs:
             if not self.present(obj) or id(obj) in hidden:
@@ -1595,6 +1689,18 @@ class _ScriptWarp:
 
     def __init__(self, room, spawn):
         self.name, self.room, self.spawn = "script", room, spawn
+
+
+class _SpotWarp:
+    """(20a) To a spot in a room rather than one of its spawns."""
+
+    def __init__(self, room, x, y, facing):
+        self.name, self.room, self.x, self.y, self.facing = "party", room, x, y, facing
+
+
+def thing_key(obj):
+    """(20a) What a party's games call something in a room (the same in all of them)."""
+    return f"{obj.properties.get('ref', '')}|{obj.id}|{obj.name}"[:100]
 
 
 def _object_box(obj, point_size=16):

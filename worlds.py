@@ -28,6 +28,8 @@ How a room is built in Tiled (custom properties are set in Tiled's Properties pa
                         "solid" = false; any object with "solid" = true is too. Sheets can
                         also have string "facing" and "animation", and bool "turn" = false
                         to stop them turning to face you (see overworld.Actor).
+    Whole party         (20a) bool "party" = true on something that talks, or on a trigger: the
+                        whole party in the room takes part (events.py's "party" step)
     Enemies             (19b) bool "enemy" = true on something whose talk starts a battle: it's
                         that battle's first enemy, so the battle's start transition slides it in
                         from where it stands (placed enemies have it already)
