@@ -30,6 +30,7 @@ import copy
 import json
 import re
 from dataclasses import dataclass, field
+from typing import Any
 
 import pygame
 
@@ -84,7 +85,7 @@ class Part:
     how: str = "body"                  # (19g.2) how it follows the body: vesselrig.HOWS
     start: dict = field(default_factory=dict)         # a pack's: the colours it was made in, by name
     pack: object = None                # the pack it's from (it has .id, .name and .credit), or None
-    drawn: dict = field(default=None, repr=False)     # (row, col) -> {(x, y): (r, g, b)}: what's in its sheet
+    drawn: Any = field(default=None, repr=False)     # (row, col) -> {(x, y): (r, g, b)}: what's in its sheet
     pixels: dict = field(default_factory=dict, repr=False)   # (row, col) -> {(channel, level) or (r, g, b): [spots]}
 
 
@@ -110,7 +111,7 @@ def shade(colour, level):
     return tuple(min(255, round(v * f * (1 + w * warm))) for v, w in zip(colour, (.04, -.04, .0133)))
 
 
-def _meaning(r, g, b):
+def meaning_of(r, g, b):
     """What a sheet's pixel stands for: (which colour, how dark), or itself."""
     if r == g == b:
         return 0, r
@@ -138,7 +139,7 @@ class PartSet:
                          for i, r in enumerate(data["rows"])]
             self.timing = data.get("timing", {})
             self.face_box = [int(v) for v in data["face"]]
-            self.races = [dict(r) for r in data["races"]]
+            self.races: Any = [dict(r) for r in data["races"]]
             self.start = dict(data["start"])
             self.pack = data.get("pack")
             parts = data["parts"]
@@ -148,9 +149,9 @@ class PartSet:
             raise SetError(f"The part set in {folder.name} can't be read ({type(err).__name__}: {err}).") from None
         if not self.races or not self.rows or not (1 <= self.width <= 128 and 1 <= self.height <= 128):
             raise SetError(f"The part set in {folder.name} has no races, or its frames are the wrong size.")
-        self._race = {r["id"]: r for r in self.races}
-        self._race_parts = {(r["id"], k): self._own(Part(k, r["name"], r[k]["file"], list(r[k]["colors"]), k, how=HOW[k]))
-                            for r in self.races for k in ("face", "ears") if r.get(k)}
+        self.races_by_id = {r["id"]: r for r in self.races}
+        self.race_parts = {(r["id"], k): self._own(Part(k, r["name"], r[k]["file"], list(r[k]["colors"]), k, how=HOW[k]))
+                           for r in self.races for k in ("face", "ears") if r.get(k)}
         self.columns = max(r.frames for r in self.rows)
         self._rig = None
 
@@ -173,30 +174,30 @@ class PartSet:
         pack's parts and races go by "its id/their id"."""
         both = copy.copy(self)
         both.parts = {c: dict(self.parts[c]) for c in CATEGORIES}
-        both.races, both._race, both._race_parts = list(self.races), dict(self._race), dict(self._race_parts)
+        both.races, both.races_by_id, both.race_parts = list(self.races), dict(self.races_by_id), dict(self.race_parts)
         for pack in packs:
             for category in CATEGORIES:
                 for one in pack.of(category):
                     part = pack_part(pack, category, one)
                     both.parts[category][part.id] = part
             for one in pack.races:
-                race = pack_race(pack, one)
+                race: Any = pack_race(pack, one)
                 both.races.append(race)
-                both._race[race["id"]] = race
+                both.races_by_id[race["id"]] = race
                 for key in ("face", "ears"):
                     if one.get(key):
-                        both._race_parts[race["id"], key] = pack_part(pack, key, one)
+                        both.race_parts[race["id"], key] = pack_part(pack, key, one)
         return both
 
     # --- What there is ---
 
     def race(self, race_id):
-        return self._race.get(race_id) or self.races[0]
+        return self.races_by_id.get(race_id) or self.races[0]
 
     def of(self, category):
         return list(self.parts[category].values())
 
-    def row(self, pose, facing="down"):
+    def row(self, pose, facing="down") -> Any:
         """The number of the row with this pose, or None."""
         return next((i for i, r in enumerate(self.rows) if r.pose == pose and r.facing == facing), None)
 
@@ -204,7 +205,7 @@ class PartSet:
         """The parts an outfit is made of, back to front."""
         found = {"body": [self.body]}
         for key in ("face", "ears"):
-            part = self._race_parts.get((self.race(race_id)["id"], key))
+            part = self.race_parts.get((self.race(race_id)["id"], key))
             if part is not None:
                 found[key] = [part]
         for category in ("hair", "top", "bottom", "tail"):
@@ -254,7 +255,7 @@ class PartSet:
                             part.drawn.setdefault((row, col), {})[inside, y] = tuple(line[x * 4:x * 4 + 3])
 
     @property
-    def rig(self):
+    def rig(self) -> Any:
         """(19g.2) How drawings follow the body, or None (a set of someone's own)."""
         if self._rig is None:
             self._rig = False
@@ -269,7 +270,7 @@ class PartSet:
                 print(f"[vessels] The poses in {self.folder}: {type(err).__name__}: {err}")
         return self._rig or None
 
-    def spots(self, part, row, col):
+    def spots(self, part, row: Any, col):
         """(19g.2) One frame of a part as {(x, y): (r, g, b)}, the colours as its sheet has them: what's
         drawn, or else the standing picture following the body."""
         if part.drawn is None:
@@ -299,7 +300,7 @@ class PartSet:
         if (row, col) not in part.pixels:
             sorted_out = {}
             for (x, y), colour in self.spots(part, row, col).items():
-                sorted_out.setdefault(_meaning(*colour), []).append((y * self.width + x) * 4)
+                sorted_out.setdefault(meaning_of(*colour), []).append((y * self.width + x) * 4)
             part.pixels[row, col] = sorted_out
         return part.pixels[row, col]
 
@@ -325,7 +326,7 @@ class PartSet:
         return pygame.image.frombytes(self.pixels(race_id, outfit, row, col, shadow), (self.width, self.height), "RGBA")
 
 
-def pack_part(pack, category, one):
+def pack_part(pack, category: Any, one):
     """(19g.2) A Part from a pack's own list (vesselpacks.py). Its colours: up to four, None where the drawing
     doesn't use one."""
     part_id = f"{pack.id}/{one['id']}"

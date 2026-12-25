@@ -83,12 +83,14 @@ def draw_under(surface, wave):
         if rect.width <= 0 or rect.height <= 0:
             continue
         colour = soulstates.COLOURS.get(p.kind, WHITE)
-        if wave._solid(p):
+        if wave.is_solid(p):
             surface.fill(colour, rect)
         else:   # a yellow one that's off, or one falling: just its outline
             pygame.draw.rect(surface, colour, rect, width=1)
     for w in wave.switches:
-        rect = pygame.Rect(round(w.x) - SWITCH_R, round(w.y) - SWITCH_R, 2 * SWITCH_R, 2 * SWITCH_R)
+        x: int = round(w.x)
+        y: int = round(w.y)
+        rect = pygame.Rect(x - SWITCH_R, y - SWITCH_R, 2 * SWITCH_R, 2 * SWITCH_R)
         if not box.contains(rect):
             continue
         pygame.draw.rect(surface, soulstates.COLOURS["yellow"] if wave.flag else GREY, rect, width=3)

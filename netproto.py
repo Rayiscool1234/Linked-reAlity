@@ -36,11 +36,12 @@ import hashlib
 import json
 import socket
 import struct
+from typing import Any
 
 PROTOCOL = 1      # changes only when copies can't talk at all; the version is in versions.py
 DEFAULT_PORT = 7777
 DISCOVERY_PORT = 7778
-DISCOVER_MAGIC = b"LRFIND1"
+DISCOVER_MAGIC: bytes = b"LRFIND1"
 MASTER_PORT = 7780
 RELAY_PORT = 7781
 MASTER_PREFIX = b"linked-reality master 1:"   # what a server signs to register with the master
@@ -75,6 +76,8 @@ def decode(data):
 
 class Connection:
     """A non-blocking TCP socket that sends and receives whole messages."""
+    relay_kb: Any
+    relayed: Any
 
     def __init__(self, sock, address=None):
         sock.setblocking(False)

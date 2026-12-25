@@ -34,9 +34,10 @@ import struct
 import zipfile
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any
 
 import importer
-import transitions as T
+import transitions as trans
 import worldfiles as wf
 from characters import EXPORTS_DIR
 from paths import ASSETS_DIR
@@ -45,7 +46,7 @@ from patternlib import Place
 MAX_NAME = 30
 MAX_TRANSITIONS = 200
 DRAFTS = wf.Drafts("transitions", "transition")
-_ID = wf._ID
+_ID = wf.ID_SHAPE
 SFX_DIR = ASSETS_DIR / "Audio" / "SFX"
 SOUND_SUFFIXES = (".wav", ".ogg")
 KIND_NAMES = {"shape": "Colour", "picture": "Picture", "screen": "Screen", "party": "Party", "enemies": "Enemies",
@@ -65,19 +66,19 @@ def values_for(layer):
     if kind == "shape":
         shape = layer.get("shape", "full")
         if shape == "full":
-            return ("alpha", "color")
+            return "alpha", "color"
         if shape == "rect":
-            return ("x", "y", "w", "h", "angle", "alpha", "color")
+            return "x", "y", "w", "h", "angle", "alpha", "color"
         if shape == "circle":
-            return ("x", "y", "w", "h", "alpha", "color")
-        return ("fill", "alpha", "color")
+            return "x", "y", "w", "h", "alpha", "color"
+        return "fill", "alpha", "color"
     if kind == "picture":
-        return ("x", "y", "scale", "angle", "alpha")
+        return "x", "y", "scale", "angle", "alpha"
     if kind == "screen":
-        return ("x", "y", "scale", "angle", "pixel", "alpha")
+        return "x", "y", "scale", "angle", "pixel", "alpha"
     if kind == "effect":   # (19d)
-        return ("x", "y", "scale", "alpha")
-    return ("move", "alpha")
+        return "x", "y", "scale", "alpha"
+    return "move", "alpha"
 
 
 class TransitionImportError(Exception):
@@ -90,7 +91,7 @@ class Entry:
     id: str
     name: str
     path: Path
-    data: dict = None
+    data: dict | None = None
     problem: str = ""
     usable: bool = True
     builtin: bool = False
@@ -113,14 +114,14 @@ def _entry(path, builtin):
     entry = Entry(path.stem, path.stem.replace("_", " ").capitalize(), path, builtin=builtin)
     try:
         entry.changed = path.stat().st_mtime
-        if path.stat().st_size > T.MAX_JSON_BYTES:
+        if path.stat().st_size > trans.MAX_JSON_BYTES:
             raise ValueError("the file is too large")
         entry.data = json.loads(path.read_bytes())
-        transition = T.parse(entry.data, path.stem, path.parent, builtin)
+        transition = trans.parse(entry.data, path.stem, path.parent, builtin)
     except (OSError, ValueError) as err:
         entry.problem, entry.usable, entry.data = f"Couldn't be read: {err}", False, None
         return entry
-    except T.TransitionError as err:
+    except trans.TransitionError as err:
         entry.problem, entry.usable = str(err).replace(f"transitions/{path.stem}.json: ", ""), False
         return entry
     entry.name, entry.length, entry.special = transition.title, transition.length, transition.special
@@ -131,8 +132,9 @@ def _entry(path, builtin):
 
 def list_transitions(place, builtins=True):
     """The world's own (sorted by name), then the game's (in the game's order)."""
-    own = []
+    own: list = []
     if place is not None and place.folder.is_dir():
+        path: Path
         for path in sorted(place.folder.glob("*.json"))[:MAX_TRANSITIONS]:
             if _ID.fullmatch(path.stem):
                 own.append(_entry(path, False))
@@ -141,7 +143,7 @@ def list_transitions(place, builtins=True):
         return own
     mine = {e.id for e in own}
     game = []
-    for path in sorted(T.BUILTIN_DIR.glob("*.json")):
+    for path in sorted(trans.BUILTIN_DIR.glob("*.json")):
         if _ID.fullmatch(path.stem):
             entry = _entry(path, True)
             entry.replaced = entry.id in mine
@@ -151,7 +153,7 @@ def list_transitions(place, builtins=True):
 
 def new_transition(place):
     """A simple fade to start from, with a free name."""
-    return {"format": T.FORMAT, "name": free_name("New transition", place), "length": 0.5, "swap": 0.25,
+    return {"format": trans.FORMAT, "name": free_name("New transition", place), "length": 0.5, "swap": 0.25,
             "layers": [{"kind": "shape", "shape": "full",
                         "keys": [{"at": 0, "alpha": 0, "color": "#000000"}, {"at": 0.25, "alpha": 1},
                                  {"at": 0.5, "alpha": 0}]}]}
@@ -184,16 +186,16 @@ def clean(data):
     """The JSON to save: format, name, length, swap, layers (each with only the settings
     its kind uses, and its keys in time order), sounds in time order."""
     data = data if isinstance(data, dict) else {}
-    out = {"format": T.FORMAT, "name": " ".join(str(data.get("name") or "Transition").split())[:MAX_NAME] or "Transition"}
+    out: dict = {"format": trans.FORMAT, "name": " ".join(str(data.get("name") or "Transition").split())[:MAX_NAME] or "Transition"}
     length = data.get("length")
     length = float(length) if isinstance(length, (int, float)) and not isinstance(length, bool) else 0.5
-    length = max(T.MIN_LENGTH, min(T.MAX_LENGTH, length))
+    length = max(trans.MIN_LENGTH, min(trans.MAX_LENGTH, length))
     swap = data.get("swap")
     swap = float(swap) if isinstance(swap, (int, float)) and not isinstance(swap, bool) else length / 2
     out["length"], out["swap"] = _num(length), _num(max(0.0, min(length, swap)))
     layers = []
-    for raw in (data.get("layers") or [])[:T.MAX_LAYERS]:
-        if not isinstance(raw, dict) or raw.get("kind") not in T.KINDS:
+    for raw in (data.get("layers") or [])[:trans.MAX_LAYERS]:
+        if not isinstance(raw, dict) or raw.get("kind") not in trans.KINDS:
             continue
         layer = {"kind": raw["kind"]}
         for option in OPTIONS[raw["kind"]]:
@@ -213,30 +215,30 @@ def clean(data):
                 continue
             clean_key = {"at": _num(max(0.0, min(length, float(key["at"]))))}
             ease = key.get("ease", "linear")
-            if ease in T.tween.CURVES and ease != "linear":
+            if ease in trans.tween.CURVES and ease != "linear":
                 clean_key["ease"] = ease
-                if ease == "steps" and isinstance(key.get("steps"), int) and key["steps"] != T.tween.STEPS:
+                if ease == "steps" and isinstance(key.get("steps"), int) and key["steps"] != trans.tween.STEPS:
                     clean_key["steps"] = key["steps"]
-            for name in T.PROPS:
+            for name in trans.PROPS:
                 if name in key and key[name] is not None:
                     value = key[name]
                     clean_key[name] = value if name == "color" else _num(value) if isinstance(value, (int, float)) else value
             keys.append(clean_key)
         keys.sort(key=lambda k: k["at"])
-        layer["keys"] = keys[:T.MAX_KEYS]
+        layer["keys"] = keys[:trans.MAX_KEYS]
         layers.append(layer)
     out["layers"] = layers
-    sounds = []
-    for raw in (data.get("sounds") or [])[:T.MAX_SOUNDS]:
+    heard = []
+    for raw in (data.get("sounds") or [])[:trans.MAX_SOUNDS]:
         if isinstance(raw, dict) and isinstance(raw.get("sound"), str) and isinstance(raw.get("at"), (int, float)):
-            sounds.append({"at": _num(max(0.0, min(length, float(raw["at"])))), "sound": raw["sound"]})
-    sounds.sort(key=lambda s: s["at"])
-    if sounds:
-        out["sounds"] = sounds
+            heard.append({"at": _num(max(0.0, min(length, float(raw["at"])))), "sound": raw["sound"]})
+    heard.sort(key=lambda s: s["at"])
+    if heard:
+        out["sounds"] = heard
     return out
 
 
-def save_transition(place, transition_id, data, old_id=None):
+def save_transition(place: Any, transition_id, data, old_id=None):
     """Write transitions/<id>.json in a world (replacing it), and after a rename remove the
     old file and move the world's references along. Returns the path; raises OSError."""
     if place.read_only:
@@ -258,14 +260,14 @@ def writable_places():
     return [p for p in places() if not p.read_only]
 
 
-def duplicate(place, entry, target=None):
+def duplicate(place, entry, target: Any = None):
     """Copy: one of yours with a free name. From the game's own or one of your worlds: into
     that world (a built-in world's goes to `target`, or your first world), with the pictures
     and sounds it uses. Returns (place it went to, new id, note). Raises ValueError when
     there's nowhere to put it."""
     if place.read_only or entry.data is None:
         target = target or next(iter(writable_places()), None)
-        if target is None:
+        if not target:
             raise ValueError("Built-in worlds can't be changed, and you have no world of your own to copy it into. "
                              "Import one in Worlds first.")
     else:
@@ -276,11 +278,12 @@ def duplicate(place, entry, target=None):
         transition_id = check_name(data["name"], target)[0]
         save_transition(target, transition_id, data)
         return target, transition_id, ""
-    pending = _pending(target, entry.id, data, bundle(place if not entry.builtin else None, entry), [])
+    pending = _pending(target, data, bundle(place if not entry.builtin else None, entry), [])
     pending.data["name"] = data["name"]
     transition_id = pending.commit(keep_both=True)
     moved = " with its pictures and sounds" if pending.files else ""
-    where = "" if target is place else f" into {target.name}"
+    into: Any = target
+    where = "" if into is place else f" into {into.name}"
     return target, transition_id, f"Copied{where}{moved}."
 
 
@@ -313,10 +316,11 @@ def delete(place, entry):
 
 def users(place, transition_id):
     """What in its world uses it, in words: the manifest's picks and the battles."""
-    out = []
+    out: list = []
     for moment, name in defaults(place).items():
         if name == transition_id:
-            out.append(f"The world uses it for {T.MOMENT_NAMES[moment].lower()} (manifest.json).")
+            out.append(f"The world uses it for {trans.MOMENT_NAMES[moment].lower()} (manifest.json).")
+    path: Path
     for path in sorted((place.world_root / "battles").glob("*.json")):
         data = wf.read_json(path)
         if isinstance(data, dict):
@@ -350,12 +354,12 @@ def defaults(place):
     picks = data.get("transitions") if isinstance(data, dict) else None
     if not isinstance(picks, dict):
         return {}
-    return {m: n for m, n in picks.items() if m in T.MOMENTS and isinstance(n, str) and _ID.fullmatch(n)}
+    return {m: n for m, n in picks.items() if m in trans.MOMENTS and isinstance(n, str) and _ID.fullmatch(n)}
 
 
 def chosen(place, moment):
     """The name used for a moment in this world (its pick, else the game's default)."""
-    return defaults(place).get(moment) or T.DEFAULTS[moment]
+    return defaults(place).get(moment) or trans.DEFAULTS[moment]
 
 
 def set_default(place, moment, name):
@@ -363,12 +367,12 @@ def set_default(place, moment, name):
     default: the pick is removed). Raises OSError, ValueError."""
     if place.read_only:
         raise OSError("built-in worlds are read-only")
-    if moment not in T.MOMENTS:
+    if moment not in trans.MOMENTS:
         raise ValueError(f"no moment called {moment}")
     path = place.world_root / "manifest.json"
     data = json.loads(path.read_text(encoding="utf-8"))
     picks = data.get("transitions") if isinstance(data.get("transitions"), dict) else {}
-    if name is None or name == T.DEFAULTS[moment]:
+    if name is None or name == trans.DEFAULTS[moment]:
         picks.pop(moment, None)
     else:
         picks[moment] = name
@@ -383,7 +387,7 @@ def set_default(place, moment, name):
 
 def pictures(place):
     """The world's transition pictures (transitions/*.png), by file name."""
-    folder = place.folder if place is not None else None
+    folder: Any = place.folder if place is not None else None
     if folder is None or not folder.is_dir():
         return []
     return sorted(p.name for p in folder.glob("*.png") if _ID.fullmatch(p.stem))
@@ -407,14 +411,14 @@ def import_picture(place, source, name=None):
         blob = source.read_bytes()
     except OSError as err:
         raise ValueError(f"Couldn't read it ({err}).") from None
-    if len(blob) > T.MAX_PICTURE_BYTES:
-        raise ValueError(f"That picture is too large (over {T.MAX_PICTURE_BYTES >> 20} MB).")
+    if len(blob) > trans.MAX_PICTURE_BYTES:
+        raise ValueError(f"That picture is too large (over {trans.MAX_PICTURE_BYTES >> 20} MB).")
     if not blob.startswith(b"\x89PNG\r\n\x1a\n") or blob[12:16] != b"IHDR":
         raise ValueError("That file isn't a PNG picture.")
     w, h = struct.unpack(">II", blob[16:24])
-    if not (1 <= w <= T.MAX_PICTURE_SIDE and 1 <= h <= T.MAX_PICTURE_SIDE):
-        raise ValueError(f"That picture is {w}x{h}: up to {T.MAX_PICTURE_SIDE} pixels a side.")
-    if len(pictures(place)) >= T.MAX_PICTURES * 4 and not (place.folder / (name or "")).exists():
+    if not (1 <= w <= trans.MAX_PICTURE_SIDE and 1 <= h <= trans.MAX_PICTURE_SIDE):
+        raise ValueError(f"That picture is {w}x{h}: up to {trans.MAX_PICTURE_SIDE} pixels a side.")
+    if len(pictures(place)) >= trans.MAX_PICTURES * 4 and not (place.folder / (name or "")).exists():
         raise ValueError("This world has plenty of transition pictures already.")
     name = name or picture_name(place, source)[0]
     place.folder.mkdir(parents=True, exist_ok=True)
@@ -426,7 +430,7 @@ def import_picture(place, source, name=None):
 
 def sounds(place):
     """[(name, the world's?)]: what the sound row can play, the world's own first."""
-    root = place.world_root if place is not None else None
+    root: Any = place.world_root if place is not None else None
     return wf.audio_names(root / "sounds" if root else Path("/nonexistent"), SFX_DIR, SOUND_SUFFIXES)
 
 
@@ -484,7 +488,7 @@ class PendingTransition:
     data: dict
     files: dict = field(default_factory=dict)      # path in the world -> bytes (new or changed only)
     renamed: dict = field(default_factory=dict)
-    existing: Entry = None
+    existing: Entry | None = None
     notes: list = field(default_factory=list)
 
     @property
@@ -518,14 +522,13 @@ def prepare_transition_import(source, place):
     files = {}
     if suffix == ".json":
         try:
-            if source.stat().st_size > T.MAX_JSON_BYTES:
+            if source.stat().st_size > trans.MAX_JSON_BYTES:
                 raise TransitionImportError("That file is too large for a transition.")
             raw = source.read_bytes()
         except OSError as err:
             raise TransitionImportError(f"Couldn't read it ({err}).") from None
-        stem = source.stem
     else:
-        stem, raw, files = wf.read_zip(source, TransitionImportError, "transition", folders=("transitions", "sounds"))
+        _stem, raw, files = wf.read_zip(source, TransitionImportError, "transition", folders=("transitions", "sounds"))
     try:
         data = json.loads(raw)
     except ValueError as err:
@@ -533,22 +536,22 @@ def prepare_transition_import(source, place):
     if not isinstance(data, dict) or not isinstance(data.get("layers"), list):
         raise TransitionImportError("It isn't a transition (no \"layers\" in it).")
     try:
-        T.parse(data, "import")
-    except T.TransitionError as err:
+        trans.parse(data, "import")
+    except trans.TransitionError as err:
         raise TransitionImportError(str(err).replace("transitions/import.json: ", "It can't be used: ")) from None
-    if not _ID.fullmatch(stem):
-        stem = slug(stem)
-    return _pending(place, stem, data, files, [])
+    return _pending(place, data, files, [])
 
 
-def _pending(place, stem, data, files, notes):
+def _pending(place: Any, data: Any, files, notes):
     data = clean(data)
     keep, renamed, fitted = wf.fit_files(place, files)
     notes += fitted
+    layer: Any
     for layer in data["layers"]:
         picture = layer.get("picture")
         if isinstance(picture, str) and ("transitions", Path(picture).stem) in renamed:
             layer["picture"] = renamed[("transitions", Path(picture).stem)] + ".png"
+    sound: Any
     for sound in data.get("sounds") or []:
         if ("sounds", sound["sound"]) in renamed:
             sound["sound"] = renamed[("sounds", sound["sound"])]
@@ -558,7 +561,7 @@ def _pending(place, stem, data, files, notes):
     if missing:
         notes.append(f"{place.name} has no {', '.join(missing)} in transitions/: those layers won't show.")
     transition_id, error = check_name(data["name"], place)
-    existing = None
+    existing: Any = None
     if error:
         transition_id = slug(data["name"])
         existing = next((e for e in list_transitions(place, builtins=False) if e.id == transition_id), None)

@@ -16,6 +16,8 @@ right-click goes back.
 It has what a ui.Menu has (visible, open, close, update, draw, handle_event), so
 main.py can keep it in its list of menus.
 """
+from typing import Any
+
 import pygame
 
 from textbox import HEART, HEART_RED
@@ -145,7 +147,7 @@ class CharacterMenu:
         if not self.item_ids and self.focus in ("items", "actions"):
             self.focus = "tabs"
 
-    def selected_item(self):
+    def selected_item(self) -> Any:
         if not self.item_ids:
             return None
         return self.overworld.world.items().get(self.item_ids[self.item_index])

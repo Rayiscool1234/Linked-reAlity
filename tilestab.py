@@ -24,6 +24,7 @@ tileset to draw on. Closing the window while drawing keeps a draft (UserData/dra
 import bisect
 import os
 import time
+from typing import Any
 
 import pygame
 
@@ -33,7 +34,8 @@ import pixellib
 import stamplib
 import tiled
 import worldfiles as wf
-from editorkit import DARK, OK, RED, WARN, Hot, held_shift
+from editorkit import DARK, OK, RED, Hot, held_shift
+from formeditor import FormEditor
 from maplib import Brush, MapError
 from paths import USER_DIR
 from pixeleditor import Frame, PixelEditor, Track
@@ -56,11 +58,33 @@ STAMP_BOX = 112
 TILE_DRAFTS = USER_DIR / "drafts" / "pixels"   # (18b) tiles being drawn when the window closed
 
 
-class TilesTab:
+class TilesTab(FormEditor):
     """The Tiles tab (mixed into RoomEditor). Uses the editor's VIEW_AREA, BAR_AREA,
     PANEL, world, room, place, room_id, zoom, view_x/view_y and model."""
     doc = None
-    tdrag = None
+    tdrag: Any = None
+    _drawing_tiles: dict
+    adding: Any
+    palette_key: Any
+    brush: Any
+    tool: str
+    stamp_pick: Any
+    stamps: Any
+    stamp_problems: list
+    BAR_AREA: Any
+    VIEW_AREA: Any
+    _clamp_view: Any
+    _draw_zoom: Any
+    _screen_rect: Any
+    _to_room: Any
+    _to_screen: Any
+    layer_name: Any
+    live: Any
+    on_library: Any
+    pixel: Any
+    room_id: Any
+    world: Any
+    zoom: Any
 
     def _tiles_open(self, doc=None):
         """After the world is loaded: the room's map, ready to paint (doc: from a draft)."""
@@ -106,7 +130,7 @@ class TilesTab:
             self._t_cancel()
         super()._switch(index)
 
-    def _cur_layer(self):
+    def _cur_layer(self) -> Any:
         layers = self.doc.tile_layers()
         found = next((layer for layer, _label in layers if layer.raw.get("id") == self.layer_id), None)
         if found is None and layers:
@@ -177,7 +201,7 @@ class TilesTab:
         tilesets = sorted(self.doc.tilesets, key=lambda t: t.firstgid)
         return [t.firstgid for t in tilesets], tilesets
 
-    def _tile(self, gid, lookup):
+    def _tile(self, gid, lookup) -> Any:
         firsts, tilesets = lookup
         bare = gid & 0x0FFFFFFF
         i = bisect.bisect_right(firsts, bare) - 1
@@ -290,8 +314,8 @@ class TilesTab:
         span_w, span_h = CHUNK * doc.tile_w, CHUNK * doc.tile_h
         view = self.VIEW_AREA
         left, top = max(0, self.view_x / zoom), max(0, self.view_y / zoom)
-        right = min(doc.width * doc.tile_w, (self.view_x + view.width) / zoom)
-        bottom = min(doc.height * doc.tile_h, (self.view_y + view.height) / zoom)
+        right: Any = min(doc.width * doc.tile_w, (self.view_x + view.width) / zoom)
+        bottom: Any = min(doc.height * doc.tile_h, (self.view_y + view.height) / zoom)
         if len(self.scaled_chunks) > 200:
             self.scaled_chunks.clear()
         for cy in range(int(top // span_h), int(max(top, bottom - 1) // span_h) + 1):
@@ -300,7 +324,7 @@ class TilesTab:
                     continue
                 sx, sy = self._to_screen(cx * span_w, cy * span_h)
                 for kind in kinds:
-                    image = self.scaled_chunks.get((kind, cx, cy, zoom))
+                    image: Any = self.scaled_chunks.get((kind, cx, cy, zoom))
                     if image is None:
                         image = self._chunk(kind, cx, cy)
                         if zoom != 1:
@@ -363,7 +387,7 @@ class TilesTab:
                 sx, sy = self._to_screen(col * self.doc.tile_w, row * self.doc.tile_h)
                 surface.blit(scaled, (round(sx), round(sy)))
             pygame.draw.rect(surface, YELLOW, self._cells_rect(col, row, col + self._brush_size()[0] - 1,
-                                                                row + self._brush_size()[1] - 1), width=1)
+                                                               row + self._brush_size()[1] - 1), width=1)
         else:
             color = RED if tool == "eraser" else (120, 200, 255) if tool == "pick" else YELLOW
             pygame.draw.rect(surface, color, self._cells_rect(col, row, col, row), width=2)
@@ -384,7 +408,7 @@ class TilesTab:
         """The brush drawn as it would look (kept until it changes)."""
         if self._painting_solid():
             key = self._solid_key()
-            brush = Brush.one(key, 0) if key else None
+            brush: Any = Brush.one(key, 0) if key else None
         else:
             brush = self.brush
         if brush is None:
@@ -407,7 +431,7 @@ class TilesTab:
         self.brush_images[cache_key] = image
         return image
 
-    def _tileset_tile(self, key, local, flags=0):
+    def _tileset_tile(self, key, local, flags=0) -> Any:
         ts = self.doc.tileset(key)
         if ts is None or not 0 <= local < ts.tilecount:
             return None
@@ -431,7 +455,8 @@ class TilesTab:
         row = max(0, min(self.doc.height - 1, int(y // self.doc.tile_h)))
         return col, row
 
-    def _edge_handles(self, room):
+    @staticmethod
+    def _edge_handles(room):
         size = 10
         return {"left": pygame.Rect(room.left - size // 2, room.centery - size // 2, size, size),
                 "right": pygame.Rect(room.right - size // 2, room.centery - size // 2, size, size),
@@ -464,7 +489,7 @@ class TilesTab:
     # --- Painting ---
 
     def _painting_solid(self):
-        layer = self._cur_layer() if self.doc is not None else None
+        layer: Any = self._cur_layer() if self.doc is not None else None
         return layer is not None and layer.is_solid_layer
 
     def _solid_key(self):
@@ -506,9 +531,9 @@ class TilesTab:
         brush = self.brush
         if brush is None:
             return []
-        out = []
-        by_name = {label: l for l, label in self.doc.tile_layers()}
-        by_name.update({l.name: l for l, _label in self.doc.tile_layers()})
+        out: list = []
+        by_name = {label: line for line, label in self.doc.tile_layers()}
+        by_name.update({line.name: line for line, _label in self.doc.tile_layers()})
         for name, cells in brush.parts:   # (each part on the layer of its name, else the one being painted)
             target = by_name.get(name) if name else None
             if target is None:
@@ -518,7 +543,7 @@ class TilesTab:
             out.append((target, brush.w, brush.h, self.doc.gids_for(cells)))
         return out
 
-    def _t_view_press(self, pos, button):
+    def _t_view_press(self, pos, button: Any):
         """A mouse button on the room, on the Tiles tab."""
         if button == 2:
             self.tdrag = {"mode": "pan", "start": pos, "view": (self.view_x, self.view_y)}
@@ -632,7 +657,11 @@ class TilesTab:
         """A tile (or an area) from the room becomes the brush: from the layer being painted
         (when it has something there), else the top layer that has; Shift: every layer."""
         doc = self.doc
+        c1: Any
+        c0: Any
         c0, c1 = sorted((start[0], end[0]))
+        r1: Any
+        r0: Any
         r0, r1 = sorted((start[1], end[1]))
         w, h = c1 - c0 + 1, r1 - r0 + 1
         if w * h > stamplib.MAX_SIDE ** 2 or w > stamplib.MAX_SIDE or h > stamplib.MAX_SIDE:
@@ -660,7 +689,7 @@ class TilesTab:
             return
         self.brush = Brush(w, h, parts)
         if self._painting_solid():
-            self._pick_layer(next((l for l, _label in reversed(doc.tile_layers()) if not l.is_solid_layer), None))
+            self._pick_layer(next((line for line, _label in reversed(doc.tile_layers()) if not line.is_solid_layer), None))
         if self.tool in ("pick", "eraser", "fill"):
             self.tool = "pencil"
         single = self.brush.single
@@ -720,9 +749,9 @@ class TilesTab:
         shown = ", ".join(names[:4]) + (f" and {len(names) - 4} more" if len(names) > 4 else "")
         self.ask(f"Make the room {width} x {height} tiles? {len(names)} thing{'s' if len(names) != 1 else ''} would "
                  f"be outside it: {shown}.", [("Move them in", lambda: go("move")),
-                                               ("Remove them", lambda: go("remove")), ("Cancel", None)])
+                                              ("Remove them", lambda: go("remove")), ("Cancel", None)])
 
-    def _apply_resize(self, dx, dy, width, height, placed_out, tiled_out, what):
+    def _apply_resize(self, dx, dy, width, height, placed_out, tiled_out, what: Any):
         doc = self.doc
         px, py = dx * doc.tile_w, dy * doc.tile_h
         room_w, room_h = width * doc.tile_w, height * doc.tile_h
@@ -766,7 +795,7 @@ class TilesTab:
             if self.tool == "pick":
                 self.tool = "pencil"
 
-    def _layer_change(self, change, *args):
+    def _layer_change(self, change, *args) -> Any:
         if self.doc.read_only:
             self._flash("A built-in world: look only.", GREY)
             return None
@@ -830,7 +859,7 @@ class TilesTab:
 
     # --- The panel ---
 
-    def _rows_tiles(self):
+    def _rows_tiles(self) -> Any:
         top, bottom = self.PANEL.y + 44, self.PANEL.bottom
         fixed = 34 + LAYER_ROW * LAYER_ROWS + 6 + 34 + 34 + 34 + 36
         rows = [(34, self._draw_layers_head), (LAYER_ROW * LAYER_ROWS + 6, self._draw_layers),
@@ -839,9 +868,9 @@ class TilesTab:
                 (36, self._draw_tile_buttons)]
         return rows
 
-    def _small_button(self, surface, x, y, text, action, help, enabled=True, active=False, width=None):
+    def _small_button(self, surface, x, y, text, action, tip, enabled=True, active=False, width=None):
         width = width or self._width(text, self.tiny) + 14
-        self._button(surface, (x, y, width, 28), text, action, help, enabled=enabled, active=active, font=self.tiny)
+        self._button(surface, (x, y, width, 28), text, action, tip, enabled=enabled, active=active, font=self.tiny)
         return x + width + 4
 
     def _draw_layers_head(self, surface, x, y):
@@ -886,7 +915,7 @@ class TilesTab:
                 if layer.visible:
                     surface.fill((220, 220, 230), eye.inflate(-4, -4))
                 pygame.draw.rect(surface, WHITE, eye, width=1)
-                self.hot.append(Hot(eye, (lambda l=layer: self._layer_change(self.doc.set_visible, l, not l.visible))
+                self.hot.append(Hot(eye, (lambda one=layer: self._layer_change(self.doc.set_visible, one, not one.visible))
                                     if not self.doc.read_only else None,
                                     "Show or hide this layer. A hidden layer isn't drawn in the game, but its "
                                     "walls still block the way."))
@@ -913,7 +942,7 @@ class TilesTab:
                 self._text(surface, text, (bx, row.y + 4), color, font=self.tiny)
                 bx -= 8
             self.hot.append(Hot(pygame.Rect(row.x + 24, row.y, row.width - 24, row.height),
-                                lambda l=layer: self._pick_layer(l),
+                                lambda one=layer: self._pick_layer(one),
                                 "Paint on this layer." + (" Click Rename to change its name." if not typing else "")))
         if most:
             track = area.height
@@ -930,13 +959,13 @@ class TilesTab:
                        font=self.tiny)
             return
         can = not self.doc.read_only
-        for label, prop, help in (("Blocks the way", "collision", "Every tile on this layer is a wall."),
-                                  ("Over the player", "above", "Drawn over the player (treetops, roofs).")):
+        for label, prop, tip in (("Blocks the way", "collision", "Every tile on this layer is a wall."),
+                                 ("Over the player", "above", "Drawn over the player (treetops, roofs).")):
             value = layer.prop(prop) is True
             self._text(surface, label, (x, y + 8), GREY, font=self.tiny)
             x += self._width(label, self.tiny) + 8
             self._button(surface, (x, y + 2, 50, 28), "On" if value else "Off",
-                         lambda p=prop, v=value: self._layer_change(self.doc.set_flag, layer, p, not v), help,
+                         lambda p=prop, v=value: self._layer_change(self.doc.set_flag, layer, p, not v), tip,
                          enabled=can, active=value, font=self.tiny)
             x += 64
 
@@ -977,7 +1006,7 @@ class TilesTab:
         self.palette_key = key
         self.adding = None
         if key == "stamps":
-            self._load_stamps()
+            self.load_stamps()
 
     def _draw_palette_area(self, surface, x, y):
         area = pygame.Rect(x, y, self.PANEL.width - 14, self._rows_tiles()[4][0] - 6)
@@ -1032,7 +1061,7 @@ class TilesTab:
         scaled = self.sheets.get(key)
         if scaled is None:
             try:
-                sheet = self.world._sheet(ts)
+                sheet = self.world.tile_sheet(ts)
             except (WorldError, OSError, pygame.error):
                 return None
             scaled = sheet if scale == 1 else pygame.transform.scale(
@@ -1078,7 +1107,11 @@ class TilesTab:
         if ts is None:
             return
         (c0, r0), (c1, r1) = drag["start"], drag["end"]
+        c1: Any
+        c0: Any
         c0, c1 = sorted((c0, c1))
+        r1: Any
+        r0: Any
         r0, r1 = sorted((r0, r1))
         cells = []
         for row in range(r0, r1 + 1):
@@ -1090,7 +1123,7 @@ class TilesTab:
         if self.tool in ("eraser", "pick"):
             self.tool = "pencil"
         if self._painting_solid():
-            self._pick_layer(next((l for l, _label in reversed(self.doc.tile_layers()) if not l.is_solid_layer), None))
+            self._pick_layer(next((line for line, _label in reversed(self.doc.tile_layers()) if not line.is_solid_layer), None))
 
     def _palette_marked(self, ts):
         """(c0, r0, c1, r1) in the tileset of the brush, when it's a block from it."""
@@ -1119,7 +1152,7 @@ class TilesTab:
             self._text(surface, fit_text(self.small, text, self.PANEL.width - 20), (x, y + 6), GREY)
             return
         brush = self.brush
-        single = brush.single if brush is not None else None
+        single: Any = brush.single if brush is not None else None
         if single is not None and single[0] == self.palette_key:
             key, local = single
             self._text(surface, f"Tile {local}", (x, y + 6), WHITE)
@@ -1175,7 +1208,7 @@ class TilesTab:
                                     "Make a .zip of this stamp (in UserData/exports) to share.", stamp is not None)
             bx = self._small_button(surface, bx, y + 4, "Import", lambda: self._import_zip("stamp"),
                                     "A stamp's .zip (made with Export). You can drop one on the window too.")
-            self._small_button(surface, bx, y + 4, "Library", self._open_library,
+            self._small_button(surface, bx, y + 4, "Library", self._open_shared,
                                "Stamps and tilesets other players shared (18c: through your master server).")
             return
         bx = self._small_button(surface, x, y + 4, "Add tileset", self._add_tileset,
@@ -1185,11 +1218,11 @@ class TilesTab:
         bx = self._small_button(surface, bx, y + 4, "Export", self._export_tileset,
                                 "Make a .zip of this tileset and its picture (in UserData/exports) to share.",
                                 self.doc.tileset(self.palette_key) is not None)
-        self._small_button(surface, bx, y + 4, "Library", self._open_library,
+        self._small_button(surface, bx, y + 4, "Library", self._open_shared,
                            "Tilesets and stamps other players shared (through your master server); Get puts them "
                            "in this map.", can)
 
-    def _open_library(self):
+    def _open_shared(self):
         """(18c) The library, for tilesets and stamps (main.py sets on_library)."""
         if getattr(self, "on_library", None) is not None:
             self.on_library()
@@ -1200,7 +1233,7 @@ class TilesTab:
         if self.doc.read_only:
             return
         size = (self.doc.tile_w, self.doc.tile_h)
-        if max(size) > pixellib.MAX_SIDE:
+        if any(side > pixellib.MAX_SIDE for side in size):
             self._flash(f"This map's tiles are {size[0]}x{size[1]}: too big to draw here.", RED)
             return
         try:
@@ -1208,7 +1241,7 @@ class TilesTab:
         except (MapError, OSError) as err:
             self._flash(f"Couldn't make one: {err}", RED)
             return
-        self._tileset_added(key, "Made")
+        self.tileset_added(key, "Made")
         self.draw_tile(key, 0)
 
     def draw_tile(self, key, local):
@@ -1219,7 +1252,7 @@ class TilesTab:
         ts = self.doc.tileset(key)
         if ts is None or maplib.is_solid_tileset(key, ts):
             return
-        if max(ts.tile_w, ts.tile_h) > pixellib.MAX_SIDE:
+        if ts.tile_w > pixellib.MAX_SIDE or ts.tile_h > pixellib.MAX_SIDE:
             self._flash(f"Its tiles are {ts.tile_w}x{ts.tile_h}: too big to draw here (up to "
                         f"{pixellib.MAX_SIDE}x{pixellib.MAX_SIDE}).", RED)
             return
@@ -1239,8 +1272,8 @@ class TilesTab:
         tracks = [Track("tiles", ts.name or key, frames)]
         self._drawing_tiles = {"key": key, "image": ts.image}
 
-        def go(tracks, index):
-            error = self.pixel.open(f"Drawing tiles: {ts.name or key}", tracks,
+        def go(its_tracks, index):
+            error = self.pixel.open(f"Drawing tiles: {ts.name or key}", its_tracks,
                                     on_done=lambda editor: self._tiles_drawn(editor, key), ask=self.ask,
                                     current="tiles", index=index, palette=maplib.tileset_palette(self.doc.root, key),
                                     kind="tile", can_add=not key.startswith("room:"), can_delete=False,
@@ -1260,9 +1293,12 @@ class TilesTab:
                 go(restored, draft.get("index", local))
                 if draft.get("palette"):
                     self.pixel.palette = pixellib.clean_palette(draft["palette"])
+
+            def start_again():
+                _drop_tile_draft(self.place, key)
+                go(tracks, local)
             self.ask(f"You were drawing these tiles when the game closed ({time.strftime('%d %b, %H:%M', time.localtime(when))}). "
-                     "Open that drawing?", [("Open it", resume), ("Start again", lambda: (_drop_tile_draft(self.place, key),
-                                                                                         go(tracks, local)))])
+                     "Open that drawing?", [("Open it", resume), ("Start again", start_again)])
             return
         go(tracks, local)
 
@@ -1333,9 +1369,7 @@ class TilesTab:
 
     def _tiles_reload(self, key, image):
         """The tileset's picture (and maybe its size) changed: everything showing it again."""
-        self.world._images.pop(image, None)
-        for k in [k for k in self.world._tiles if k[0] == image]:
-            self.world._tiles.pop(k, None)
+        self.world.forget_tiles(image)
         for k in [k for k in self.sheets if str(image) in (str(k[0]), str(k[1]) if len(k) > 1 else "")]:
             self.sheets.pop(k, None)
         self.brush_images.clear()
@@ -1348,7 +1382,7 @@ class TilesTab:
                     continue
                 fresh.firstgid = t.firstgid
                 t.ts = fresh
-        self.doc._spread_tilesets()
+        self.doc.spread_tilesets()
         self.doc.version += 1
         self._rebuild_room()
 
@@ -1357,8 +1391,8 @@ class TilesTab:
     def _draw_tiles_bar(self, surface):
         bar = self.BAR_AREA
         x, y = bar.x + 6, bar.y + 4
-        for tool, label, _key, help in TOOLS:
-            x = self._small_button(surface, x, y, label, lambda t=tool: self._set_tool(t), help,
+        for tool, label, _key, tip in TOOLS:
+            x = self._small_button(surface, x, y, label, lambda t=tool: self._set_tool(t), tip,
                                    active=self.tool == tool)
         x += 6
         self._small_button(surface, x, y, "Solid", self._solid_button,
@@ -1366,12 +1400,12 @@ class TilesTab:
                            "Eraser rubs them out.", not self.doc.read_only, active=self._painting_solid())
         y = bar.y + 40
         x = bar.x + 6
-        for label, attr, help in (("Grid", "show_grid", "Show the tiles' grid."),
-                                  ("Walls", "show_walls", "Show what blocks the way in red (invisible walls, "
-                                                          "solid layers and always-solid tiles)."),
-                                  ("Things", "show_things", "Show what's placed in the room while painting.")):
+        for label, attr, tip in (("Grid", "show_grid", "Show the tiles' grid."),
+                                 ("Walls", "show_walls", "Show what blocks the way in red (invisible walls, "
+                                  "solid layers and always-solid tiles)."),
+                                 ("Things", "show_things", "Show what's placed in the room while painting.")):
             value = getattr(self, attr)
-            x = self._small_button(surface, x, y, label, lambda a=attr: self._toggle_view(a), help, active=value)
+            x = self._small_button(surface, x, y, label, lambda a=attr: self._toggle_view(a), tip, active=value)
         self._text(surface, f"{self.doc.width} x {self.doc.height} tiles", (x + 10, y + 6), GREY, font=self.tiny)
         self._draw_zoom(surface, bar.right - 230, y)
 
@@ -1428,10 +1462,10 @@ class TilesTab:
     def _get(self, path, default=None):
         if path and isinstance(path[0], str) and path[0].startswith("@"):
             if path[0] == "@layer":
-                layer = next((l for l, _label in self.doc.tile_layers() if l.raw.get("id") == path[1]), None)
+                layer: Any = next((line for line, _label in self.doc.tile_layers() if line.raw.get("id") == path[1]), None)
                 return layer.name if layer is not None else default
             if path[0] == "@stamp":
-                stamp = next((s for s in self.stamps or [] if s.id == path[1]), None)
+                stamp: Any = next((s for s in self.stamps or [] if s.id == path[1]), None)
                 return stamp.name if stamp is not None else default
             if path[0] == "@tsname" and self.adding is not None:
                 return self.adding.get("name", default)
@@ -1444,7 +1478,7 @@ class TilesTab:
             if not text:
                 return
             if path[0] == "@layer":
-                layer = next((l for l, _label in self.doc.tile_layers() if l.raw.get("id") == path[1]), None)
+                layer = next((line for line, _label in self.doc.tile_layers() if line.raw.get("id") == path[1]), None)
                 if layer is not None:
                     self._layer_change(self.doc.rename_layer, layer, text)
             elif path[0] == "@stamp":
@@ -1454,7 +1488,7 @@ class TilesTab:
                         stamplib.rename_stamp(stamp, text)
                     except OSError as err:
                         self._flash(f"Couldn't rename it: {err}", RED)
-                    self._load_stamps()
+                    self.load_stamps()
             elif path[0] == "@tsname" and self.adding is not None:
                 self.adding["name"] = text[:maplib.MAX_NAME]
             return
@@ -1462,7 +1496,8 @@ class TilesTab:
 
     # --- Tilesets ---
 
-    def _pick_file(self, title, kinds):
+    @staticmethod
+    def _pick_file(title, kinds):
         if not desktop.dialogs_available():
             return None
         was_fullscreen = pygame.display.is_fullscreen()
@@ -1553,16 +1588,16 @@ class TilesTab:
             self._flash(f"Couldn't add it: {err}", RED)
             return
         self.adding = None
-        self._tileset_added(key, "Added")
+        self.tileset_added(key, "Added")
 
-    def _tileset_added(self, key, verb):
+    def tileset_added(self, key, verb):
         self.doc.refresh_map_tilesets()
         ts = self.doc.tileset(key)
         if ts is None:
             self._flash(f"{key} can't be read.", RED)
             return
         try:
-            self.world._sheet(ts)
+            self.world.tile_sheet(ts)
         except WorldError as err:
             self._flash(f"{verb} {key}, but its picture can't be used: {err}", RED)
             return
@@ -1611,7 +1646,7 @@ class TilesTab:
             self._flash(f"Couldn't copy it: {err}", RED)
             return
         self.adding = None
-        self._tileset_added(new_key, "Copied")
+        self.tileset_added(new_key, "Copied")
 
     def _export_tileset(self):
         key = self.palette_key
@@ -1642,7 +1677,7 @@ class TilesTab:
                 self._flash(f"Import failed: {err}", RED)
                 return
             self.palette_key = "stamps"
-            self._load_stamps()
+            self.load_stamps()
             self.stamp_pick = stamp.id
             self._flash(f"Imported the stamp {stamp.name}.", OK)
             return
@@ -1654,7 +1689,7 @@ class TilesTab:
         except (MapError, OSError) as err:
             self._flash(f"Import failed: {err}", RED)
             return
-        self._tileset_added(key, "Imported")
+        self.tileset_added(key, "Imported")
 
     def tiles_drop(self, path):
         """A file dropped on the window while the Tiles tab is open. True if it was used."""
@@ -1681,16 +1716,16 @@ class TilesTab:
 
     # --- Stamps ---
 
-    def _load_stamps(self):
+    def load_stamps(self):
         self.stamps, self.stamp_problems = stamplib.list_stamps()
         self.stamp_thumbs.clear()
 
-    def _stamp(self):
+    def _stamp(self) -> Any:
         return next((s for s in self.stamps or [] if s.id == self.stamp_pick), None)
 
     def _draw_stamps(self, surface, area):
         if self.stamps is None:
-            self._load_stamps()
+            self.load_stamps()
         if not self.stamps:
             self._text(surface, "No stamps yet. Pick up an area of the room (right-drag),", (area.x + 8, area.y + 8),
                        GREY, font=self.tiny)
@@ -1762,7 +1797,7 @@ class TilesTab:
         if self.tool in ("eraser", "pick", "fill"):
             self.tool = "pencil"
         if self._painting_solid():
-            self._pick_layer(next((l for l, _label in reversed(self.doc.tile_layers()) if not l.is_solid_layer), None))
+            self._pick_layer(next((line for line, _label in reversed(self.doc.tile_layers()) if not line.is_solid_layer), None))
 
     def _save_stamp(self):
         brush = self.brush
@@ -1776,7 +1811,7 @@ class TilesTab:
         except (MapError, OSError) as err:
             self._flash(f"Couldn't save it: {err}", RED)
             return
-        self._load_stamps()
+        self.load_stamps()
         self.stamp_pick = stamp.id
         self._start_typing(("@stamp", stamp.id), "text", stamplib.MAX_NAME)
         self.typing["text"] = ""
@@ -1800,7 +1835,7 @@ class TilesTab:
                 self._flash(f"Couldn't delete it: {err}", RED)
                 return
             self.stamp_pick = None
-            self._load_stamps()
+            self.load_stamps()
             self._flash(f"Deleted the stamp {stamp.name}.", GREY)
         self.ask(f"Delete the stamp {stamp.name}? This can't be undone.", [("Delete", go), ("Cancel", None)])
 
@@ -1876,8 +1911,6 @@ def _thing_in(thing, width, height):
 def lib_label(thing):
     import placelib
     return placelib.thing_label(thing)
-
-
 
 
 # --- (18b) Helpers for drawing tiles ---

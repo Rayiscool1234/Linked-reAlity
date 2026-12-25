@@ -8,6 +8,8 @@ on_edit(pack, sheet) opens the editor (partseditor.py; sheet: a filled sheet to 
 on_library() opens the library's vessel parts, on_copied(old, new) runs after Duplicate (main.py: a copy of
 someone else's keeps saying so).
 """
+from typing import Any
+
 import pygame
 
 import desktop
@@ -65,7 +67,7 @@ class PartsScreen:
         self.prompt.add(self.prompt_text)
         self.prompt.add(self.prompt_row, space_before=8)
         self.prompt_choices = []
-        self.prompt_back = None
+        self.prompt_back: Any = None
 
     @property
     def menus(self):
@@ -105,8 +107,8 @@ class PartsScreen:
         self._enable()
 
     def _enable(self):
-        one = self.pack
-        fine = one is not None and not one.problem
+        one: Any = self.pack
+        fine = bool(one) and not one.problem
         self.edit_button.enabled = self.duplicate_button.enabled = fine
         self.export_button.enabled = fine and one.usable
         self.delete_button.enabled = one is not None
@@ -116,7 +118,7 @@ class PartsScreen:
         self._enable()
 
     @property
-    def pack(self):
+    def pack(self) -> Any:
         if self.selected is None or self.selected >= len(self.packs):
             return None
         return self.packs[self.selected]
@@ -214,7 +216,8 @@ class PartsScreen:
         desktop.open_folder(path.parent)
         self.note.set_text(f"Exported to {path.name} (in UserData/exports). Send that file to share it.", OK)
 
-    def open_folder(self):
+    @staticmethod
+    def open_folder():
         lib.PACKS_DIR.mkdir(parents=True, exist_ok=True)
         desktop.open_folder(lib.PACKS_DIR)
 

@@ -32,7 +32,7 @@ class PortraitSet:
     folder: object
     names: list = field(default_factory=list)
     paths: dict = field(default_factory=dict)
-    fingerprint: str = None
+    fingerprint: str | None = None
     problems: list = field(default_factory=list)   # faces left out, and why
     total_bytes: int = 0
     _surfaces: dict = field(default_factory=dict, repr=False)

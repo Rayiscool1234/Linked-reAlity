@@ -21,10 +21,11 @@ import json
 import re
 import shutil
 import time
+from typing import Any
 
 import pygame
 
-from editorkit import DARK, OK, RED, EditorParts, Hot, held_shift, tail
+from editorkit import DARK, RED, EditorParts, Hot, held_shift, tail
 from paths import FONTS_DIR
 from ui import GREY, WHITE, YELLOW, clip_key, fit_text, wrap_text
 
@@ -38,10 +39,31 @@ MAX_FRAMES = 64
 _SLUG = re.compile(r"[^a-z0-9]+")
 
 
+def hex_of(color):
+    """(r, g, b) as "#rrggbb"."""
+    return "#" + bytes(color[:3]).hex()
+
+
 class SheetImporter(EditorParts):
     flash_area = AREA
     SAVE_HELP = "Make the look in this world (Ctrl+S)."   # (17b fix 1: the look importer says its own)
     FILES_AT = "sprites/"
+    world_root: Any
+    source: Any
+    image: pygame.Surface
+    on_done: Any
+    ask: Any
+    animations: list
+    current: str
+    frames: dict
+    fps: dict
+    frame_w: int
+    frame_h: int
+    background: Any
+    remove_background: bool
+    name: str
+    typing: Any
+    time: float
 
     def __init__(self, font, small):
         self.font, self.small = font, small
@@ -157,9 +179,9 @@ class SheetImporter(EditorParts):
     def _write(self):
         look = self.look_id
         folder = self.world_root / "sprites"
-        data = {"name": self.name.strip(), "frame_size": [self.frame_w, self.frame_h]}
+        data: dict = {"name": self.name.strip(), "frame_size": [self.frame_w, self.frame_h]}
         if self.remove_background and self.background is not None:
-            data["transparent_color"] = "#%02x%02x%02x" % self.background
+            data["transparent_color"] = hex_of(self.background)
         data["animations"] = {name: {"frames": [[c, r] for c, r in self.frames[name]], "fps": self.fps[name]}
                               for name in self.animations if self.frames[name]}
         try:
@@ -267,7 +289,7 @@ class SheetImporter(EditorParts):
         if typing and int(time.time() * 2) % 2 == 0:
             surface.fill(WHITE, (rect.x + 10 + image.get_width(), rect.y + 7, 3, rect.height - 14))
         self.hot.append(Hot(rect, self._start_typing, f"The look's name (its files: {self.FILES_AT}{self.look_id}.png "
-                                                      "and .json). Click to change it."))
+                            "and .json). Click to change it."))
         x = rect.right + 14
         for axis, label in (("w", "Frame"), ("h", "by")):
             w = self._text(surface, label, (x, y + 2), GREY)
@@ -284,17 +306,17 @@ class SheetImporter(EditorParts):
             x += 30
         label = "Remove background"
         w = self._text(surface, label, (x, y + 2), GREY)
-        help = (f"Remove the background colour (the top-left pixel, #%02x%02x%02x)." % self.background
-                if self.background else "The image's background is already see-through.")
-        self.hot.append(Hot((x, y, w, 30), None, help))
+        tip = (f"Remove the background colour (the top-left pixel, {hex_of(self.background)})."
+               if self.background else "The image's background is already see-through.")
+        self.hot.append(Hot((x, y, w, 30), None, tip))
         self._button(surface, (x + w + 6, y, 56, 30), "On" if self.remove_background else "Off",
-                     lambda: setattr(self, "remove_background", not self.remove_background), help,
+                     lambda: setattr(self, "remove_background", not self.remove_background), tip,
                      enabled=self.background is not None, active=self.remove_background)
         right = 1274
-        for text, action, help in reversed([("Cancel", self.leave, "Back without making it (Escape)."),
-                                            ("Save", self.save, self.SAVE_HELP)]):
+        for text, action, tip in reversed([("Cancel", self.leave, "Back without making it (Escape)."),
+                                           ("Save", self.save, self.SAVE_HELP)]):
             width = self._width(text) + 16
-            self._button(surface, (right - width, y - 3, width, 36), text, action, help)
+            self._button(surface, (right - width, y - 3, width, 36), text, action, tip)
             right -= width + 2
 
     def _draw_sheet(self, surface):
@@ -319,7 +341,7 @@ class SheetImporter(EditorParts):
             c, r = cell
             pygame.draw.rect(surface, WHITE, (round(ox + c * cw), round(oy + r * ch), round(cw), round(ch)), width=1)
         self.hot.append(Hot(AREA, None, f"Click the frames of {self.current} in the order they play; click one "
-                                        "again to take it out."))
+                            "again to take it out."))
 
     def _draw_panel(self, surface):
         x, y = PANEL.x, PANEL.y
@@ -336,12 +358,12 @@ class SheetImporter(EditorParts):
             y += 36
         y += 6
         w = self._text(surface, "Speed", (x, y + 2), GREY)
-        help = "Frames a second for this animation."
-        self.hot.append(Hot((x, y, w, 30), None, help))
+        tip = "Frames a second for this animation."
+        self.hot.append(Hot((x, y, w, 30), None, tip))
         bx = x + w + 12
-        self._button(surface, (bx, y + 3, 22, 24), "-", lambda: self._fps(-1), help)
+        self._button(surface, (bx, y + 3, 22, 24), "-", lambda: self._fps(-1), tip)
         self._text(surface, f"{self.fps[self.current]} fps", (bx + 70, y + 2), WHITE, center=True)
-        self._button(surface, (bx + 118, y + 3, 22, 24), "+", lambda: self._fps(1), help)
+        self._button(surface, (bx + 118, y + 3, 22, 24), "+", lambda: self._fps(1), tip)
         self._button(surface, (PANEL.right - 92, y, 84, 30), "Clear", lambda: self.frames[self.current].clear(),
                      f"Take every frame out of {self.current}.", enabled=bool(self.frames[self.current]))
         y += 44
@@ -369,7 +391,8 @@ class SheetImporter(EditorParts):
                 y += 19
             y += 6
 
-    def _label(self, name):
+    @staticmethod
+    def _label(name):
         """How another animation's frames are marked on the sheet."""
         return name[0].upper()
 

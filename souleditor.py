@@ -18,6 +18,7 @@ the settings: Parts, Drawbacks and Look.
 import colorsys
 import copy
 import time
+from typing import Any
 
 import pygame
 
@@ -57,6 +58,24 @@ class SoulEditor(FormEditor):
     TEXT_LIMIT = ba.MAX_WORDS
     LABEL_W = 130
     NOUN = "SOUL"
+    ask: Any
+    on_exit: Any
+    on_save: Any
+    on_try: Any
+    who: str
+    save_word: str
+    where: str
+    soul_id: str
+    history: Any
+    unsaved: bool
+    drafted: bool
+    kept: dict
+    scroll: dict
+    time: float
+    last_draft: float
+    drag: Any
+    soul: list
+    show: Any
 
     def __init__(self, font, small):
         self.font, self.small = font, small
@@ -182,7 +201,7 @@ class SoulEditor(FormEditor):
 
     # --- Its parts ---
 
-    def _part(self, part_id):
+    def _part(self, part_id) -> Any:
         return next((p for p in self.model["parts"] if p["part"] == part_id), None)
 
     def _toggle_part(self, part_id):
@@ -218,8 +237,8 @@ class SoulEditor(FormEditor):
     def update(self, dt, keys):
         if not self.visible:
             return
-        self.time += dt
         now = time.time()
+        self.time = self.time + dt
         if self.dirty and now - self.last_draft >= DRAFT_EVERY:
             self.last_draft = now
             self._draft()
@@ -317,7 +336,7 @@ class SoulEditor(FormEditor):
             if have:
                 self._text(surface, f"{round(ba.part_cost(have))}%", (rect.right - 4, y + 2), GAUGE, right=True)
             self.hot.append(Hot(rect, lambda: self._toggle_part(part.id), part.help))
-        return (self.ROW - 2, draw)
+        return self.ROW - 2, draw
 
     def _settings_row(self, part):
         def draw(surface, x, y):
@@ -325,12 +344,12 @@ class SoulEditor(FormEditor):
             if have is None:   # (just switched off)
                 return
 
-            def cycle(rect, key, names, value, help):
-                values = list(names)
+            def cycle(rect, key, its_names, value, tip):
+                values = list(its_names)
 
                 def step(direction):
                     self._set_part(part.id, key, values[(values.index(value) + direction) % len(values)])
-                self._cycle(surface, rect, value, names, step, help)
+                self._cycle(surface, rect, value, its_names, step, tip)
             cycle(pygame.Rect(x + 28, y, 124, 30), "step", STEPS, have["step"], "How strong it is.")
             if part.lasts:
                 more = " It works from your next turn." if part.id == "power" else ""
@@ -338,22 +357,22 @@ class SoulEditor(FormEditor):
             names = {False: "One enemy", True: "Every enemy"} if part.foe else {False: "You", True: "Everyone"}
             cycle(pygame.Rect(x + 308, y, 172, 30), "all", names, bool(have.get("all")),
                   "The enemy you pick, or every one of them." if part.foe else "Just you, or your whole side.")
-        return (self.ROW, draw)
+        return self.ROW, draw
 
     def _rows_drawbacks(self):
         rows = [self._header("Drawbacks", "each one makes it cheaper")]
         for drawback, (name, does, share) in ba.DRAWBACKS.items():
-            def draw(surface, x, y, drawback=drawback, name=name, does=does, share=share):
-                have = drawback in self.model["drawbacks"]
+            def draw(surface, x, y, its_drawback=drawback, its_name=name, its_does=does, its_share=share):
+                have = its_drawback in self.model["drawbacks"]
                 rect = pygame.Rect(x, y, PANEL.width - 16, 30)
                 box = pygame.Rect(x + 2, y + 6, 18, 18)
                 colour = YELLOW if rect.collidepoint(pygame.mouse.get_pos()) else WHITE if have else GREY
                 pygame.draw.rect(surface, colour, box, width=2)
                 if have:
                     surface.fill(YELLOW, box.inflate(-8, -8))
-                self._text(surface, name, (x + 30, y + 2), colour)
-                self._text(surface, f"{round((1 - share) * 100)}% off", (rect.right - 4, y + 2), OK if have else GREY, right=True)
-                self.hot.append(Hot(rect, lambda: self._toggle_drawback(drawback), does))
+                self._text(surface, its_name, (x + 30, y + 2), colour)
+                self._text(surface, f"{round((1 - its_share) * 100)}% off", (rect.right - 4, y + 2), OK if have else GREY, right=True)
+                self.hot.append(Hot(rect, lambda: self._toggle_drawback(its_drawback), its_does))
             rows += [(self.ROW - 4, draw), self._note(does)]
         rows.append(self._note(f"No ability costs less than {ba.FLOOR}% TP, whatever it costs you."))
         return rows
@@ -361,32 +380,32 @@ class SoulEditor(FormEditor):
     def _rows_look(self):
         rows = [self._header("Colour", self.model["soul"])]
         for i, word in enumerate(("Hue", "Colour", "Light")):
-            def draw(surface, x, y, i=i, word=word):
-                self._text(surface, word, (x, y + 2), GREY)
-                bar = self._bar_rects()[i]
+            def draw(surface, x, y, n=i, its_word=word):
+                self._text(surface, its_word, (x, y + 2), GREY)
+                bar = self._bar_rects()[n]
                 for px in range(0, bar.width, 4):   # (the bar: what each spot would give)
                     values = list(self.bars)
-                    values[i] = px / bar.width
+                    values[n] = px / bar.width
                     surface.fill(soulstates.rgb(self._hex(values)), (bar.x + px, bar.y, 4, bar.height))
-                at = bar.x + round(self.bars[i] * bar.width)
+                at = bar.x + round(self.bars[n] * bar.width)
                 surface.fill(WHITE, (at - 2, bar.y - 4, 4, bar.height + 8))
                 self.hot.append(Hot(bar.inflate(0, 14), None, "Drag to change the colour."))
             rows.append((self.ROW, draw))
         rows.append(self._header("When it's used"))
 
-        def pick(key, names, help):
-            def draw(surface, x, y):
+        def pick(key, names, tip):
+            def draw_it(surface, x, y):
                 values = list(names)
 
                 def step(direction):
                     value = values[(values.index(self.model[key]) + direction) % len(values)]
                     self._set((key,), value)
                     self.play(key)
-                self._label(surface, x, y, key.title(), help)
-                self._cycle(surface, pygame.Rect(x + self.LABEL_W, y, 230, 30), self.model[key], names, step, help)
+                self._label(surface, x, y, key.title(), tip)
+                self._cycle(surface, pygame.Rect(x + self.LABEL_W, y, 230, 30), self.model[key], names, step, tip)
                 self._button(surface, (x + self.LABEL_W + 246, y, 70, 30), "Play", lambda: self.play(key), "See or hear it.",
                              enabled=self.model[key] != "none")
-            return (self.ROW, draw)
+            return self.ROW, draw_it
         rows.append(pick("effect", ba.EFFECTS, "What it looks like, on whoever it's for."))
         rows.append(pick("sound", ba.SOUNDS, "What it sounds like."))
         rows.append(self._header("What the battle says"))
@@ -438,9 +457,9 @@ class SoulEditor(FormEditor):
                    ("Try it", self.try_it, self.on_try is not None, "Use it in a test battle. Nothing is kept."),
                    (self.save_word, self.save, True, "Keep it (Ctrl+S)."),
                    ("Back", self.leave, True, "Back (Escape).")]
-        for text, action, enabled, help in reversed(buttons):
+        for text, action, enabled, tip in reversed(buttons):
             width = self._width(text) + 16
-            self._button(surface, (right - width, y - 3, width, 36), text, action, help, enabled=enabled)
+            self._button(surface, (right - width, y - 3, width, 36), text, action, tip, enabled=enabled)
             right -= width + 2
         self._text_box(surface, pygame.Rect(8, y - 1, 300, 32), ("name",), "The ability's name. The SOUL goes by it too.",
                        limit=ba.MAX_NAME)
@@ -456,7 +475,7 @@ class SoulEditor(FormEditor):
                 if dot == "X":
                     surface.fill(colour, (left + col * cell, top + row * cell, cell, cell))
         x, y, room = CARD.x + 140, CARD.y + 14, CARD.width - 160
-        self._text(surface, fit_text(self.font, self.ability["name"], room - 130), (x, y), colour if max(colour) > 90 else WHITE,
+        self._text(surface, fit_text(self.font, self.ability["name"], room - 130), (x, y), colour if any(c > 90 for c in colour) else WHITE,
                    font=self.font)
         over = self.price > ba.TOO_MUCH
         self._text(surface, f"{self.price}% TP", (x + room, y + 2), RED if over else GAUGE, font=self.font, right=True)

@@ -85,6 +85,7 @@ Where sheets come from
 import json
 import re
 from dataclasses import dataclass, field
+from typing import Any
 
 import pygame
 
@@ -166,7 +167,7 @@ class Sheet:
         self.ready = ready or {}     # (17c fix 1) ready pose (READY_POSES) -> Animation
 
     def _anim(self, animation, form):
-        own = self.forms.get(form) if form else None
+        own: Any = self.forms.get(form) if form else None
         return (own.animations.get(animation) if own else None) or self.animations.get(animation)
 
     def has(self, animation, form=None):
@@ -182,10 +183,10 @@ class Sheet:
 
     # --- (17c) Battles and forms ---
 
-    def battle_anim(self, pose, form=None):
+    def battle_anim(self, pose, form=None) -> Any:
         """The battle pose to show: the form's, the look's, then their battle idle (None: none).
         (17c fix 1) "fight_ready" and such: the form's ready pose, the look's, then idle."""
-        own = self.forms.get(form) if form else None
+        own: Any = self.forms.get(form) if form else None
         if isinstance(pose, str) and pose.endswith(READY):
             action = pose[:-len(READY)]
             anim = (own.ready.get(action) if own else None) or self.ready.get(action)
@@ -213,7 +214,7 @@ class Sheet:
 
     def battle_names(self, form=None):
         """The battle poses the look has (with the form's), ready ones as "fight_ready"."""
-        own = self.forms.get(form) if form else None
+        own: Any = self.forms.get(form) if form else None
         names = set(self.battle) | (set(own.battle) if own else set())
         ready = set(self.ready) | (set(own.ready) if own else set())
         return names | {action + READY for action in ready}
@@ -303,6 +304,7 @@ def list_looks():
     for folder in (USER_SPRITES_DIR, SPRITES_DIR):
         if not folder.is_dir():
             continue
+        path: Any
         for path in sorted(folder.glob("*.json"))[:500]:
             if not _ID.fullmatch(path.stem) or path.stem in looks:
                 continue
@@ -340,6 +342,16 @@ def load_look(name):
 
 
 class _Reader:
+    image: pygame.Surface
+    key: Any
+    scale: float
+    grid: Any
+    offset: Any
+    origin: Any
+    numbered: list
+    cut: dict
+    directional: bool
+
     def __init__(self, json_path):
         self.path = json_path
         self.where = json_path.name
@@ -692,4 +704,3 @@ class SpritePreview(Widget):
         image = pygame.transform.scale(frame.image, (w * zoom, h * zoom))
         feet = (self.rect.centerx, self.rect.bottom - 10)
         surface.blit(image, (feet[0] - frame.origin[0] * zoom, feet[1] - frame.origin[1] * zoom))
-

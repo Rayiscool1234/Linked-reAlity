@@ -17,6 +17,7 @@ Saving: `save_wanted` turns True when a room is entered or a script says
 Overworld(..., start=progress) carries on from a save instead of the start room.
 """
 import math
+from typing import Any
 
 import pygame
 
@@ -36,7 +37,7 @@ WALK_SPEED = 90          # room pixels per second
 RUN_SPEED = 150
 MAX_STEP = 1 / 20        # longest frame time used for movement, so a hitch can't skip walls
 FADE_TIME = 0.25         # seconds to fade out, and again to fade in, when changing rooms (the
-                         # game's "fade" transition; 19b: a world can pick another, transitions.py)
+# game's "fade" transition; 19b: a world can pick another, transitions.py)
 FRAME_TIME = 0.15        # seconds per walking frame (running is 1.5x faster)
 
 LEFT_KEYS = (pygame.K_LEFT, pygame.K_a)
@@ -86,7 +87,7 @@ class Player:
         x = self.x if x is None else x
         y = self.y if y is None else y
         w, h = self.sprite.hitbox
-        return (x - w / 2, y - h, x + w / 2, y)
+        return x - w / 2, y - h, x + w / 2, y
 
     def frame(self):
         """The sprites.Frame to draw now (an image and the point that stands on the ground)."""
@@ -159,7 +160,8 @@ class RemotePlayer:
         self.apply(data)
         self.draw_x, self.draw_y = self.x, self.y
 
-    def apply(self, data):
+    def apply(self, data: Any):
+        key: Any
         for key in ("x", "y"):
             value = data.get(key)
             if isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value):
@@ -233,7 +235,7 @@ class Overworld:
         self.state = state if state is not None else world.new_state()
         self.runner = None        # the ScriptRunner running now, if any
         self.queue = []           # scripts waiting to run (e.g. a room's on_enter)
-        self.after_warp = None    # a script waiting for its warp's transition to finish
+        self.after_warp: Any = None    # a script waiting for its warp's transition to finish
         self.trigger_lock = set()
         self.save_wanted = False  # a good moment to save has come (see main.py)
         if textbox is not None:
@@ -251,7 +253,7 @@ class Overworld:
         self.talking_to = None    # the Actor turned to face the player, if any
         self.talked = None        # (19b) the Actor whose script is running (an enemy you walked into)
         self.hidden = set()       # (19b) not drawn while a battle's transition shows them: "player",
-                                  # id(obj) for the room's characters, ("other", id) for other players
+        # id(obj) for the room's characters, ("other", id) for other players
         self.others = {}          # other players in this room (online), by their id
         self.on_battle = None     # on_battle(args, done): starts a script's battle (main.py)
         self.on_shop = None       # (16d) on_shop(args, done): opens a script's shop (main.py)
@@ -267,10 +269,10 @@ class Overworld:
         self.on_player = None     # on_player(other): Z on another player who isn't (a challenge)
         self.name_font = name_font
         self.jumped = False       # a script moved the player at once (online: not a cheat)
-        self.room = None
-        self.camera = (0, 0)
+        self.room: Any = None
+        self.camera: Any = (0, 0)
         self.transition = None    # (19b) a transitions.Run: changing rooms, or walking into the world
-        self.pending = None       # the warp waiting for its transition's swap
+        self.pending: Any = None       # the warp waiting for its transition's swap
         self.warp_lock = set()    # warps the player is standing in and must leave first
         self.side = None          # (19g.1) the world you're in, by the rooms' marks: "light", "dark" or None
         self.arrived = None       # (16c.5) the spawn point the player came into this room by
@@ -288,7 +290,7 @@ class Overworld:
         self.shake_fx = None      # (19e) (strength, start, seconds)
         self.last_flash = -10.0
         self.on_npc_move = None   # (19e) online: on_npc_move(name, path, seconds, run, curve, facing)
-        if start is None or not self._resume(start):
+        if start is None or not self.resume(start):
             self.enter(world.info.start_room, world.info.start_spawn)
         self._play(world.transition("join"), from_swap=True)   # (19b: coming in from black, as it starts)
 
@@ -300,10 +302,10 @@ class Overworld:
         spawn = room.spawns.get(spawn_name)
         if spawn is None:
             raise WorldError(f"room '{room_id}' has no spawn named '{spawn_name}'")
-        self._arrive(room, spawn.x, spawn.y, spawn.facing)
+        self.arrive(room, spawn.x, spawn.y, spawn.facing)
         self.arrived = spawn_name
 
-    def _resume(self, start):
+    def resume(self, start):
         """Carry on from a saved spot. False if it can't be used (the room or the spot
         is gone, e.g. the world was updated); the reason is reported."""
         try:
@@ -318,7 +320,7 @@ class Overworld:
             self.report("Your saved spot is blocked now, so you're back at the start "
                         "(with everything you had)")
             return False
-        self._arrive(room, start.x, start.y, start.facing)
+        self.arrive(room, start.x, start.y, start.facing)
         self.arrived = None
         return True
 
@@ -327,7 +329,7 @@ class Overworld:
         p = self.player
         return self.room.id, round(p.x, 2), round(p.y, 2), p.facing
 
-    def _arrive(self, room, x, y, facing):
+    def arrive(self, room, x, y, facing):
         self._put_back_moved()   # (19e) characters walked about in the room you're leaving go home
         self.movers = []
         self.cam = None
@@ -493,7 +495,7 @@ class Overworld:
             self.talking_to.facing = self.talking_to.home   # back to what it was doing
             self.talking_to = None
 
-    def facing_object(self):
+    def facing_object(self) -> Any:
         """The talkable object right in front of the player, or None."""
         left, top, right, bottom = self.player.box()
         reach = {"down": (left, bottom, right, bottom + REACH),
@@ -512,7 +514,7 @@ class Overworld:
                     best, best_distance = obj, distance
         return best
 
-    def facing_player(self):
+    def facing_player(self) -> Any:
         """Another player right in front of you, or None."""
         left, top, right, bottom = self.player.box()
         reach = {"down": (left, bottom, right, bottom + REACH),
@@ -536,7 +538,7 @@ class Overworld:
         if obj.properties.get("chest") == "closed":   # (19d fix 1) sparkles as it opens
             left, top, right, _bottom = _object_box(obj)
             self.burst("sparkles", (left + right) / 2, top + 4, "over")
-        actor = self.actors.get(id(obj))
+        actor: Any = self.actors.get(id(obj))
         if actor is not None and actor.turns:
             actor.facing = OPPOSITE[self.player.facing]   # look at the player
             self.talking_to = actor
@@ -746,7 +748,7 @@ class Overworld:
         self.trigger_lock = {id(t) for t in self._touching_triggers()}
         self._update_camera()
 
-    def _actor(self, name):
+    def _actor(self, name) -> Any:
         for actor in self.actors.values():
             if actor.obj.name == name and self.present(actor.obj):
                 return actor
@@ -826,7 +828,7 @@ class Overworld:
             return
         self.bursts.append([effect, x, y, getattr(self, "clock", 0.0), layer])
 
-    def hint_target(self):
+    def hint_target(self) -> Any:
         """What the bobbing Z is over: something you can press Z on (a person, a sign, a chest,
         a shopkeeper) that you're close to, unless it hides its Z ("hint": false, for secrets).
         The one in front of you first, else the nearest close one. None while something
@@ -863,8 +865,9 @@ class Overworld:
         if obj is None:
             return
         cam_x, cam_y = self.camera
+        top: Any
         left, top, right, bottom = _object_box(obj, point_size=0)
-        actor = self.actors.get(id(obj))
+        actor: Any = self.actors.get(id(obj))
         if actor is not None:   # over the top of its picture, not its feet
             top = min(top, bottom - actor.frame().origin[1])
         bob = round(3 * math.sin(getattr(self, "clock", 0.0) * 5)) if ui.ANIMATIONS else 0
@@ -928,9 +931,9 @@ class Overworld:
         old_l, old_t, old_r, old_b = x - hw, y - hh, x + hw, y
         swept = room.blocked(min(old_l, nx - hw), min(old_t, ny - hh),
                              max(old_r, nx + hw), max(old_b, ny), self.present)
-        for l, t, r, b in swept:
-            if dx > 0 and l >= old_r:
-                nx = min(nx, l - hw)
+        for line, t, r, b in swept:
+            if dx > 0 and line >= old_r:
+                nx = min(nx, line - hw)
             elif dx < 0 and r <= old_l:
                 nx = max(nx, r + hw)
             elif dy > 0 and t >= old_b:
@@ -1022,13 +1025,13 @@ class Overworld:
         """Whether a script is moving someone or the camera, so you can't walk."""
         return self.cam is not None or any(m.local for m in self.movers)
 
-    def _who(self, name):
+    def _who(self, name) -> Any:
         """"player" (or nothing) for you, else the Actor of that name here, else None (said why)."""
         if name in (None, "player"):
             return "player"
         return self._actor(name)
 
-    def _spot_of(self, who):
+    def _spot_of(self, who: Any):
         """Where someone's feet are: (x, y) in the room."""
         if who == "player":
             return self.player.x, self.player.y
@@ -1067,7 +1070,7 @@ class Overworld:
                     rect.x, rect.y = round(obj.x), round(obj.y)
         self.moved = {}
 
-    def _named(self, name):
+    def _named(self, name) -> Any:
         """The character of that name here (one that's there now first), or None, quietly."""
         named = [a for a in self.actors.values() if a.obj.name == name]
         return next((a for a in named if self.present(a.obj)), named[0] if named else None)
@@ -1075,10 +1078,12 @@ class Overworld:
     def place_npcs(self, spots):
         """Characters straight to where they are (online: where others' scripts left them).
         spots: {name: (x, y, facing)}."""
+        spot: Any
         for name, spot in spots.items():
             actor = self._named(name)
             if actor is not None and isinstance(spot, (list, tuple)) and len(spot) >= 2:
-                self._put(actor, float(spot[0]), float(spot[1]), spot[2] if len(spot) > 2 else None)
+                x, y, *facing = spot
+                self._put(actor, float(x), float(y), facing[0] if facing else None)
 
     def do_move(self, args, done=None):
         """A script walks someone: to a spot, by an amount, or along spots."""
@@ -1113,6 +1118,7 @@ class Overworld:
 
     def _walk_movers(self, dt):
         busy = set()
+        mover: Any
         for mover in list(self.movers):
             key = "player" if mover.who == "player" else id(mover.who)
             if key in busy:
@@ -1281,7 +1287,7 @@ class Overworld:
                 self.audio.stop_music()
             elif music is not None:
                 self.audio.play_music(music)
-        if self._stuck(self.player.x, self.player.y):
+        if self.is_stuck(self.player.x, self.player.y):
             moved = self.unstick()
             message = ("Something was placed where you stood, so you were moved out of the way."
                        if moved else None)
@@ -1290,7 +1296,7 @@ class Overworld:
             return message
         return None
 
-    def _stuck(self, x, y):
+    def is_stuck(self, x, y):
         left, top, right, bottom = self.player.box(x, y)
         room = self.room
         if left < 0 or top < 0 or right > room.width or bottom > room.height:
@@ -1303,13 +1309,14 @@ class Overworld:
         p, room = self.player, self.room
         step = max(4, room.tile_w // 2)
         for ring in range(1, 13):
-            spots = []
+            spots: list = []
             for dx in range(-ring, ring + 1):
                 for dy in range(-ring, ring + 1):
                     if max(abs(dx), abs(dy)) == ring:
                         spots.append((abs(dx) + abs(dy), p.x + dx * step, p.y + dy * step))
-            for _d, x, y in sorted(spots):
-                if not self._stuck(x, y):
+            spots.sort()
+            for _d, x, y in spots:
+                if not self.is_stuck(x, y):
                     p.x, p.y = float(x), float(y)
                     self.jumped = True
                     self._update_camera()
@@ -1320,7 +1327,7 @@ class Overworld:
         """(/unstuck) Back to the spawn point you came into this room by (else its first).
         Never the nearest free spot, so it can't take you past a wall or a locked door."""
         spawns = self.room.spawns
-        spawn = spawns.get(self.arrived) if self.arrived else None
+        spawn: Any = spawns.get(self.arrived) if self.arrived else None
         spawn = spawn or (next(iter(spawns.values())) if spawns else None)
         if spawn is None:
             return False
@@ -1387,7 +1394,7 @@ class Overworld:
             if not self.present(obj) or id(obj) in hidden:
                 continue
             left, top, right, bottom = _object_box(obj, point_size=0)
-            actor = self.actors.get(id(obj))
+            actor: Any = self.actors.get(id(obj))
             if actor is not None:
                 layer = obj.properties.get("layer")   # (16c: a decoration under or over everyone)
                 order = -10 ** 9 if layer == "under" else 10 ** 9 if layer == "over" else round(bottom)
@@ -1475,9 +1482,8 @@ class Overworld:
 
     def other_spot(self, player_id):
         """Another player's feet on screen, or None if they aren't in this room."""
-        other = self.others.get(player_id)
+        other: Any = self.others.get(player_id)
         return self.on_screen(round(other.draw_x), round(other.draw_y)) if other is not None else None
-
 
     def heads(self, you=None):
         """Where each player's head is on screen, for chat bubbles: {id: (x, y)}, with
@@ -1537,7 +1543,7 @@ class Overworld:
         self.others.pop(player_id, None)
 
     def move_other(self, data):
-        other = self.others.get(data.get("id"))
+        other: Any = self.others.get(data.get("id"))
         if other is not None:
             other.apply(data)
 
@@ -1545,6 +1551,9 @@ class Overworld:
 class Mover:
     """(19e) Someone walking along spots for a script: "player" or an Actor. Its path starts
     where they stand when it begins (after anyone walking them already has finished)."""
+    lengths: list
+    total: float
+    seconds: float
 
     def __init__(self, who, path, seconds, run, curve, facing, done, local):
         self.who, self.path = who, [tuple(spot) for spot in path]
@@ -1592,8 +1601,8 @@ def _object_box(obj, point_size=16):
     """An object's area (left, top, right, bottom); a point becomes a small square."""
     if obj.width <= 0 or obj.height <= 0:
         half = point_size / 2
-        return (obj.x - half, obj.y - half, obj.x + half, obj.y + half)
-    return (obj.x, obj.y, obj.x + obj.width, obj.y + obj.height)
+        return obj.x - half, obj.y - half, obj.x + half, obj.y + half
+    return obj.x, obj.y, obj.x + obj.width, obj.y + obj.height
 
 
 def _axis(target, view, room):

@@ -20,6 +20,7 @@ enemy editor for an enemy's look, and the battle editor for allies.
 import filecmp
 import shutil
 import time
+from typing import Any
 
 import pygame
 
@@ -97,6 +98,12 @@ def bring_into_world(root, look):
 
 class SpriteLibrary(EditorParts):
     flash_area = pygame.Rect(0, 50, 1280, 300)
+    root: Any
+    on_pick: Any
+    ask: Any
+    pick_png: Any
+    read_only: bool
+    share: Any
 
     def __init__(self, font, small):
         self.font, self.small = font, small
@@ -261,14 +268,14 @@ class SpriteLibrary(EditorParts):
                     and GRID.top - 2 <= h.rect.centery <= GRID.bottom + 2]
         self._text(surface, "Pick a look", (12, 10), WHITE, font=self.font)
         right = 1274
-        for text, action, help, enabled in reversed([
+        for text, action, tip, enabled in reversed([
                 ("Import a sheet...", self.import_sheet, "Make a new look for this world from a PNG: set the frame "
                  "size, then click the frames of each animation. (You can also drag a PNG onto the window.)",
                  not self.read_only),
                 ("Use it", self.use, "Use the look you picked (Enter, or double-click it).", self.picked is not None),
                 ("Cancel", self.cancel, "Back without changing the look (Escape).", True)]):
             width = self._width(text) + 18
-            self._button(surface, (right - width, 6, width, 36), text, action, help, enabled=enabled)
+            self._button(surface, (right - width, 6, width, 36), text, action, tip, enabled=enabled)
             right -= width + 4
         pygame.draw.line(surface, DARK, (0, TOP.bottom), (1279, TOP.bottom))
         x = 20
@@ -320,6 +327,6 @@ class SpriteLibrary(EditorParts):
                    center=True)
         if shadowed:
             self._text(surface, "(the world's is used)", (rect.centerx, rect.bottom - 22), GREY, font=self.tiny, center=True)
-        self.hot.append(Hot(rect, lambda l=look: self._click_look(l),
+        self.hot.append(Hot(rect, lambda line=look: self._click_look(line),
                             f"{look.name}" + ("" if look.sheet is not None else f": {look.problem}")
                             + (f" (This world has its own {look.name}, so that's the one it shows.)" if shadowed else "")))

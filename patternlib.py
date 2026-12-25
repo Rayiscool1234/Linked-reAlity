@@ -28,6 +28,7 @@ import time
 import zipfile
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
+from typing import Any
 
 import importer
 from bullets import CENTER, HIT_SCALE, MAX_BULLETS, SOUL_RADIUS, STEP, Wave
@@ -73,8 +74,8 @@ class Place:
     key: str                  # "yours", or "world:<id>"
     name: str                 # "Yours", or the world's name
     folder: Path              # the .json files
-    images: Path = None       # the world's bullets/ folder (None: yours, which use circles)
-    world_root: Path = None
+    images: Any = None       # the world's bullets/ folder (None: yours, which use circles)
+    world_root: Path | None = None
     read_only: bool = False   # a built-in world
 
     @property
@@ -88,7 +89,7 @@ class Entry:
     id: str
     name: str
     path: Path
-    data: dict = None         # its JSON, or None if it couldn't be read
+    data: dict | None = None         # its JSON, or None if it couldn't be read
     problem: str = ""         # why it can't be used, or what's wrong with it
     usable: bool = True
     changed: float = 0.0
@@ -123,7 +124,8 @@ def find_place(key):
 
 def game_patterns():
     """{id: data} of the game's own patterns (for "Start from" and the name rules)."""
-    out = {}
+    out: dict = {}
+    path: Path
     for path in sorted(GAME_PATTERNS_DIR.glob("*.json")):
         try:
             out[path.stem] = json.loads(path.read_text(encoding="utf-8"))
@@ -144,6 +146,7 @@ def list_patterns(place):
     if not folder.is_dir():
         return []
     entries = []
+    path: Path
     for path in sorted(folder.glob("*.json"))[:MAX_PATTERNS]:
         if not _ID.fullmatch(path.stem):
             continue
@@ -210,10 +213,11 @@ def free_name(name, place):
 
 # --- Writing ---
 
-def clean(data, images=True):
+def clean(data: Any, images=True) -> Any:
     """The JSON to save: the format version first, settings in order, defaults left out."""
-    out = {"version": 2 if needs_format_2(data) else 1,   # (19a: an older game can still play the rest)
-           "name": str(data.get("name", "")).strip()[:MAX_NAME] or "Pattern"}
+    out: dict = {"version": 2 if needs_format_2(data) else 1,   # (19a: an older game can still play the rest)
+                 "name": str(data.get("name", "")).strip()[:MAX_NAME] or "Pattern"}
+    key: Any
     for key in ("duration", "box"):
         if key in data:
             out[key] = _tidy(data[key])
@@ -358,7 +362,7 @@ def delete(place, entry):
 
 def users(place, pattern_id):
     """Who uses a pattern, in words: characters (your own patterns) or the world's enemies."""
-    out = []
+    out: list = []
     if not place.is_world:
         characters, _problems = list_characters()
         for character in characters:
@@ -367,6 +371,7 @@ def users(place, pattern_id):
                 out.append(f"{character.name} uses this as an attack" +
                            ("." if left else f"; without it, {character.name} goes back to the default attacks."))
         return out
+    path: Path
     for path in sorted((place.world_root / "enemies").glob("*.json")):
         try:
             data = json.loads(path.read_text(encoding="utf-8"))
@@ -377,7 +382,7 @@ def users(place, pattern_id):
             continue
         names = [a if isinstance(a, str) else a.get("pattern") if isinstance(a, dict) else None for a in attacks]
         if pattern_id in names:
-            who = data.get("name") if isinstance(data.get("name"), str) else path.stem.replace("_", " ").title()
+            who: Any = data.get("name") if isinstance(data.get("name"), str) else path.stem.replace("_", " ").title()
             out.append(f"The {who.lower() if who.istitle() else who} attacks with this (enemies/{path.name}).")
     return out
 
@@ -418,7 +423,7 @@ class PendingPattern:
     id: str
     data: dict
     images: dict = field(default_factory=dict)   # name -> PNG bytes (for a world)
-    existing: Entry = None                       # one of yours with the same id
+    existing: Entry | None = None                       # one of yours with the same id
     notes: list = field(default_factory=list)
 
     @property
@@ -428,13 +433,13 @@ class PendingPattern:
     def commit(self, keep_both=False):
         """Save it: replacing the one with the same name, or (keep_both) under a free name.
         Returns its id."""
-        data = copy.deepcopy(self.data)
+        data: Any = copy.deepcopy(self.data)
         pattern_id = self.id
         if keep_both or (self.existing is None and check_name(self.name, self.place)[1]):
             data["name"] = free_name(self.name, self.place)
             pattern_id = check_name(data["name"], self.place)[0]
         if self.images:
-            folder = self.place.images
+            folder: Any = self.place.images
             folder.mkdir(parents=True, exist_ok=True)
             replacing = self.existing is not None and not keep_both
             renamed = {}
@@ -481,7 +486,7 @@ def prepare_pattern_import(source, place):
     version = data.get("version", 1)
     if type(version) is int and version > FORMAT_VERSION:
         raise PatternImportError(f"{NEWER_VERSION}.")
-    notes = []
+    notes: list = []
     if not place.is_world and _uses_images(data):
         for spawner in data["spawners"]:
             if isinstance(spawner, dict):
@@ -491,7 +496,7 @@ def prepare_pattern_import(source, place):
     elif place.is_world:
         wanted = {s.get("image") for s in data["spawners"] if isinstance(s, dict) and s.get("image")}
         images = {name: blob for name, blob in images.items() if name in wanted}
-        missing = [n for n in wanted if n not in images and not (place.images / f"{n}.png").is_file()]
+        missing: Any = [n for n in wanted if n not in images and not (place.images / f"{n}.png").is_file()]
         for spawner in data["spawners"]:
             if isinstance(spawner, dict) and spawner.get("image") in missing:
                 spawner.pop("image")
@@ -513,7 +518,7 @@ def prepare_pattern_import(source, place):
     notes += [p.replace("it: ", "", 1) for p in problems[:3]]
     data["name"] = data["name"].strip()[:MAX_NAME]
     pattern_id, error, note = check_name(data["name"], place)
-    existing = None
+    existing: Any = None
     if error:
         existing = next((e for e in list_patterns(place) if e.id == slug(data["name"])), None)
         pattern_id = slug(data["name"])
@@ -623,7 +628,7 @@ def load_draft(place, pattern_id):
         data, when = draft["pattern"], float(draft["saved"])
     except (OSError, ValueError, KeyError, TypeError):
         return None
-    saved = place.folder / f"{pattern_id}.json" if pattern_id else None
+    saved: Any = place.folder / f"{pattern_id}.json" if pattern_id else None
     if not isinstance(data, dict) or (saved is not None and saved.is_file() and saved.stat().st_mtime >= when):
         return None
     return data, when
@@ -660,7 +665,6 @@ def analyse(data, place=None, seed=1):
     for i, s in enumerate(pattern.spawners):
         report.warnings += [(i, text) for text in spawner_warnings(s, pattern)]
     wave = Wave([(pattern, 1.0, None)], seed=seed, center=CENTER)
-    left, top, width, height = wave.box
     full_at = None
     next_look = 0.25
     while not wave.done:
@@ -678,7 +682,7 @@ def analyse(data, place=None, seed=1):
         report.warnings.append((None, f"It reaches the {MAX_BULLETS}-bullet limit: any more are left out."))
     elif report.peak >= CROWDED:
         report.warnings.append((None, f"Up to {report.peak} bullets at once: close to the {MAX_BULLETS} limit "
-                                      "(any more are left out)."))
+                                "(any more are left out)."))
     return report
 
 
@@ -695,7 +699,7 @@ def spawner_warnings(s, pattern):
         out.append("A full ring with no way through: give it a gap.")
     if (not passable and s.origin in ("top", "bottom", "left", "right", "edges") and s.line and s.count > 1
             and not s.gap):
-        span = pattern.box[0] if s.origin in ("top", "bottom") else pattern.box[1]
+        span: Any = pattern.box[0] if s.origin in ("top", "bottom") else pattern.box[1]
         if s.origin == "edges":
             span = min(pattern.box)
         if span / s.count - 2 * size * HIT_SCALE < 2 * SOUL_RADIUS + 4:

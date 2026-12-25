@@ -22,6 +22,7 @@ talk) and Lines (what the shopkeeper says).
 import copy
 import time
 from types import SimpleNamespace
+from typing import Any
 
 import pygame
 
@@ -54,7 +55,7 @@ DRAFT_EVERY = 60.0
 NUMBERS = {
     "price": ("Price", 1, lib.MAX_PRICE, 1, True, "worth", "What one costs (worth: the item's worth)."),
     "stock": ("Stock", 1, lib.MAX_STOCK, 1, True, "any", "How many each character can buy (any: as many as they "
-                                                        "like)."),
+              "like)."),
     "buy_price": ("Price", 1, lib.MAX_PRICE, 1, True, "half", "What it gives for one (half: half the item's worth)."),
     "money": ("Money", 0, lib.MAX_PRICE, 50, True, None, "The money you have when you try it."),
     "count": ("How many", 1, 99, 1, True, None, "How many of the item."),
@@ -68,8 +69,8 @@ BUYS_NAMES = {"nothing": "Nothing", "everything": "Anything (not key items)", "o
 
 class _Files:
     check_name, save, save_draft, drop_draft, clean = (staticmethod(lib.check_name), staticmethod(lib.save_shop),
-                                                      staticmethod(lib.save_draft), staticmethod(lib.drop_draft),
-                                                      staticmethod(lib.clean))
+                                                       staticmethod(lib.save_draft), staticmethod(lib.drop_draft),
+                                                       staticmethod(lib.clean))
 
 
 FILES = _Files()
@@ -82,7 +83,7 @@ class _ServerFiles:
         self.editor, self.server = editor, server
         self.clean = lib.clean
 
-    def check_name(self, name, place, editing=None):
+    def check_name(self, name, _place, editing=None):
         name = " ".join(name.split())
         if not name:
             return None, "Give the shop a name."
@@ -93,7 +94,7 @@ class _ServerFiles:
             return None, f"The server already has a shop called {self.server.shops[shop_id]['name']}. Pick another name."
         return shop_id, ""
 
-    def save(self, place, shop_id, data, old_id=None):
+    def save(self, _place, shop_id, data, **_old):
         self.server.save(shop_id, lib.clean(data))
 
     def save_draft(self, *_args):
@@ -113,9 +114,21 @@ class ShopEditor(FormEditor):
     only = None
     room_id = None
     # (the talk pages are made with the room editor's rows)
-    _page_rows = RoomEditor._page_rows
-    _move_page = RoomEditor._move_page
-    _effect_row = RoomEditor._effect_row
+    page_rows: Any = RoomEditor.page_rows
+    move_page: Any = RoomEditor.move_page
+    effect_row: Any = RoomEditor.effect_row
+    ask: Any
+    on_exit: Any
+    on_try: Any
+    server_files: Any
+    parties: list
+    party: str
+    money: int
+    history: Any
+    scroll: dict
+    time: float
+    last_draft: float
+    world: Any
 
     def __init__(self, font, small, panel):
         self.font, self.small = font, small
@@ -132,9 +145,9 @@ class ShopEditor(FormEditor):
     @property
     def dirty(self):
         """(A built-in world's is only looked at: leaving never asks about saving it.)"""
-        return not self.place.read_only and FormEditor.dirty.fget(self)
+        return not self.place.read_only and super().dirty
 
-    def _files(self):
+    def _files(self) -> Any:
         return self.server_files if self.server is not None else FILES
 
     # --- Opening and closing ---
@@ -235,19 +248,19 @@ class ShopEditor(FormEditor):
         screen.open(view)
         tab = TABS[self.tab]
         if tab == "Sells" and self.shop.get("sells"):
-            screen._enter("buy")
+            screen.enter_mode("buy")
         elif tab == "Talk" and view.topics():
-            screen._enter("talk")
+            screen.enter_mode("talk")
         elif tab == "Lines" and self.shown is not None and self.shown[0] in lib.LINES:
             key, text = self.shown
             if key in ("greeting", "menu", "bye"):
-                screen._say(text or " ")
+                screen.say_text(text or " ")
             else:
                 screen.mode = "buy" if key in ("buy", "thanks", "poor", "sold_out") else \
                     "talk" if key == "talk" else "sell_kind"
-                screen._enter(screen.mode, text or " ")
+                screen.enter_mode(screen.mode, text or " ")
                 if key in ("thanks", "poor", "sold_out", "sold", "refuse"):
-                    screen._tell(text or " ")
+                    screen.tell_text(text or " ")
         if screen.box.active:
             screen.box.finish_page()
 
@@ -272,9 +285,9 @@ class ShopEditor(FormEditor):
             return
         if not self.visible:
             return
-        self.time += dt
-        self.preview.time += dt
         now = time.time()
+        self.time = self.time + dt
+        self.preview.time = self.preview.time + dt
         if self.server is None and self.dirty and now - self.last_draft >= DRAFT_EVERY:
             self.last_draft = now
             lib.save_draft(self.place, self.item_id, self.model)
@@ -345,9 +358,9 @@ class ShopEditor(FormEditor):
                     "Send it to the server: shopkeepers using it change at once (Ctrl+S)."),
                    ("Back", self.leave, True, "Back (Escape).")]
         right = 1274
-        for text, action, enabled, help in reversed(buttons):
+        for text, action, enabled, tip in reversed(buttons):
             width = self._width(text) + 16
-            self._button(surface, (right - width, y - 3, width, 36), text, action, help, enabled=enabled)
+            self._button(surface, (right - width, y - 3, width, 36), text, action, tip, enabled=enabled)
             right -= width + 2
         self._text_box(surface, pygame.Rect(8, y - 1, 300, 32), ("name",),
                        "The shop's name, for you and the shop list; its file name comes from it.", limit=lib.MAX_NAME)
@@ -375,11 +388,11 @@ class ShopEditor(FormEditor):
     def _draw_strip(self, surface):
         y = STRIP_Y
         w = self._text(surface, "Try as", (14, y + 2), GREY)
-        help = "Who you are when you try it: a new character, or one of yours (a copy: nothing is kept)."
-        self.hot.append(Hot((14, y, w, 30), None, help))
+        tip = "Who you are when you try it: a new character, or one of yours (a copy: nothing is kept)."
+        self.hot.append(Hot((14, y, w, 30), None, tip))
         keys = [k for k, _l in self.parties]
         self._cycle(surface, pygame.Rect(14 + w + 10, y, 260, 30), self.party, dict(self.parties),
-                    lambda d: setattr(self, "party", keys[(keys.index(self.party) + d) % len(keys)]), help)
+                    lambda d: setattr(self, "party", keys[(keys.index(self.party) + d) % len(keys)]), tip)
         x = 14 + w + 10 + 270
         w = self._text(surface, "Money", (x, y + 2), GREY)
         self.hot.append(Hot((x, y, w, 30), None, NUMBERS["money"][6]))
@@ -429,10 +442,10 @@ class ShopEditor(FormEditor):
         rows = [self._header("The shopkeeper")]
 
         def look(surface, x, y):
-            help = "How the shopkeeper looks on the shop screen (drawn large, idle)."
-            self._label(surface, x, y, "Look", help)
+            tip = "How the shopkeeper looks on the shop screen (drawn large, idle)."
+            self._label(surface, x, y, "Look", tip)
             looks = [("player", "player (the game's)")] + [(s, s) for s in self.offer.sprites if s != "player"]
-            self._choice(surface, pygame.Rect(x + LABEL_W, y, PANEL.width - LABEL_W - 146, 30), ("look",), looks, help,
+            self._choice(surface, pygame.Rect(x + LABEL_W, y, PANEL.width - LABEL_W - 146, 30), ("look",), looks, tip,
                          default="player")
             self._button(surface, (PANEL.right - 132, y, 126, 30), "Library...", self._open_library,
                          "Pick their look with moving previews: the world's, the game's, or one of yours (copied "
@@ -446,7 +459,7 @@ class ShopEditor(FormEditor):
                                             "Add a PNG to the world's backgrounds/ and use it here (or drag a PNG onto "
                                             "the window).", not self.place.read_only)]))
         music = [(None, "The room's goes on"), ("", "Silence")] + [(n, n + ("" if w else " (game)"))
-                                                                     for n, w in self.offer.music]
+                                                                   for n, w in self.offer.music]
         rows.append(self._choice_row("Music", ("music",), music, "What plays in the shop. The room's goes on: no change."))
         voices = [(None, "The default voice"), ("", "Silent")] + [(v, v) for v in self.offer.voices]
         rows.append(self._choice_row("Voice", ("voice",), voices, "The voice the shopkeeper's letters make (voices/)."))
@@ -497,30 +510,30 @@ class ShopEditor(FormEditor):
         lines = self.model["sells"]
         items = self.offer.items
         for i in range(len(lines)):
-            def item_row(surface, x, y, i=i):
+            def item_row(surface, x, y, n=i):
                 names = dict(items)
-                current = lines[i].get("item")
+                current = lines[n].get("item")
                 options = items + ([(current, f"{current} (missing)")] if current and current not in names else [])
-                self._choice(surface, pygame.Rect(x, y, PANEL.width - 56, 30), ("sells", i, "item"), options,
-                              "Which item.")
-                self._button(surface, (PANEL.right - 36, y, 30, 30), "x", lambda: self._remove(("sells",), i),
+                self._choice(surface, pygame.Rect(x, y, PANEL.width - 56, 30), ("sells", n, "item"), options,
+                             "Which item.")
+                self._button(surface, (PANEL.right - 36, y, 30, 30), "x", lambda: self._remove(("sells",), n),
                              "Stop selling it.")
 
-            def numbers_row(surface, x, y, i=i):
+            def numbers_row(surface, x, y, n=i):
                 self._text(surface, "Price", (x + 24, y + 4), GREY, font=self.tiny)
-                self._number(surface, x + 70, y, ("sells", i, "price"), "price", width=90)
+                self._number(surface, x + 70, y, ("sells", n, "price"), "price", width=90)
                 self._text(surface, "Stock", (x + 258, y + 4), GREY, font=self.tiny)
-                self._number(surface, x + 322, y, ("sells", i, "stock"), "stock", width=70)
+                self._number(surface, x + 322, y, ("sells", n, "stock"), "stock", width=70)
             rows.append((ROW, item_row))
             rows.append((ROW + 4, numbers_row))
-        unused = [i for i, _n in items if i not in {l.get("item") for l in lines}]
+        unused = [i for i, _n in items if i not in {line.get("item") for line in lines}]
         rows.append(self._buttons_row([("Add something to sell", lambda: self._add(("sells",), {"item": unused[0]},
                                                                                    lib.MAX_LINES),
                                         f"Another item ({lib.MAX_LINES} at most).",
                                         bool(unused) and len(lines) < lib.MAX_LINES)]))
         if not items:
             rows.append(self._note("This world has no items yet: make some in Create > Items.", WARN))
-        if any(l.get("stock") for l in lines):
+        if any(line.get("stock") for line in lines):
             rows.append(self._choice_row("Refills", ("refill",), list(REFILL_NAMES.items()),
                                          "When a character has bought all of something, it's back: never, or after "
                                          "some minutes."))
@@ -529,10 +542,10 @@ class ShopEditor(FormEditor):
         return rows
 
     def _rows_buys(self):
-        rows = [self._header("Buys")]
-        rows.append(self._choice_row("Buys", ("buys",), list(BUYS_NAMES.items()),
-                                     "What it buys from players: nothing, anything but key items, or only the items "
-                                     "below.", default="everything"))
+        rows = [self._header("Buys"),
+                self._choice_row("Buys", ("buys",), list(BUYS_NAMES.items()),
+                                 "What it buys from players: nothing, anything but key items, or only the items "
+                                 "below.", default="everything")]
         mode = self.model.get("buys", "everything")
         if mode == "nothing":
             rows.append(self._note("Sell is greyed out in this shop."))
@@ -540,14 +553,14 @@ class ShopEditor(FormEditor):
         lines = self.model["buy_prices"]
         rows.append(self._header("Its own prices" if mode == "everything" else "What it buys"))
         for i in range(len(lines)):
-            def draw(surface, x, y, i=i):
-                self._choice(surface, pygame.Rect(x, y, 260, 30), ("buy_prices", i, "item"), self.offer.items,
+            def draw(surface, x, y, n=i):
+                self._choice(surface, pygame.Rect(x, y, 260, 30), ("buy_prices", n, "item"), self.offer.items,
                              "Which item.")
-                self._number(surface, x + 268, y, ("buy_prices", i, "price"), "buy_price", width=70)
-                self._button(surface, (PANEL.right - 36, y, 30, 30), "x", lambda: self._remove(("buy_prices",), i),
+                self._number(surface, x + 268, y, ("buy_prices", n, "price"), "buy_price", width=70)
+                self._button(surface, (PANEL.right - 36, y, 30, 30), "x", lambda: self._remove(("buy_prices",), n),
                              "Take it off the list.")
             rows.append((ROW, draw))
-        unused = [i for i, _n in self.offer.items if i not in {l.get("item") for l in lines}]
+        unused = [i for i, _n in self.offer.items if i not in {line.get("item") for line in lines}]
         rows.append(self._buttons_row([("Add an item", lambda: self._add(("buy_prices",), {"item": unused[0]},
                                                                          lib.MAX_LINES),
                                         "An item with its own price." if mode == "everything" else "Another item it buys.",
@@ -560,31 +573,31 @@ class ShopEditor(FormEditor):
         rows = [self._header("Talk", f"up to {lib.MAX_TOPICS} topics")]
         topics = self.model["talk"]
         for t in range(len(topics)):
-            def head(surface, x, y, t=t):
-                self._text(surface, f"Topic {t + 1}", (x, y + 6), YELLOW)
+            def head(surface, x, y, which=t):
+                self._text(surface, f"Topic {which + 1}", (x, y + 6), YELLOW)
                 bx = PANEL.right - 156
-                for text, action, help, enabled in (
-                        ("Up", lambda: self._move_item(("talk",), t, -1), "Move it up the list.", t > 0),
-                        ("Down", lambda: self._move_item(("talk",), t, 1), "Move it down.", t < len(topics) - 1),
-                        ("x", lambda: self._remove(("talk",), t), "Remove this topic.", True)):
+                for text, action, tip, enabled in (
+                        ("Up", lambda: self._move_item(("talk",), which, -1), "Move it up the list.", which > 0),
+                        ("Down", lambda: self._move_item(("talk",), which, 1), "Move it down.", which < len(topics) - 1),
+                        ("x", lambda: self._remove(("talk",), which), "Remove this topic.", True)):
                     width = self._width(text) + 12
-                    self._button(surface, (bx, y + 4, width, 30), text, action, help, enabled=enabled)
+                    self._button(surface, (bx, y + 4, width, 30), text, action, tip, enabled=enabled)
                     bx += width + 2
             rows.append((ROW + 4, head))
             rows.append(self._text_row("Name", ("talk", t, "name"), "What the topic is called in the Talk list.",
                                        preview=None))
 
-            def condition(surface, x, y, t=t):
-                help = "A flag: the topic is only offered while it's set (! in front: while it isn't). Empty: always."
-                self._label(surface, x, y, "Only when", help)
-                self._text_box(surface, pygame.Rect(x + LABEL_W, y, PANEL.width - LABEL_W - 12, 30), ("talk", t, "if"),
-                               help, limit=65, kind="condition")
+            def condition(surface, x, y, which=t):
+                tip = "A flag: the topic is only offered while it's set (! in front: while it isn't). Empty: always."
+                self._label(surface, x, y, "Only when", tip)
+                self._text_box(surface, pygame.Rect(x + LABEL_W, y, PANEL.width - LABEL_W - 12, 30), ("talk", which, "if"),
+                               tip, limit=65, kind="condition")
             rows.append((ROW, condition))
             pages = self._get(("talk", t, "pages")) or []
             for n in range(len(pages)):
-                rows += self._page_rows(("talk", t, "pages"), n, len(pages))
-            rows.append(self._buttons_row([("Add a page", lambda t=t: self._add(("talk", t, "pages"), {"text": "* ..."},
-                                                                               20),
+                rows += self.page_rows(("talk", t, "pages"), n, len(pages))
+            rows.append(self._buttons_row([("Add a page", lambda which=t: self._add(("talk", which, "pages"), {"text": "* ..."},
+                                                                                    20),
                                             "Another page in this topic.", len(pages) < 20)]))
         rows.append(self._buttons_row([("Add a topic", lambda: self._add(("talk",), {"name": f"Topic {len(topics) + 1}",
                                                                                      "pages": [{"text": "* ..."}]},
@@ -600,16 +613,16 @@ class ShopEditor(FormEditor):
     def _rows_lines(self):
         rows = [self._header("Lines", "what the shopkeeper says")]
         for key, (what, default) in lib.LINES.items():
-            def label(surface, x, y, what=what):
-                self._text(surface, what, (x, y + 10), GREY, font=self.tiny)
+            def label(surface, x, y, its_what=what):
+                self._text(surface, its_what, (x, y + 10), GREY, font=self.tiny)
             rows.append((28, label))
 
-            def box(surface, x, y, key=key, default=default, what=what):
-                self._text_box(surface, pygame.Rect(x, y, PANEL.width - 50, 30), ("lines", key),
-                               f"{what}. The game's own words: {default!r}".replace("\n", " / "), preview=key)
+            def box(surface, x, y, its_key=key, its_default=default, its_what=what):
+                self._text_box(surface, pygame.Rect(x, y, PANEL.width - 50, 30), ("lines", its_key),
+                               f"{its_what}. The game's own words: {its_default!r}".replace("\n", " / "), preview=its_key)
                 self._button(surface, (PANEL.right - 36, y, 30, 30), "x",
-                             lambda: self._set(("lines", key), default), "Back to the game's own words.",
-                             enabled=self._get(("lines", key)) != default)
+                             lambda: self._set(("lines", its_key), its_default), "Back to the game's own words.",
+                             enabled=self._get(("lines", its_key)) != its_default)
             rows.append((ROW, box))
         return rows
 

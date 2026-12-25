@@ -24,12 +24,13 @@ paths, like the other editors (formeditor.FormEditor).
 """
 import copy
 import time
+from typing import Any
 
 import pygame
 
 import effects   # (19d)
 import transitionlib as lib
-import transitions as T
+import transitions as trans
 import tween
 from editorkit import DARK, OK, RED, WARN, History, Hot, held_ctrl, held_shift
 from formeditor import FormEditor
@@ -70,24 +71,24 @@ VALUE_LABELS = {"x": "Across", "y": "Down", "w": "Width", "h": "Height", "scale"
                 "angle": "Turn", "fill": "Fill", "pixel": "Pixels", "move": "Move", "color": "Colour"}
 STEP = {"x": 10, "y": 10, "w": 20, "h": 20, "scale": 0.1, "alpha": 0.1, "angle": 15, "fill": 0.1, "pixel": 1,
         "move": 0.1}
-NUMBERS = {
-    "length": ("Length", T.MIN_LENGTH, T.MAX_LENGTH, 0.05, False, None,
-               f"How long it lasts, in seconds (up to {T.MAX_LENGTH:g}). A battle waits for its intro to end."),
-    "swap": ("Swap", 0, T.MAX_LENGTH, 0.05, False, None,
+NUMBERS: dict = {
+    "length": ("Length", trans.MIN_LENGTH, trans.MAX_LENGTH, 0.05, False, None,
+               f"How long it lasts, in seconds (up to {trans.MAX_LENGTH:g}). A battle waits for its intro to end."),
+    "swap": ("Swap", 0, trans.MAX_LENGTH, 0.05, False, None,
              "When the old screen becomes the new one: the room changes, or the battle appears. "
              "Drag the yellow marker on the timeline too."),
-    "at": ("Time", 0, T.MAX_LENGTH, 0.05, False, None, "When this key is, in seconds from the start."),
+    "at": ("Time", 0, trans.MAX_LENGTH, 0.05, False, None, "When this key is, in seconds from the start."),
     "steps": ("Hops", 1, 64, 1, True, None, "How many hops Steps makes on the way to this key."),
-    "count": ("Count", 1, T.MAX_COUNT, 1, True, None, "How many stripes or diamonds across."),
+    "count": ("Count", 1, trans.MAX_COUNT, 1, True, None, "How many stripes or diamonds across."),
     "sweep": ("Sweep", 0, 1, 0.05, False, None, "How much later the far ones start (0: all together)."),
     "jump": ("Jump", 0, 400, 10, True, None, "How high they arc on the way, in pixels."),
     "stagger": ("Stagger", 0, 1, 0.02, False, None, "Seconds each one waits after the one before."),
-    "sound_at": ("At", 0, T.MAX_LENGTH, 0.05, False, None, "When it plays."),
+    "sound_at": ("At", 0, trans.MAX_LENGTH, 0.05, False, None, "When it plays."),
 }
-for _name, (_default, _low, _high) in T.PROPS.items():
+for _name, (_default, _low, _high) in trans.PROPS.items():
     if _name != "color":
         NUMBERS[_name] = (VALUE_LABELS[_name], _low, _high, STEP[_name], _name == "pixel", "-", VALUE_HELP[_name])
-NUMBER_START = {name: default for name, (default, _l, _h) in T.PROPS.items() if name != "color"}
+NUMBER_START = {name: default for name, (default, _l, _h) in trans.PROPS.items() if name != "color"}
 NUMBER_START.update(count=8, sweep=0, jump=0, stagger=0, steps=tween.STEPS)
 DEFAULTS = {"length": 0.5, "swap": 0.25}
 NEW_LAYERS = {   # what Add layer starts each kind with
@@ -104,8 +105,8 @@ SWATCHES = (("#000000", "Black"), ("#ffffff", "White"), ("#ff0000", "Red"), ("#3
 
 class _Files:
     check_name, save, save_draft, drop_draft, clean = (staticmethod(lib.check_name), staticmethod(lib.save_transition),
-                                                      staticmethod(lib.save_draft), staticmethod(lib.drop_draft),
-                                                      staticmethod(lib.clean))
+                                                       staticmethod(lib.save_draft), staticmethod(lib.drop_draft),
+                                                       staticmethod(lib.clean))
 
 
 FILES = _Files()
@@ -117,7 +118,34 @@ class TransitionEditor(FormEditor):
     LABEL_W = 120
     NOUN = "transition"
     TEXT_LIMIT = 40
-    transition_id = property(lambda self: self.item_id, lambda self, value: setattr(self, "item_id", value))
+    ask: Any
+    on_exit: Any
+    history: Any
+    scroll: dict
+    last_draft: float
+    layer: Any
+    key: Any
+    sound: Any
+    t: float
+    playing: bool
+    trying: Any
+    drag: Any
+    row_scroll: int
+    preview_cache: Any
+    world: Any
+    scenes: list
+    scene_names: dict
+    from_scene: str
+    to_scene: str
+    run: Any
+
+    @property
+    def transition_id(self):
+        return self.item_id
+
+    @transition_id.setter
+    def transition_id(self, value):
+        self.item_id = value
 
     def __init__(self, font, small, previewer, audio=None):
         self.font, self.small = font, small
@@ -130,7 +158,7 @@ class TransitionEditor(FormEditor):
         self.pick_png = None
         self.visible = False
 
-    def _files(self):
+    def _files(self) -> Any:
         return FILES
 
     # --- Opening ---
@@ -195,9 +223,9 @@ class TransitionEditor(FormEditor):
         if commit:
             self.history.commit(self.model, merge)
         try:
-            self.transition = T.parse(lib.clean(self.model), self.transition_id or "new", self.place.folder)
+            self.transition = trans.parse(lib.clean(self.model), self.transition_id or "new", self.place.folder)
             self.problems = [p.split(": ", 1)[1] if ": " in p else p for p in self.transition.problems]
-        except T.TransitionError as err:
+        except trans.TransitionError as err:
             self.transition = None
             self.problems = [str(err).split(": ", 1)[-1]]
         layers = model.get("layers") or []
@@ -210,7 +238,7 @@ class TransitionEditor(FormEditor):
             self.sound = None
         self.t = min(self.t, self.length)
         self.preview_cache = None
-        self.run = T.Run(self.transition) if self.transition is not None else None
+        self.run = trans.Run(self.transition) if self.transition is not None else None
 
     @property
     def length(self):
@@ -220,7 +248,7 @@ class TransitionEditor(FormEditor):
     def swap(self):
         return self.transition.swap if self.transition is not None else float(self.model.get("swap") or 0)
 
-    def _layer_model(self, index=None):
+    def _layer_model(self, index=None) -> Any:
         index = self.layer if index is None else index
         layers = self.model.get("layers") or []
         return layers[index] if index is not None and 0 <= index < len(layers) else None
@@ -233,7 +261,7 @@ class TransitionEditor(FormEditor):
         """What the panel offers from the world's folders (read when they can change, not each frame)."""
         self.picture_list = lib.pictures(self.place)
         self.sound_options = [(n, n + ("" if world else " (game)")) for n, world in lib.sounds(self.place)]
-        self.used_for = [T.MOMENT_NAMES[m].lower() for m, n in lib.defaults(self.place).items()
+        self.used_for = [trans.MOMENT_NAMES[m].lower() for m, n in lib.defaults(self.place).items()
                          if n == self.transition_id] if self.transition_id else []
 
     def _after_save(self):
@@ -243,10 +271,10 @@ class TransitionEditor(FormEditor):
 
     # --- Layers, keys, sounds ---
 
-    def add_layer(self, kind):
+    def add_layer(self, kind: Any):
         layers = self.model.setdefault("layers", [])
-        if len(layers) >= T.MAX_LAYERS:
-            self._flash(f"Up to {T.MAX_LAYERS} layers.", RED)
+        if len(layers) >= trans.MAX_LAYERS:
+            self._flash(f"Up to {trans.MAX_LAYERS} layers.", RED)
             return
         layer = copy.deepcopy(NEW_LAYERS[kind])
         if kind == "picture" and self.picture_list:
@@ -262,6 +290,10 @@ class TransitionEditor(FormEditor):
         self.layer, self.key, self.sound = index, None, None
         self.tab = 1
 
+    def move_this_layer(self, index, by):
+        self.pick_layer(index)
+        self.move_layer(by)
+
     def move_layer(self, step):
         layers = self.model.get("layers") or []
         i = self.layer
@@ -273,7 +305,7 @@ class TransitionEditor(FormEditor):
 
     def duplicate_layer(self):
         layers = self.model.get("layers") or []
-        if self.layer is None or len(layers) >= T.MAX_LAYERS:
+        if self.layer is None or len(layers) >= trans.MAX_LAYERS:
             return
         layers.insert(self.layer + 1, copy.deepcopy(layers[self.layer]))
         self.layer += 1
@@ -290,14 +322,14 @@ class TransitionEditor(FormEditor):
         self.key = None
         self._changed()
 
-    def set_kind(self, kind):
+    def set_kind(self, kind: Any):
         """A layer of another kind: its keys keep their times, and the values that kind uses."""
         layer = self._layer_model()
         if layer is None or layer.get("kind") == kind:
             return
         keep = set(lib.values_for({"kind": kind, "shape": layer.get("shape", "full")}))
-        new = {"kind": kind, "keys": [{k: v for k, v in key.items() if k in keep or k in ("at", "ease", "steps")}
-                                      for key in layer.get("keys") or []]}
+        new: dict = {"kind": kind, "keys": [{k: v for k, v in key.items() if k in keep or k in ("at", "ease", "steps")}
+                                            for key in layer.get("keys") or []]}
         for option in lib.OPTIONS[kind]:
             if option in layer:
                 new[option] = layer[option]
@@ -315,8 +347,8 @@ class TransitionEditor(FormEditor):
         if layer is None:
             return None
         keys = layer.setdefault("keys", [])
-        if len(keys) >= T.MAX_KEYS:
-            self._flash(f"Up to {T.MAX_KEYS} keys a layer.", RED)
+        if len(keys) >= trans.MAX_KEYS:
+            self._flash(f"Up to {trans.MAX_KEYS} keys a layer.", RED)
             return None
         key = {"at": round(max(0.0, min(self.length, at)), 3)}
         if values is None:
@@ -324,9 +356,9 @@ class TransitionEditor(FormEditor):
             parsed = self._parsed_layer(index)
             tracked = [name for name in lib.values_for(layer) if any(name in k for k in keys)]
             if not tracked:
-                tracked = ["move"] if layer.get("kind") in T.SPECIAL else ["alpha"]
+                tracked = ["move"] if layer.get("kind") in trans.SPECIAL else ["alpha"]
             for name in tracked:
-                value = parsed.value(name, at) if parsed is not None else T.PROPS[name][0]
+                value = parsed.value(name, at) if parsed is not None else trans.PROPS[name][0]
                 values[name] = "#%02x%02x%02x" % tuple(value) if name == "color" else round(float(value), 3)
         key.update(values)
         keys.append(key)
@@ -349,8 +381,8 @@ class TransitionEditor(FormEditor):
 
     def add_sound(self, at=None):
         sounds = self.model.setdefault("sounds", [])
-        if len(sounds) >= T.MAX_SOUNDS:
-            self._flash(f"Up to {T.MAX_SOUNDS} sounds.", RED)
+        if len(sounds) >= trans.MAX_SOUNDS:
+            self._flash(f"Up to {trans.MAX_SOUNDS} sounds.", RED)
             return
         options = self.sound_options
         name = next((n for n, _w in options if n.startswith("intro_")), options[0][0] if options else "click")
@@ -366,15 +398,15 @@ class TransitionEditor(FormEditor):
             self.sound = None
             self._changed()
 
-    def _parsed_layer(self, index):
+    def _parsed_layer(self, index) -> Any:
         """The layer's keys as transitions.py reads them (for its values at a moment), or None."""
         layer = self._layer_model(index)
         if layer is None:
             return None
-        raw = copy.deepcopy(layer)
+        raw: Any = copy.deepcopy(layer)
         if raw.get("kind") == "picture":
             raw["kind"] = "screen"   # (the same keys: no picture needed to read them)
-        return T._layer(raw, "", self.length, None, [])
+        return trans.read_layer(raw, "", self.length, None, [])
 
     # --- Pictures ---
 
@@ -405,14 +437,14 @@ class TransitionEditor(FormEditor):
             except ValueError as err:
                 self._flash(str(err), RED)
                 return
-            layer = self._layer_model()
+            layer: Any = self._layer_model()
             if layer is None or layer.get("kind") != "picture":
                 self.add_layer("picture")
                 layer = self._layer_model()
             layer["picture"] = name
             self._read_files()
             if self.transition is not None:
-                self.transition._images.pop(name, None)
+                self.transition.forget_picture(name)
             self._changed()
             self._flash(f"Added transitions/{name} to {self.place.name}.", OK)
         if exists:
@@ -440,7 +472,7 @@ class TransitionEditor(FormEditor):
             return
         self.playing = False
         old, new, stage, _note = self._screens()
-        run = T.Run(self.transition, stage, play=self._sound)
+        run = trans.Run(self.transition, stage, play=self._sound)
         run.old = old
         self.trying = {"run": run, "old": old, "new": new}
 
@@ -467,7 +499,7 @@ class TransitionEditor(FormEditor):
 
     # --- Each frame, input ---
 
-    def update(self, dt, keys):
+    def update(self, dt, _keys):
         if not self.visible:
             return
         if self.trying is not None:
@@ -548,10 +580,12 @@ class TransitionEditor(FormEditor):
         t = (x - TRACK.x) / TRACK.width * self.length
         return round(max(0.0, min(self.length, round(t / SNAP) * SNAP)), 3)
 
-    def _rows_shown(self):
+    @staticmethod
+    def _rows_shown():
         return (TIMELINE.height - RULER_H) // ROW_H - 1   # (the sound row takes one)
 
-    def _row_rect(self, row):
+    @staticmethod
+    def _row_rect(row):
         """Row 0 is the sounds; row i (1...) the layer shown there."""
         return pygame.Rect(TIMELINE.x, TIMELINE.y + RULER_H + row * ROW_H, TIMELINE.width, ROW_H)
 
@@ -636,13 +670,13 @@ class TransitionEditor(FormEditor):
             self.model["swap"] = self._t_of(pos[0])
             self._changed(merge="swap")
         elif what == "key":
-            keys = self._keys(drag["layer"])
+            keys: Any = self._keys(drag["layer"])
             if drag["key"] < len(keys):
                 keys[drag["key"]]["at"] = self._t_of(pos[0])
                 self.t = keys[drag["key"]]["at"]
                 self._changed(merge=("key", drag["layer"], drag["key"]))
         elif what == "sound":
-            sounds = self.model.get("sounds") or []
+            sounds: Any = self.model.get("sounds") or []
             if drag["index"] < len(sounds):
                 sounds[drag["index"]]["at"] = self._t_of(pos[0])
                 self._changed(merge=("sound", drag["index"]))
@@ -650,7 +684,7 @@ class TransitionEditor(FormEditor):
             x = round((min(max(pos[0], PREVIEW.left), PREVIEW.right) - PREVIEW.x) / SCALE)
             y = round((min(max(pos[1], PREVIEW.top), PREVIEW.bottom) - PREVIEW.y) / SCALE)
             keys = self._keys()
-            key = keys[self.key] if self.key is not None and self.key < len(keys) else None
+            key: Any = keys[self.key] if self.key is not None and self.key < len(keys) else None
             if key is None:
                 self.add_key(self.layer, self.t, {"x": x, "y": y})
             else:
@@ -712,14 +746,14 @@ class TransitionEditor(FormEditor):
                      "Play it in the preview (Space).", active=self.playing)
         self._text(surface, f"{self.t:.2f}/{self.length:.2f}s", (90, y + 7), GREY, font=self.tiny)
         names = self.scene_names
-        for which, label, x, right, help in (
+        for which, label, x, right, tip in (
                 ("from_scene", "From", 212, 494, "What's on screen before the swap."),
                 ("to_scene", "To", 504, PREVIEW.right, "What's on screen after it. Between a room and a battle, the "
                                                        "party, enemies and SOUL layers show.")):
             width = self._text(surface, label, (x, y + 7), GREY, font=self.tiny)
             rect = pygame.Rect(x + width + 4, y, right - x - width - 4, 30)
             self._cycle(surface, rect, getattr(self, which), names,
-                        lambda step, w=which: self.set_scene(w, step), help)
+                        lambda step, w=which: self.set_scene(w, step), tip)
         note = self._screens()[3] if self.world is not None else ""
         if note:
             lines = wrap_text(self.tiny, note, PREVIEW.width - 16)[:3]
@@ -804,9 +838,9 @@ class TransitionEditor(FormEditor):
                    ("Save", self.save, not self.place.read_only, "Save it (Ctrl+S)."),
                    ("Back", self.leave, True, "Back to the list (Escape).")]
         right = 1274
-        for text, action, enabled, help in reversed(buttons):
+        for text, action, enabled, tip in reversed(buttons):
             width = self._width(text) + 16
-            self._button(surface, (right - width, y - 3, width, 36), text, action, help, enabled=enabled)
+            self._button(surface, (right - width, y - 3, width, 36), text, action, tip, enabled=enabled)
             right -= width + 2
         self._text_box(surface, pygame.Rect(8, y - 1, 300, 32), ("name",),
                        "Its name, as lists show it; its file name comes from it.", limit=lib.MAX_NAME)
@@ -826,61 +860,61 @@ class TransitionEditor(FormEditor):
     # --- The panel's tabs ---
 
     def _rows_transition(self):
-        rows = [self._header("Transition")]
-        rows.append(self._number_row(("length",), "length"))
-        rows.append(self._number_row(("swap",), "swap"))
+        rows = [self._header("Transition"),
+                self._number_row(("length",), "length"),
+                self._number_row(("swap",), "swap")]
         if self.used_for:
             rows.append(self._note(f"{self.place.name} uses it for {', '.join(self.used_for)}.", OK))
         rows.append(self._header("Layers", "drawn in this order, the first at the back"))
         layers = self.model.get("layers") or []
         for i, layer in enumerate(layers):
-            def draw(surface, x, y, i=i, layer=layer):
-                name = lib.KIND_NAMES.get(layer.get("kind"), "?")
-                if layer.get("kind") == "shape":
-                    name += ": " + lib.SHAPE_NAMES.get(layer.get("shape", "full"), "")
-                elif layer.get("kind") == "picture":
-                    name += ": " + (layer.get("picture") or "(none)")
-                keys = len(layer.get("keys") or [])
-                self._button(surface, (x, y, self.PANEL.width - 116, 30), f"{i + 1}. {name} ({keys} key{'s' if keys != 1 else ''})",
-                             lambda: self.pick_layer(i), "Pick this layer.", active=i == self.layer)
+            def draw(surface, x, y, n=i, its_layer=layer):
+                name = lib.KIND_NAMES.get(its_layer.get("kind"), "?")
+                if its_layer.get("kind") == "shape":
+                    name += ": " + lib.SHAPE_NAMES.get(its_layer.get("shape", "full"), "")
+                elif its_layer.get("kind") == "picture":
+                    name += ": " + (its_layer.get("picture") or "(none)")
+                keys = len(its_layer.get("keys") or [])
+                self._button(surface, (x, y, self.PANEL.width - 116, 30), f"{n + 1}. {name} ({keys} key{'s' if keys != 1 else ''})",
+                             lambda: self.pick_layer(n), "Pick this layer.", active=n == self.layer)
                 bx = x + self.PANEL.width - 110
-                self._arrow(surface, (bx, y, 30, 30), True, lambda: (self.pick_layer(i), self.move_layer(-1)),
-                            "Draw it further back (up the list).", i > 0)
-                self._arrow(surface, (bx + 32, y, 30, 30), False, lambda: (self.pick_layer(i), self.move_layer(1)),
-                            "Draw it further forward (down the list).", i < len(layers) - 1)
-                self._button(surface, (bx + 64, y, 30, 30), "x", lambda: self.remove_layer(i), "Remove this layer.")
+                self._arrow(surface, (bx, y, 30, 30), True, lambda: self.move_this_layer(n, -1),
+                            "Draw it further back (up the list).", n > 0)
+                self._arrow(surface, (bx + 32, y, 30, 30), False, lambda: self.move_this_layer(n, 1),
+                            "Draw it further forward (down the list).", n < len(layers) - 1)
+                self._button(surface, (bx + 64, y, 30, 30), "x", lambda: self.remove_layer(n), "Remove this layer.")
             rows.append((self.ROW, draw))
-        full = len(layers) >= T.MAX_LAYERS
+        full = len(layers) >= trans.MAX_LAYERS
         rows.append(self._buttons_row([
             ("+ Colour", lambda: self.add_layer("shape"), "A colour: the whole screen, a shape, a hole, stripes or "
-                                                         "diamonds.", not full),
+             "diamonds.", not full),
             ("+ Picture", lambda: self.add_layer("picture"), "One of the world's transition pictures.", not full),
             ("+ Screen", lambda: self.add_layer("screen"), "The screen it started on: slide, zoom, spin, fade or "
-                                                          "pixelate it.", not full),
+             "pixelate it.", not full),
             ("+ Effect", lambda: self.add_layer("effect"), "(19d) One of the game's effects: sparkles, a dust puff or "
-                                                          "smoke, from its first key.", not full)]))
+             "smoke, from its first key.", not full)]))
         rows.append(self._buttons_row([
             ("+ Party", lambda: self.add_layer("party"), "(Battles) everyone on your side, from where they stand "
-                                                        "to their battle spots.", not full),
+             "to their battle spots.", not full),
             ("+ Enemies", lambda: self.add_layer("enemies"), "(Battles) the enemies: the one you walked into slides "
-                                                            "in, the others fade in.", not full),
+             "in, the others fade in.", not full),
             ("+ SOUL", lambda: self.add_layer("soul"), "(Battles) your SOUL, from you to a spot such as FIGHT.",
              not full)]))
         rows.append(self._header("Sounds"))
         options = self.sound_options
         for i, sound in enumerate(self.model.get("sounds") or []):
-            def draw(surface, x, y, i=i):
-                end = self._number(surface, x, y, ("sounds", i, "at"), "sound_at", width=56)
+            def draw(surface, x, y, n=i):
+                end = self._number(surface, x, y, ("sounds", n, "at"), "sound_at", width=56)
                 rect = pygame.Rect(end + 8, y, self.PANEL.width - (end - x) - 56, 30)
-                self._choice(surface, rect, ("sounds", i, "sound"), options, "The sound: the world's sounds/, or the "
+                self._choice(surface, rect, ("sounds", n, "sound"), options, "The sound: the world's sounds/, or the "
                                                                              "game's.")
-                self._button(surface, (x + self.PANEL.width - 42, y, 30, 30), "x", lambda: self.remove_sound(i),
+                self._button(surface, (x + self.PANEL.width - 42, y, 30, 30), "x", lambda: self.remove_sound(n),
                              "Remove this sound.")
-                if i == self.sound:
+                if n == self.sound:
                     surface.fill(YELLOW, (x - 4, y + 4, 2, 22))
             rows.append((self.ROW, draw))
         rows.append(self._buttons_row([("+ Sound", lambda: self.add_sound(), "A sound where the time is now.",
-                                        len(self.model.get("sounds") or []) < T.MAX_SOUNDS)]))
+                                        len(self.model.get("sounds") or []) < trans.MAX_SOUNDS)]))
         if self.problems:
             rows.append(self._note("To fix: " + "; ".join(self.problems[:3]), RED))
         return rows
@@ -892,7 +926,7 @@ class TransitionEditor(FormEditor):
                                                       "or add one there.")]
         i = self.layer
         rows = [self._header(f"Layer {i + 1}: {lib.KIND_NAMES.get(layer.get('kind'), '?')}")]
-        kinds = [(k, lib.KIND_NAMES[k]) for k in T.KINDS]
+        kinds = [(k, lib.KIND_NAMES[k]) for k in trans.KINDS]
         rows.append(self._kind_row(kinds))
         kind = layer.get("kind")
         path = ("layers", i)
@@ -906,7 +940,7 @@ class TransitionEditor(FormEditor):
                                              "closing circle, say).", default=False))
             if shape in ("stripes", "diamonds"):
                 rows.append(self._number_row(path + ("count",), "count"))
-                rows.append(self._choice_row("From", path + ("dir",), [(d, d.capitalize()) for d in T.DIRS],
+                rows.append(self._choice_row("From", path + ("dir",), [(d, d.capitalize()) for d in trans.DIRS],
                                              "Which side they fill from (and, with Sweep, start from).", default="left"))
                 rows.append(self._number_row(path + ("sweep",), "sweep"))
         elif kind == "picture":
@@ -922,23 +956,23 @@ class TransitionEditor(FormEditor):
             rows.append(self._number_row(path + ("stagger",), "stagger"))
         elif kind == "soul":
             rows.append(self._choice_row("To", path + ("to",), [("fight", "FIGHT"), ("box", "The box"),
-                                                               ("center", "The middle")],
+                                                                ("center", "The middle")],
                                          "Where it goes at move 1.", default="fight"))
         elif kind == "effect":   # (19d)
             rows.append(self._choice_row("Effect", path + ("effect",), list(effects.NAMES.items()),
                                          "Which effect: " + " ".join(effects.HELP.values()), default="sparkles"))
             rows.append(self._note("It plays from its first key. If its last key is later than one burst lasts, "
                                    "it keeps going until then. Its keys move it, size it and fade it."))
-        if kind in T.SPECIAL:
+        if kind in trans.SPECIAL:
             rows.append(self._note("Shows only in a battle's transitions: as a battle starts it goes from the room "
                                    "(move 0) to the battle (move 1); as one ends, back."))
         rows.append(self._header("Keys", "click one to change it"))
         for k, key in enumerate(layer.get("keys") or []):
-            def draw(surface, x, y, k=k, key=key):
-                values = ", ".join(f"{VALUE_LABELS.get(n, n).lower()} {_shown(key[n])}" for n in lib.values_for(layer)
-                                   if n in key)
+            def draw(surface, x, y, k=k, its_key=key):
+                values = ", ".join(f"{VALUE_LABELS.get(n, n).lower()} {_shown(its_key[n])}" for n in lib.values_for(layer)
+                                   if n in its_key)
                 self._button(surface, (x, y, self.PANEL.width - 50, 30),
-                             fit_text(self.small, f"{float(key.get('at', 0)):.2f}s: {values or 'nothing'}", self.PANEL.width - 60),
+                             fit_text(self.small, f"{float(its_key.get('at', 0)):.2f}s: {values or 'nothing'}", self.PANEL.width - 60),
                              lambda: self._pick_key(k), "Pick this key.", active=k == self.key)
                 self._button(surface, (x + self.PANEL.width - 44, y, 30, 30), "x", lambda: self.remove_key(i, k),
                              "Remove this key.")
@@ -946,16 +980,16 @@ class TransitionEditor(FormEditor):
         rows.append(self._buttons_row([("+ Key here", lambda: self.add_key(i, self.t), "A key where the time is now.",
                                         True)]))
         rows.append(self._buttons_row([("Duplicate", self.duplicate_layer, "Another layer just like this one.",
-                                        len(self.model.get("layers") or []) < T.MAX_LAYERS),
+                                        len(self.model.get("layers") or []) < trans.MAX_LAYERS),
                                        ("Remove layer", self.remove_layer, "Remove this layer.", True)]))
         return rows
 
-    def _arrow(self, surface, rect, up, action, help, enabled):
+    def _arrow(self, surface, rect, up, action, its_tip, enabled):
         rect = pygame.Rect(rect)
         hovered = enabled and rect.collidepoint(pygame.mouse.get_pos())
         if hovered:
             pygame.draw.rect(surface, HOVER_BG, rect, border_radius=4)
-        self.hot.append(Hot(rect, action if enabled else None, help))
+        self.hot.append(Hot(rect, action if enabled else None, its_tip))
         color = YELLOW if hovered else WHITE if enabled else DARK
         cx, cy = rect.center
         tip, base = (cy - 5, cy + 4) if up else (cy + 5, cy - 4)
@@ -972,7 +1006,7 @@ class TransitionEditor(FormEditor):
                 self.set_kind(values[(index + direction) % len(values)])
             self._cycle(surface, pygame.Rect(x + self.LABEL_W, y, self.PANEL.width - self.LABEL_W - 12, 30), current,
                         dict(kinds), step, "What the layer is.")
-        return (self.ROW, draw)
+        return self.ROW, draw
 
     def _pick_key(self, k):
         self._stop_typing()
@@ -991,8 +1025,8 @@ class TransitionEditor(FormEditor):
                                                     "Clicking a layer's row where there's none adds one.")]
         path = ("layers", self.layer, "keys", self.key)
         key = keys[self.key]
-        rows = [self._header(f"Key at {float(key.get('at', 0)):.2f}s", f"layer {self.layer + 1}")]
-        rows.append(self._number_row(path + ("at",), "at"))
+        rows = [self._header(f"Key at {float(key.get('at', 0)):.2f}s", f"layer {self.layer + 1}"),
+                self._number_row(path + ("at",), "at")]
         curves = [(c, tween.NAMES[c]) for c in tween.CURVES]
         rows.append(self._choice_row("Curve", path + ("ease",), curves,
                                      "How it gets here from the key before: steady, easing in or out, going past and "
@@ -1016,7 +1050,7 @@ class TransitionEditor(FormEditor):
             if self._get(path + (name,)) is not None:
                 self._button(surface, (end + 6, y, self._width("Clear") + 18, 30), "Clear",
                              lambda: self._set(path + (name,), None), "Don't change it at this key.")
-        return (self.ROW, draw)
+        return self.ROW, draw
 
     def _colour_row(self, path):
         def draw(surface, x, y):
@@ -1035,7 +1069,7 @@ class TransitionEditor(FormEditor):
             if value is not None:
                 self._button(surface, (bx + 4, y, self._width("Clear") + 18, 30), "Clear",
                              lambda: self._set(path + ("color",), None), "Don't change it at this key.")
-        return (self.ROW, draw)
+        return self.ROW, draw
 
 
 def _shown(value):

@@ -24,6 +24,7 @@ import json
 import socket
 import threading
 import time
+from typing import Any
 
 from netproto import (DISCOVER_MAGIC, DISCOVERY_PORT, JOIN_PREFIX, PROTOCOL, Connection,
                       ProtocolError)
@@ -166,9 +167,10 @@ class NetClient:
             self.conn.close()
         elif self.purpose in ("join", "download", "library") and kind == "challenge":
             try:
-                nonce = bytes.fromhex(str(message.get("nonce")))
+                nonce: Any = bytes.fromhex(str(message.get("nonce")))
             except ValueError:
-                return self._fail("The server sent a broken challenge.")
+                self._fail("The server sent a broken challenge.")
+                return
             self.conn.send({"t": "prove", "signature": self.identity.sign(JOIN_PREFIX + nonce)})
         elif (self.purpose == "join" and kind == "welcome") or (self.purpose == "download" and kind == "worldfiles") \
                 or (self.purpose == "library" and kind == "library_welcome"):

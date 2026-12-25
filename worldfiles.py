@@ -27,7 +27,8 @@ import json
 import os
 import re
 import time
-from pathlib import Path, PurePosixPath
+from pathlib import PurePosixPath
+from typing import Any
 
 from battle import MAX_FILE_BYTES
 from paths import ASSETS_DIR, USER_DIR
@@ -44,7 +45,12 @@ FOLDERS = {"sprites": (".png", ".json"), "patterns": (".json",), "bullets": (".p
            "sounds": SOUND_SUFFIXES, "voices": SOUND_SUFFIXES, "backgrounds": (".png",), "enemies": (".json",),
            "transitions": (".png",)}   # (19c: a transition's pictures)
 _SLUG = re.compile(r"[^a-z0-9]+")
-_ID = re.compile(r"[A-Za-z0-9_-]{1,64}")
+ID_SHAPE = re.compile(r"[A-Za-z0-9_-]{1,64}")
+
+
+def is_yes(value):
+    """Exactly true in a file: a 1 or "true" isn't."""
+    return isinstance(value, bool) and value
 
 
 def places(folder):
@@ -114,11 +120,12 @@ def read_json(path, limit=4 * 1024 * 1024):
 
 def audio_names(world_folder, game_folder, suffixes):
     """[(name, the world's?)] of the sounds (or tracks) a world can use: its own first."""
-    found = {}
+    found: dict = {}
     for folder, world in ((world_folder, True), (game_folder, False)):
         if folder.is_dir():
+            path: Any
             for path in sorted(folder.iterdir()):
-                if path.suffix.lower() in suffixes and _ID.fullmatch(path.stem) and path.stem not in found:
+                if path.suffix.lower() in suffixes and ID_SHAPE.fullmatch(path.stem) and path.stem not in found:
                     found[path.stem] = world
     return sorted(found.items(), key=lambda kv: (not kv[1], kv[0]))
 
@@ -152,7 +159,7 @@ class Drafts:
             data, when = draft[self.key], float(draft["saved"])
         except (OSError, ValueError, KeyError, TypeError):
             return None
-        saved = place.folder / f"{thing_id}.json" if thing_id else None
+        saved: Any = place.folder / f"{thing_id}.json" if thing_id else None
         if not isinstance(data, dict) or (saved is not None and saved.is_file() and saved.stat().st_mtime >= when):
             return None
         return data, when
@@ -175,18 +182,18 @@ def bundle_enemy(root, data, files=None):
         bundle_look(root, sprite, files)
     for attack in data.get("attacks") or []:
         name = attack if isinstance(attack, str) else attack.get("pattern") if isinstance(attack, dict) else None
-        path = root / "patterns" / f"{name}.json" if isinstance(name, str) and _ID.fullmatch(name) else None
+        path: Any = root / "patterns" / f"{name}.json" if isinstance(name, str) and ID_SHAPE.fullmatch(name) else None
         if path is not None and path.is_file():
             files[f"patterns/{name}.json"] = path.read_bytes()
             for spawner in (read_json(path) or {}).get("spawners") or []:
                 image = spawner.get("image") if isinstance(spawner, dict) else None
-                if isinstance(image, str) and _ID.fullmatch(image) and (root / "bullets" / f"{image}.png").is_file():
+                if isinstance(image, str) and ID_SHAPE.fullmatch(image) and (root / "bullets" / f"{image}.png").is_file():
                     files[f"bullets/{image}.png"] = (root / "bullets" / f"{image}.png").read_bytes()
     sounds = data.get("sounds") if isinstance(data.get("sounds"), dict) else {}
     for key, name in sounds.items():
         folder = "voices" if key == "voice" else "sounds"
         for suffix in SOUND_SUFFIXES:
-            path = root / folder / f"{name}{suffix}" if isinstance(name, str) and _ID.fullmatch(name) else None
+            path = root / folder / f"{name}{suffix}" if isinstance(name, str) and ID_SHAPE.fullmatch(name) else None
             if path is not None and path.is_file():
                 files[f"{folder}/{name}{suffix}"] = path.read_bytes()
                 break
@@ -195,7 +202,7 @@ def bundle_enemy(root, data, files=None):
 
 def bundle_look(root, sprite, files):
     """A world's look (sprites/<name>.json and its .png, or a plain .png), under its own name."""
-    if not (isinstance(sprite, str) and _ID.fullmatch(sprite)):
+    if not (isinstance(sprite, str) and ID_SHAPE.fullmatch(sprite)):
         return
     sheet = root / "sprites" / f"{sprite}.json"
     if sheet.is_file():
@@ -231,7 +238,7 @@ def read_zip(source, error, noun, folders=None):
                 raise error(f"A{'n' if noun[0] in 'aeiou' else ''} {noun}'s .zip can only hold its .json, and "
                             f"{listed} files, not '{name}'.")
             stem = PurePosixPath(name).stem
-            if not _ID.fullmatch(stem):
+            if not ID_SHAPE.fullmatch(stem):
                 raise error(f"'{name}': file names can only use letters, numbers, - and _.")
             limit = MAX_FILE_BYTES if suffix == ".json" else \
                 MAX_BACKGROUND_BYTES if parts[0] == "backgrounds" else MAX_PART_BYTES
@@ -363,10 +370,12 @@ def starts_battle(value, test, depth=0):
     return False
 
 
-def scripts_using(root, test, words="starts it"):
+def scripts_using(root: Any, test, words="starts it"):
     """In words, the scripts in a world (dialogue/, scripts/) with a battle step test() accepts."""
-    out = []
+    out: list = []
+    folder: Any
     for folder in ("dialogue", "scripts"):
+        path: Any
         for path in sorted((root / folder).glob("*.json")):
             data = read_json(path)
             if not isinstance(data, dict):

@@ -15,6 +15,7 @@ saved: what's saved, when `data` is a draft). on_close() goes back to the title 
 exported, but not changed. The game's own patterns aren't listed: New can start from them.
 """
 import time
+from typing import Any
 
 import pygame
 
@@ -38,7 +39,7 @@ class PatternScreen:
         self.selected = None
         self.pending = None   # an import waiting for Replace / Keep both
         self.after_prompt = None
-        self.flow_cancel = None   # New attack from the character editor: Back from "Start from" goes there
+        self.flow_cancel: Any = None   # New attack from the character editor: Back from "Start from" goes there
 
         self.menu = Menu(panel, center, size=(1000, None), spacing=10)
         self.show = Cycle("Show", small, ["yours"], "yours", on_change=lambda key: self._show(key))
@@ -92,7 +93,7 @@ class PatternScreen:
         self.prompt.add(self.prompt_text)
         self.prompt.add(self.prompt_row, space_before=8)
         self.prompt_choices = []
-        self.prompt_back = None
+        self.prompt_back: Any = None
 
     @property
     def menus(self):
@@ -177,7 +178,7 @@ class PatternScreen:
         self._enable()
 
     @property
-    def entry(self):
+    def entry(self) -> Any:
         if self.selected is None or self.selected >= len(self.entries):
             return None
         return self.entries[self.selected]
@@ -232,9 +233,13 @@ class PatternScreen:
         if draft is not None:
             data, when = draft
             name = data.get("name") or "a new pattern"
+
+            def start_new():
+                lib.drop_draft(self.place, None)
+                self._choose_start()
             self.ask(f"There's an unsaved new pattern, {name}, from {_when(when)}. Open it?", [
                 ("Open it", lambda: self._edit(None, data)),
-                ("Start new", lambda: (lib.drop_draft(self.place, None), self._choose_start())),
+                ("Start new", start_new),
                 ("Cancel", None)], back=self.menu)
             return
         self._choose_start()
@@ -287,9 +292,13 @@ class PatternScreen:
         draft = lib.load_draft(self.place, entry.id)
         if draft is not None:
             data, when = draft
+
+            def saved_one():
+                lib.drop_draft(self.place, entry.id)
+                self._edit(entry.id, entry.data)
             self.ask(f"{entry.name} has unsaved changes from {_when(when)}. Open them?", [
                 ("Open them", lambda: self._edit(entry.id, data, saved=entry.data)),
-                ("Open the saved one", lambda: (lib.drop_draft(self.place, entry.id), self._edit(entry.id, entry.data))),
+                ("Open the saved one", saved_one),
                 ("Cancel", None)], back=self.menu)
             return
         self._edit(entry.id, entry.data)

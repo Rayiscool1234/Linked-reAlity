@@ -90,12 +90,12 @@ copies of the game older than 16c refuse them instead of showing half a world.
 """
 import copy
 import hashlib
-import json
 import math
 import re
 import shutil
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass
+from typing import Any
 
 import worldfiles as wf
 from areas import GAMES, TRAVEL_CLASS, battles_off, clean_area, clean_battles, clean_side, ref, spawn_name, with_battles
@@ -143,7 +143,7 @@ SIGN_BOX = (16, 16)
 POINT_BOX = (14, 8)
 MAX_NAME_ID = 64
 _ID = re.compile(r"[A-Za-z0-9_-]{1,64}")
-_FLAG_TEXT = re.compile(r"!?[A-Za-z0-9_-]{1,64}")
+FLAG_TEXT = re.compile(r"!?[A-Za-z0-9_-]{1,64}")
 _SHARED_LOOK = re.compile(r"~[0-9a-f]{64}")   # (16c.5) a look shared by fingerprint, not in the world
 _PLAYER_ID = re.compile(r"[0-9a-f]{24}")
 _PLACED_KEY = re.compile(r"p:[A-Za-z0-9_-]{1,64}")   # (16c.5) the live layer's changes to a world's placed thing
@@ -153,12 +153,14 @@ def look_name(value):
     """A look a placed thing may use: a name (the world's or the game's), or (16c.5, live
     things) "~" and a shared look's fingerprint."""
     return isinstance(value, str) and bool(_ID.fullmatch(value) or _SHARED_LOOK.fullmatch(value))
+
+
 _NEXT_OBJECT_ID = 1_000_000      # placed things' object ids start here (Tiled's are smaller)
 
 DRAFTS = wf.Drafts("rooms", "room")
 
 
-def empty():
+def empty() -> Any:
     return {"format": FORMAT, "things": [], "room": {}, "tiled": {}}
 
 
@@ -200,7 +202,7 @@ def check_layer(raw, where="placed"):
             else:
                 problems.append(f"{where}: the room's music must be a track name")
         if "enter" in room:
-            talk = _check_talk(room["enter"], f"{where}: on entering", problems)
+            talk = check_talk(room["enter"], f"{where}: on entering", problems)
             if talk:
                 layer["room"]["enter"] = talk
         if "area" in room:   # (19f.3; "" takes a map's own area away)
@@ -216,20 +218,20 @@ def check_layer(raw, where="placed"):
             if not (isinstance(key, str) and (key.isdigit() or _PLACED_KEY.fullmatch(key))
                     and isinstance(change, dict)):
                 continue
-            clean = {}
-            if change.get("hidden") is True:
-                clean["hidden"] = True
-            x, y = _number(change.get("x")), _number(change.get("y"))
+            cleaned = {}
+            if wf.is_yes(change.get("hidden")):
+                cleaned["hidden"] = True
+            x, y = to_number(change.get("x")), to_number(change.get("y"))
             if x is not None and y is not None:
-                clean["x"], clean["y"] = x, y
+                cleaned["x"], cleaned["y"] = x, y
             if look_name(change.get("sprite")):
-                clean["sprite"] = change["sprite"]
+                cleaned["sprite"] = change["sprite"]
             if "talk" in change:
-                talk = _check_talk(change["talk"], f"{where}: Tiled object {key}", problems)
+                talk = check_talk(change["talk"], f"{where}: Tiled object {key}", problems)
                 if talk:
-                    clean["talk"] = talk
-            if clean:
-                layer["tiled"][key] = clean
+                    cleaned["talk"] = talk
+            if cleaned:
+                layer["tiled"][key] = cleaned
     return layer, problems
 
 
@@ -241,22 +243,22 @@ def _check_thing(raw, where, problems):
     if not isinstance(raw.get("id"), str) or not _ID.fullmatch(raw["id"]):
         problems.append(f"{where}: needs an \"id\" (letters, digits, _ and -)")
         return None
-    x, y = _number(raw.get("x")), _number(raw.get("y"))
+    x, y = to_number(raw.get("x")), to_number(raw.get("y"))
     if x is None or y is None:
         problems.append(f"{where}: needs numbers \"x\" and \"y\"")
         return None
-    thing = {"id": raw["id"], "kind": kind, "x": x, "y": y}
+    thing: Any = {"id": raw["id"], "kind": kind, "x": x, "y": y}
     name = raw.get("name")
     if isinstance(name, str) and " ".join(name.split()):
         thing["name"] = " ".join(name.split())[:MAX_NAME]
     if "if" in raw:
         cond = raw["if"]
-        if isinstance(cond, str) and _FLAG_TEXT.fullmatch(cond.strip()):
+        if isinstance(cond, str) and FLAG_TEXT.fullmatch(cond.strip()):
             thing["if"] = cond.strip()
         elif cond not in (None, ""):
             problems.append(f"{where}: \"if\" must be a flag, or ! and a flag")
     if kind in RECT_KINDS:
-        w, h = _number(raw.get("w")), _number(raw.get("h"))
+        w, h = to_number(raw.get("w")), to_number(raw.get("h"))
         thing["w"] = min(MAX_SIDE, max(4, w if w is not None else 16))
         thing["h"] = min(MAX_SIDE, max(4, h if h is not None else 16))
     if look_name(raw.get("sprite")):
@@ -282,7 +284,7 @@ def _check_thing(raw, where, problems):
     if kind == "shop":   # (16d)
         if isinstance(raw.get("shop"), str) and _ID.fullmatch(raw["shop"]):
             thing["shop"] = raw["shop"]
-            if raw.get("server") is True:
+            if wf.is_yes(raw.get("server")):
                 thing["server"] = True
         intro = raw.get("intro")
         if isinstance(intro, str) and intro.strip():
@@ -299,7 +301,7 @@ def _check_thing(raw, where, problems):
         if raw.get("layer") == "under":
             thing["layer"] = "under"
     if kind in TALKERS:
-        talk = _check_talk({k: raw[k] for k in ("talk", "script") if k in raw}, where, problems)
+        talk = check_talk({k: raw[k] for k in ("talk", "script") if k in raw}, where, problems)
         if talk:
             thing.update(talk)
     if kind == "trigger" and raw.get("once") is True:
@@ -320,7 +322,7 @@ def _check_thing(raw, where, problems):
                 thing[key] = raw[key]
         if isinstance(raw.get("transition"), str) and _ID.fullmatch(raw["transition"]):   # (19e)
             thing["transition"] = raw["transition"]
-        if raw.get("press") is True:
+        if wf.is_yes(raw.get("press")):
             thing["press"] = True
             if isinstance(raw.get("locked"), str) and _ID.fullmatch(raw["locked"]):
                 thing["locked"] = raw["locked"]
@@ -348,7 +350,7 @@ def _check_thing(raw, where, problems):
     return thing
 
 
-def _check_talk(raw, where, problems):
+def check_talk(raw, where, problems):
     """{"talk": {...}} or {"script": name} (or {} when there's nothing to say)."""
     if not isinstance(raw, dict):
         return {}
@@ -364,26 +366,26 @@ def _check_talk(raw, where, problems):
             problems.append(f"{at}: must be an object with \"text\"")
             continue
         text = page.get("text")
-        clean = {"text": text[:MAX_TEXT] if isinstance(text, str) else ""}
+        cleaned: dict = {"text": text[:MAX_TEXT] if isinstance(text, str) else ""}
         if isinstance(page.get("face"), str) and _ID.fullmatch(page["face"]):
-            clean["face"] = page["face"]
+            cleaned["face"] = page["face"]
         if isinstance(page.get("voice"), str) and (page["voice"] == "" or _ID.fullmatch(page["voice"])):
-            clean["voice"] = page["voice"]
+            cleaned["voice"] = page["voice"]
         choices = []
         for choice in (page.get("choices") or [])[:MAX_CHOICES] if isinstance(page.get("choices"), list) else []:
             if isinstance(choice, dict) and isinstance(choice.get("text"), str):
-                c = {"text": " ".join(choice["text"].split())[:MAX_CHOICE_TEXT] or "..."}
+                c: dict = {"text": " ".join(choice["text"].split())[:MAX_CHOICE_TEXT] or "..."}
                 go = choice.get("go")
                 if isinstance(go, int) and not isinstance(go, bool) and 0 <= go < MAX_PAGES:
                     c["go"] = go
                 choices.append(c)
         if choices:
-            clean["choices"] = choices
+            cleaned["choices"] = choices
         effects = [e for e in (_check_effect(e) for e in (page.get("effects") or [])[:MAX_EFFECTS]
                                if isinstance(page.get("effects"), list)) if e]
         if effects:
-            clean["effects"] = effects
-        pages.append(clean)
+            cleaned["effects"] = effects
+        pages.append(cleaned)
     return {"talk": {"pages": pages}} if pages else {}
 
 
@@ -420,24 +422,24 @@ def _check_effect(raw):
         if isinstance(raw.get("transition"), str) and _ID.fullmatch(raw["transition"]):   # (19e)
             out["transition"] = raw["transition"]
     elif do == "move":   # (19e) someone walks to a spot
-        x, y = _number(raw.get("x")), _number(raw.get("y"))
+        x, y = to_number(raw.get("x")), to_number(raw.get("y"))
         if x is None or y is None:
             return None
         out.update(who=_who(raw.get("who")), x=x, y=y)
-        if raw.get("run") is True:
+        if wf.is_yes(raw.get("run")):
             out["run"] = True
     elif do == "camera":
-        if raw.get("back") is True:
+        if wf.is_yes(raw.get("back")):
             out["back"] = True
         elif isinstance(raw.get("follow"), str) and _ID.fullmatch(raw["follow"]):
             out["follow"] = raw["follow"]
         else:
-            x, y = _number(raw.get("x")), _number(raw.get("y"))
+            x, y = to_number(raw.get("x")), to_number(raw.get("y"))
             if x is None or y is None:
                 return None
             out.update(x=x, y=y)
     elif do == "fade":
-        if raw.get("back") is True:
+        if wf.is_yes(raw.get("back")):
             out["back"] = True
         else:
             out["color"] = raw.get("color") if raw.get("color") in CUTSCENE_COLORS else "black"
@@ -465,7 +467,7 @@ def _who(value):
     return value if isinstance(value, str) and _ID.fullmatch(value) else "player"
 
 
-def _number(value):
+def to_number(value):
     if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
         return None
     value = max(-MAX_SIDE, min(MAX_SIDE, value))
@@ -518,7 +520,7 @@ def load_layer(root, room_id):
     return check_layer(raw, f"placed/{room_id}.json")
 
 
-def save_layer(place, room_id, layer, old_id=None):
+def save_layer(place, room_id, layer, **_old):
     """Write placed/<room>.json (or remove it when nothing's left), and mark the world as
     needing this version of the game. Raises OSError."""
     root = place.world_root
@@ -534,7 +536,7 @@ def save_layer(place, room_id, layer, old_id=None):
     drop_draft(place, room_id)
 
 
-def server_live_path(root, room_id):
+def server_live_path(root, room_id) -> Any:
     """(16c.5) Where your own server (hosted from the game) keeps a room's live things for
     this world: UserData/servers/<world id>/live/<room>.json. None if the world can't be read."""
     from paths import USER_DIR
@@ -546,21 +548,22 @@ def server_live_path(root, room_id):
     return USER_DIR / "servers" / world_id / "live" / f"{room_id}.json"
 
 
-def merge_live(place, room_id, live):
+def merge_live(place, room_id, live: Any):
     """(16c.5) "Copy into my world": a room's live things (from your server) added to the
     world's placed/<room>.json, with new ids and without who placed them; their changes to
     the world's own things are made in the world's file too. Returns how many things were
     copied. Raises OSError."""
     from worlds import World, read_manifest
-    live = check_layer(live)[0]
-    layer = load_layer(place.world_root, room_id)[0]
+    live: Any = check_layer(live)[0]
+    layer: Any = load_layer(place.world_root, room_id)[0]
     world = World(read_manifest(place.world_root))
     copied = 0
     shops = {}   # (16d) a server shop's id -> its copy among the world's shops
+    thing: Any
     for thing in live["things"]:
         if len(layer["things"]) >= MAX_THINGS:
             break
-        new = {k: v for k, v in copy.deepcopy(thing).items() if k not in ("by", "by_name", "at")}
+        new: dict = {k: v for k, v in copy.deepcopy(thing).items() if k not in ("by", "by_name", "at")}
         new["id"] = next_id(layer)
         if new["kind"] == "shop" and new.pop("server", False) and new.get("shop"):
             new["shop"] = shops.get(new["shop"]) or _bring_shop(place, room_id, new["shop"], shops)
@@ -587,9 +590,9 @@ def merge_live(place, room_id, live):
                 thing["x"], thing["y"] = change["x"], change["y"]
             else:
                 sprite = thing.get("sprite") or {"person": "player", "chest": CHEST_LOOK}.get(thing["kind"])
-                sheet = world.sheet(sprite)[0] if sprite else None
+                sheet: Any = world.sheet(sprite)[0] if sprite else None
                 w, h = sheet.hitbox if sheet is not None else SIGN_BOX
-                thing["x"], thing["y"] = _number(change["x"] + max(4, w) / 2), _number(change["y"] + max(4, h))
+                thing["x"], thing["y"] = to_number(change["x"] + max(4, w) / 2), to_number(change["y"] + max(4, h))
     layer["room"].update(copy.deepcopy(live["room"]))
     save_layer(place, room_id, layer)
     return copied
@@ -625,7 +628,7 @@ def save_draft(place, room_id, layer):
     DRAFTS.save(place, room_id, layer)
 
 
-def load_draft(place, room_id):
+def load_draft(place, room_id) -> Any:
     """(layer, when) of unsaved work newer than placed/<room>.json, or None."""
     draft = DRAFTS.load(place, room_id)
     saved = layer_path(place.world_root, room_id)
@@ -645,9 +648,9 @@ class RoomEntry:
     id: str
     name: str
     path: object
-    data: dict = None          # the placed layer (an empty one if nothing's placed yet)
+    data: dict | None = None          # the placed layer (an empty one if nothing's placed yet)
     usable: bool = True
-    problem: str = None
+    problem: str | None = None
     start: bool = False        # the world's start room
     things: int = 0
 
@@ -656,7 +659,8 @@ def list_rooms(place):
     root = place.world_root
     manifest = wf.read_json(root / "manifest.json") or {}
     start = manifest.get("start_room") if isinstance(manifest, dict) else None
-    out = []
+    out: list = []
+    path: Any
     for path in sorted((root / "rooms").glob("*.tmj")):
         if not _ID.fullmatch(path.stem):
             continue
@@ -744,6 +748,7 @@ def delete(place, entry):
 
 def _layers(root):
     """(room id, layer) for every placed file in a world."""
+    path: Any
     for path in sorted((root / "placed").glob("*.json")):
         if _ID.fullmatch(path.stem):
             yield path.stem, load_layer(root, path.stem)[0]
@@ -770,11 +775,12 @@ def thing_label(thing):
     return f"{KIND_NAMES[thing['kind']].lower()} {thing.get('name') or thing['id']}"
 
 
-def placed_users(root, kind, name):
+def placed_users(root, kind: Any, name):
     """In words, the placed things in a world that use an enemy, a battle or a room
     (kind: "enemy", "battle" or "room"; 16d: "item" for chests and talk that gives or
     takes it, "shop" for shopkeepers)."""
     out = []
+    layer: Any
     for room_id, layer in _layers(root):
         count = 0
         for thing in layer["things"]:
@@ -800,11 +806,12 @@ def placed_users(root, kind, name):
     return out
 
 
-def rename_refs(place, kind, old, new):
+def rename_refs(place, kind: Any, old, new):
     """Point the placed things in a world at a renamed enemy, battle or room. Returns how
     many were changed. Raises OSError."""
     root = place.world_root
     changed = 0
+    layer: Any
     for room_id, layer in list(_layers(root)):
         before = changed
         for thing in layer["things"]:
@@ -838,7 +845,8 @@ def users(place, room_id):
 def room_users(place, room_id):
     """In words: what leads to a room (placed doors, Tiled warps, scripts)."""
     root = place.world_root
-    out = [u for u in placed_users(root, "room", room_id)]
+    out: list = [u for u in placed_users(root, "room", room_id)]
+    path: Any
     for path in sorted((root / "rooms").glob("*.tmj")):
         if path.stem == room_id:
             continue
@@ -955,7 +963,7 @@ def talk_scripts(base, talk):
     out = {}
     for n, page in enumerate(pages):
         effects = [step for e in page.get("effects", []) for step in effect_steps(e)]
-        shown = {"text": page.get("text") or " "}
+        shown: Any = {"text": page.get("text") or " "}
         if page.get("face"):
             shown["face"] = page["face"]
         if "voice" in page:
@@ -973,7 +981,7 @@ def talk_scripts(base, talk):
     return out
 
 
-def apply(world, room_id, tmap, layer, source="placed", clean=None):
+def apply(world, room_id, tmap, layer, source="placed", cleaned=None):
     """Lay a room's placed layer over its freshly loaded map (worlds.World.room calls
     this): Tiled things hidden, moved or changed, the room's music and entering, and the
     placed things as map objects. Their scripts go into the world's dialogue. Returns
@@ -985,25 +993,25 @@ def apply(world, room_id, tmap, layer, source="placed", clean=None):
     given, is used on everything the things say (a player's word filter)."""
     problems = []
     where = f"{source}/{room_id}.json"
-    if clean is not None:
-        layer = _cleaned(layer, clean)
+    if cleaned is not None:
+        layer = _cleaned(layer, cleaned)
     book = world.dialogue()
     reader = ScriptReader(problems)
 
-    def add_scripts(scripts, label):
-        for name, raw in scripts.items():
-            steps, _face, _voice = reader.steps(raw, f"{where}: {label}")
-            book.scripts[name] = steps
+    def add_scripts(scripts, its_label):
+        for its_name, raw in scripts.items():
+            steps, _face, _voice = reader.steps(raw, f"{where}: {its_label}")
+            book.scripts[its_name] = steps
 
-    def talk_for(owner_id, talk, label):
+    def talk_for(owner_id, talk, its_label):
         """The script a TALK runs (a world script's name, or the first page's)."""
         if "script" in talk:
             if book.get(talk["script"]) is None:
-                problems.append(f"{where}: {label} runs the script '{talk['script']}', which doesn't exist")
+                problems.append(f"{where}: {its_label} runs the script '{talk['script']}', which doesn't exist")
             return talk["script"]
         if "talk" in talk and talk["talk"].get("pages"):
             base = script_name(room_id, owner_id, source=source)
-            add_scripts(talk_scripts(base, talk["talk"]), label)
+            add_scripts(talk_scripts(base, talk["talk"]), its_label)
             return f"{base}-0"
         return None
 
@@ -1061,20 +1069,20 @@ def apply(world, room_id, tmap, layer, source="placed", clean=None):
     return problems
 
 
-def _cleaned(layer, clean):
+def _cleaned(layer, cleaned):
     """A copy of a layer with clean() run over what its things say (16c.5)."""
     layer = copy.deepcopy(layer)
 
     def talk(holder):
         for page in ((holder or {}).get("talk") or {}).get("pages", []):
-            page["text"] = clean(page.get("text", ""))
+            page["text"] = cleaned(page.get("text", ""))
             for choice in page.get("choices", []):
-                choice["text"] = clean(choice.get("text", ""))
+                choice["text"] = cleaned(choice.get("text", ""))
     for thing in layer.get("things", []):
         talk(thing)
         for key in ("name", "lock_text", "intro"):
             if isinstance(thing.get(key), str):
-                thing[key] = clean(thing[key])
+                thing[key] = cleaned(thing[key])
     for change in layer.get("tiled", {}).values():
         talk(change.get("talk"))
     talk(layer.get("room", {}).get("enter"))
@@ -1096,7 +1104,7 @@ def _feet_object(object_id, name, cls, x, y, box, props, source="placed"):
     return MapObject(object_id, name, cls, "rect", x - w / 2, y - h, w, h, 0, props, source)
 
 
-def _objects(world, room_id, thing, object_id, talk_for, problems, label, where, source="placed"):
+def _objects(world, room_id, thing: Any, object_id, talk_for, problems, label, where, source="placed"):
     """The map objects for one placed thing (a chest is two: closed and open)."""
     kind, x, y = thing["kind"], thing["x"], thing["y"]
     name = thing.get("name") or thing["id"]
@@ -1105,9 +1113,12 @@ def _objects(world, room_id, thing, object_id, talk_for, problems, label, where,
         props["if"] = thing["if"]
     if thing.get("hint") is False:   # (19d fix 1)
         props["hint"] = False
-    rect = lambda cls, p: [MapObject(object_id, f"{source}-{thing['id']}", cls, "rect", x, y, thing["w"], thing["h"], 0,
-                                     p, source)]
-    feet = lambda oid, p: [_feet_object(oid, name, "", x, y, box, p, source)]
+
+    def rect(cls, p):
+        return [MapObject(object_id, f"{source}-{thing['id']}", cls, "rect", x, y, thing["w"], thing["h"], 0, p, source)]
+
+    def feet(oid, p):
+        return [_feet_object(oid, name, "", x, y, box, p, source)]
     if kind == "wall":
         return rect("wall", props)
     if kind == "effect":   # (19d) a point the room draws its effect at
@@ -1172,6 +1183,7 @@ def _objects(world, room_id, thing, object_id, talk_for, problems, label, where,
         sprite = thing.get("sprite") or TRAVEL_LOOK
         _sheet, box = _look_box(world, sprite, problems, where, label)
         props.update(sprite=sprite, solid=True, travel_spawn=spawn_name(thing["id"], source))
+        key: Any
         for key in ("locked", "lock_text"):
             if thing.get(key):
                 props[key] = thing[key]
@@ -1318,7 +1330,7 @@ def next_id(layer):
     return f"t{n}"
 
 
-def new_thing(kind, layer, x, y, tile=16):
+def new_thing(kind: Any, layer, x, y, tile=16):
     """A new thing of a kind at (x, y), with what it needs to work."""
     thing = {"id": next_id(layer), "kind": kind, "x": x, "y": y}
     count = sum(1 for t in layer.get("things", []) if t["kind"] == kind) + 1

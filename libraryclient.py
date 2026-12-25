@@ -15,6 +15,7 @@ drops, the next request opens it again.
 """
 import base64
 import time
+from typing import Any
 
 from netclient import NetClient
 
@@ -90,7 +91,7 @@ class LibraryClient:
                 events.append({"t": "progress", "what": "get", "done": len(entry["parts"]), "of": entry["count"]})
                 if len(entry["parts"]) == entry["count"]:
                     del self.pieces[message["id"]]
-                    blob = b"".join(entry["parts"].get(i, b"") for i in range(entry["count"]))
+                    blob: Any = b"".join(entry["parts"].get(i, b"") for i in range(entry["count"]))
                     events.append({"t": "got", "item": entry["item"], "blob": blob})
             elif kind == "lib_send" and self.upload_blob is not None:
                 blob, self.upload_blob = self.upload_blob, None

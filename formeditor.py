@@ -17,6 +17,7 @@ place (Enter keeps, Escape doesn't, Shift+Enter starts a new line); choices are 
 import copy
 import re
 import time
+from typing import Any
 
 import pygame
 
@@ -38,16 +39,22 @@ class FormEditor(EditorParts):
     TEXT_LIMIT = 300
     LIST_LIMIT = 20
     tab = 0
-    typing = None
+    typing: Any = None
     shown = None
 
     NOUN = "thing"
     SAVED_AS = "Saved as {id}.json."   # (16d: items say where else they're kept)
     item_id = None          # its file's id (None: not saved yet)
-    saved = None            # the model as saved (None: never saved)
+    saved: Any = None            # the model as saved (None: never saved)
     world_warned = False    # told about the world's fingerprint already
     visible = False
     away = False            # handed over to another screen for now
+    model: dict
+    ask: Any
+    history: Any
+    on_exit: Any
+    place: Any
+    scroll: Any
 
     def _changed(self, commit=True, merge=None):
         if commit:
@@ -56,10 +63,10 @@ class FormEditor(EditorParts):
     # --- Saving, leaving, drafts (the subclass gives its files: check_name, save, save_draft,
     #     drop_draft, clean, as enemylib and battlelib have them) ---
 
-    def _files(self):
+    def _files(self) -> Any:
         raise NotImplementedError
 
-    def _before_leave(self):
+    def _before_leave(self) -> bool:
         """Something to stop before leaving (a preview)? True: that was all."""
         return False
 
@@ -154,7 +161,7 @@ class FormEditor(EditorParts):
             self.model = self.history.redo()
             self._changed(commit=False)
 
-    def _get(self, path, default=None):
+    def _get(self, path, default=None) -> Any:
         value = self.model
         for key in path:
             if isinstance(value, dict):
@@ -186,7 +193,7 @@ class FormEditor(EditorParts):
         self._changed(commit, merge)
 
     def _add(self, path, value, limit):
-        items = self._get(path)
+        items: Any = self._get(path)
         if items is None:
             self._set(path, [], commit=False)
             items = self._get(path)
@@ -315,7 +322,7 @@ class FormEditor(EditorParts):
 
     def _press(self, pos, button):
         item = self._hot_at(pos)
-        action = None if item is None else item.right if button == 3 else item.click
+        action: Any = None if item is None else item.right if button == 3 else item.click
         if action is not None:
             action()
             play_sound("click")
@@ -328,7 +335,7 @@ class FormEditor(EditorParts):
         gap = (self.PANEL.width - sum(widths)) // len(self.TABS)
         for i, tab in enumerate(self.TABS):
             rect = pygame.Rect(x, y, widths[i] + gap - 2, 32)
-            self._button(surface, rect, tab, lambda i=i: self._switch(i), self.TAB_HELP[tab], active=i == self.tab)
+            self._button(surface, rect, tab, lambda n=i: self._switch(n), self.TAB_HELP[tab], active=i == self.tab)
             if i == self.tab:
                 surface.fill(YELLOW, (rect.x + 6, rect.bottom, rect.width - 12, 2))
             x += widths[i] + gap
@@ -359,7 +366,7 @@ class FormEditor(EditorParts):
             self._text(surface, text, (x, y + 8), YELLOW)
             if note:
                 self._text(surface, note, (x + self._width(text) + 12, y + 14), GREY, font=self.tiny)
-        return (40, draw)
+        return 40, draw
 
     def _note(self, text, color=GREY):
         lines = wrap_text(self.tiny, text, self.PANEL.width - 16)
@@ -367,21 +374,21 @@ class FormEditor(EditorParts):
         def draw(surface, x, y):
             for i, line in enumerate(lines):
                 self._text(surface, line, (x, y + 2 + i * 19), color, font=self.tiny)
-        return (len(lines) * 19 + 8, draw)
+        return len(lines) * 19 + 8, draw
 
-    def _label(self, surface, x, y, text, help):
+    def _label(self, surface, x, y, text, tip):
         w = self._text(surface, text, (x, y + 2), GREY)
-        self.hot.append(Hot((x, y, max(w, 1), 30), None, help))
+        self.hot.append(Hot((x, y, max(w, 1), 30), None, tip))
 
     def _number_row(self, path, spec_key, label=None):
         def draw(surface, x, y):
             spec = self.NUMBERS[spec_key]
             self._label(surface, x, y, label or spec[0], spec[6])
             self._number(surface, x + self.LABEL_W, y, path, spec_key)
-        return (self.ROW, draw)
+        return self.ROW, draw
 
     def _number(self, surface, x, y, path, spec_key, width=72, suffix=""):
-        label, low, high, step, whole, none_word, help = self.NUMBERS[spec_key]
+        label, low, high, step, whole, none_word, tip = self.NUMBERS[spec_key]
         value = self._value(path, spec_key)
         minus = pygame.Rect(x, y + 3, 22, 24)
         box = pygame.Rect(minus.right + 3, y, width, 30)
@@ -394,27 +401,27 @@ class FormEditor(EditorParts):
             surface.fill(color, (cx - 5, cy - 1, 10, 2))
             if sign > 0:
                 surface.fill(color, (cx - 1, cy - 5, 2, 10))
-            self.hot.append(Hot(rect, lambda s=sign: self._step(path, spec_key, s), help + " (Shift: bigger steps.)"))
-        typing = self.typing is not None and self.typing["path"] == path
+            self.hot.append(Hot(rect, lambda s=sign: self._step(path, spec_key, s), tip + " (Shift: bigger steps.)"))
+        typing: Any = self.typing if self.typing is not None and self.typing["path"] == path else None
         pygame.draw.rect(surface, YELLOW if typing else WHITE if box.collidepoint(mouse) else DARK, box, width=1)
-        text = self.typing["text"] if typing else (none_word if value is None else
-                                                   f"{value:g}" if isinstance(value, float) else str(value))
+        text = typing["text"] if typing else (none_word if value is None else
+                                              f"{value:g}" if isinstance(value, float) else str(value))
         text += "" if typing or value is None else suffix
         image = self.small.render(fit_text(self.small, text, box.width - 4), True, YELLOW if typing else WHITE)
         surface.blit(image, (box.centerx - image.get_width() // 2, box.centery - image.get_height() // 2))
         if typing and int(time.time() * 2) % 2 == 0:
             surface.fill(YELLOW, (box.centerx + image.get_width() // 2 + 2, box.y + 6, 2, box.height - 12))
         self.hot.append(Hot(box, lambda: self._start_typing(path, "number", 8, spec=spec_key),
-                            help + " Click to type a number."))
+                            tip + " Click to type a number."))
         return plus.right
 
-    def _text_box(self, surface, rect, path, help, limit=None, preview=None, kind="text"):
+    def _text_box(self, surface, rect, path, tip, limit=None, preview=None, kind="text"):
         limit = limit or self.TEXT_LIMIT
-        typing = self.typing is not None and self.typing["path"] == path
+        typing: Any = self.typing if self.typing is not None and self.typing["path"] == path else None
         hovered = rect.collidepoint(pygame.mouse.get_pos())
         pygame.draw.rect(surface, YELLOW if typing else WHITE if hovered else DARK, rect, width=2)
         value = self._get(path)
-        text = self.typing["text"] if typing else str(value or "")
+        text = typing["text"] if typing else str(value or "")
         flat = text.replace("\n", " / ")
         shown = tail(self.small, flat, rect.width - 20) if typing else fit_text(self.small, flat, rect.width - 14)
         if not text and not typing:
@@ -429,35 +436,35 @@ class FormEditor(EditorParts):
         def click():
             self._start_typing(path, kind, limit, preview)
         lines = " Shift+Enter starts a new line." if kind == "text" and path != ("name",) else ""
-        self.hot.append(Hot(rect, click, help + " Click to change it." + lines))
+        self.hot.append(Hot(rect, click, tip + " Click to change it." + lines))
         return rect.right
 
-    def _text_row(self, label, path, help, preview="box"):
+    def _text_row(self, label, path, tip, preview="box"):
         def draw(surface, x, y):
-            self._label(surface, x, y, label, help)
-            self._text_box(surface, pygame.Rect(x + self.LABEL_W - 40, y, self.PANEL.width - self.LABEL_W + 30, 30), path, help,
+            self._label(surface, x, y, label, tip)
+            self._text_box(surface, pygame.Rect(x + self.LABEL_W - 40, y, self.PANEL.width - self.LABEL_W + 30, 30), path, tip,
                            preview=preview)
-        return (self.ROW, draw)
+        return self.ROW, draw
 
-    def _cycle(self, surface, rect, value, names, step, help, enabled=True):
+    def _cycle(self, surface, rect, value, names, step, tip, enabled=True):
         hovered = enabled and rect.collidepoint(pygame.mouse.get_pos())
         color = YELLOW if hovered else WHITE if enabled else DARK
         self._text(surface, "<", (rect.x + 2, rect.y + 2), GREY)
         self._text(surface, ">", (rect.right - 2, rect.y + 2), GREY, right=True)
         shown = fit_text(self.small, names.get(value, str(value)), rect.width - 44)
         self._text(surface, shown, (rect.centerx, rect.y + 2), color, center=True)
-        self.hot.append(Hot(rect, (lambda: step(1)) if enabled else None, help + " (Right-click goes back.)",
+        self.hot.append(Hot(rect, (lambda: step(1)) if enabled else None, tip + " (Right-click goes back.)",
                             right=(lambda: step(-1)) if enabled else None))
 
-    def _choice_row(self, label, path, options, help, default=None, width=None):
+    def _choice_row(self, label, path, options, tip, default=None, width=None):
         """A < value > row over [(value, name)]."""
         def draw(surface, x, y):
-            self._label(surface, x, y, label, help)
+            self._label(surface, x, y, label, tip)
             self._choice(surface, pygame.Rect(x + self.LABEL_W, y, width or self.PANEL.width - self.LABEL_W - 12, 30), path,
-                         options, help, default)
-        return (self.ROW, draw)
+                         options, tip, default)
+        return self.ROW, draw
 
-    def _choice(self, surface, rect, path, options, help, default=None):
+    def _choice(self, surface, rect, path, options, tip, default=None):
         values = [v for v, _n in options]
         value = self._get(path, default)
         names = dict(options)
@@ -465,32 +472,32 @@ class FormEditor(EditorParts):
         def step(direction):
             index = values.index(value) if value in values else -1
             self._set(path, values[(index + direction) % len(values)])
-        self._cycle(surface, rect, value, names, step, help, enabled=bool(values))
+        self._cycle(surface, rect, value, names, step, tip, enabled=bool(values))
 
-    def _toggle_row(self, label, path, help, default=True):
+    def _toggle_row(self, label, path, tip, default=True):
         def draw(surface, x, y):
-            self._label(surface, x, y, label, help)
+            self._label(surface, x, y, label, tip)
             value = bool(self._get(path, default))
             self._button(surface, (x + self.LABEL_W, y, 64, 30), "On" if value else "Off",
-                         lambda: self._set(path, not value), help, active=value)
-        return (self.ROW, draw)
+                         lambda: self._set(path, not value), tip, active=value)
+        return self.ROW, draw
 
     def _buttons_row(self, buttons):
         """[(text, action, help, enabled)] in a row."""
         def draw(surface, x, y):
-            for text, action, help, enabled in buttons:
+            for text, action, tip, enabled in buttons:
                 width = self._width(text) + 18
-                self._button(surface, (x, y, width, 30), text, action, help, enabled=enabled)
+                self._button(surface, (x, y, width, 30), text, action, tip, enabled=enabled)
                 x += width + 8
-        return (self.ROW, draw)
+        return self.ROW, draw
 
-    def _list_rows(self, label, path, help, preview, add_text):
+    def _list_rows(self, label, path, tip, preview, add_text):
         rows = [self._header(label)]
         items = self._get(path) or []
         for i in range(len(items)):
-            def draw(surface, x, y, i=i):
-                self._text_box(surface, pygame.Rect(x, y, self.PANEL.width - 50, 30), path + (i,), help, preview=preview)
-                self._button(surface, (x + self.PANEL.width - 44, y, 30, 30), "x", lambda: self._remove(path, i),
+            def draw(surface, x, y, n=i):
+                self._text_box(surface, pygame.Rect(x, y, self.PANEL.width - 50, 30), path + (n,), tip, preview=preview)
+                self._button(surface, (x + self.PANEL.width - 44, y, 30, 30), "x", lambda: self._remove(path, n),
                              "Remove this line.")
             rows.append((self.ROW, draw))
 

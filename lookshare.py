@@ -144,8 +144,8 @@ def _from_folder(path):
         names = {f"{subs[0].name}/{p.name}": p for p in subs[0].iterdir() if p.is_file()
                  and not p.name.startswith(".")}
 
-    def read(name, limit):
-        file = names[name]
+    def read(its_name, limit):
+        file = names[its_name]
         if file.stat().st_size > limit:
             raise LookShareError(f"{file.name} is too large.")
         return file.read_bytes()

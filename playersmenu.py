@@ -14,6 +14,7 @@ each one) and the Admin log; those who can ban also get Bans, to lift one. What 
 may do is the server's decision (moderation.py); this only offers it.
 """
 import time
+from typing import Any
 
 from rulesmenu import Stack
 from versions import note as version_note
@@ -103,7 +104,7 @@ class PlayersScreen:
 
     def back(self):
         self.close()
-        callback = self.callbacks.get("on_back")
+        callback: Any = self.callbacks.get("on_back")
         if callback:
             callback()
 
@@ -129,7 +130,7 @@ class PlayersScreen:
         self.tab_buttons = {name: Button(name, self.font, (0, 0), lambda n=name: self.show_tab(n))
                             for name in self.tabs}
         self.tab_row.widgets = list(self.tab_buttons.values()) if len(self.tabs) > 1 else []   # (one: no tabs)
-        self.tab_row._measure()
+        self.tab_row.measure()
 
     def show_tab(self, name, keep_note=False):
         self.tab = name
@@ -184,7 +185,7 @@ class PlayersScreen:
             rows.append((title, "  ·  ".join(bits), YELLOW if badge else WHITE))
         ids = [p.get("id") for p in players]
         self.player_list.set_items(rows, ids.index(self.selected_id) if self.selected_id in ids else None)
-        widgets = [self.player_list, self.reason]
+        widgets: list = [self.player_list, self.reason]
         first = [self.report_button, self.message_button, self.challenge_button]
         if session.can("mute"):
             first += [self.mute_time, self.mute_button, self.unmute_button]
@@ -210,7 +211,7 @@ class PlayersScreen:
         self.kick_warned = None
         self._refresh_buttons()
 
-    def _target(self):
+    def _target(self) -> Any:
         return next((p for p in self.shown if p.get("id") == self.selected_id), None)
 
     def _refresh_buttons(self):
@@ -230,14 +231,15 @@ class PlayersScreen:
             return
         if not self._reason():
             self.reason.focus()
-            return self._say(f"Write what {target['name']} did in the Reason box, then press Report.", WARN_COLOR)
+            self._say(f"Write what {target['name']} did in the Reason box, then press Report.", WARN_COLOR)
+            return
         self.session.send_mod("report", target=target["id"], reason=self._reason())
         self.reason.set_text("")
         self._say(f"Report about {target['name']} sent.", WHITE)
 
     def _message(self):
         target = self._target()
-        callback = self.callbacks.get("on_message")
+        callback: Any = self.callbacks.get("on_message")
         if target is not None and callback:
             self.close()
             callback(target["name"])
@@ -245,10 +247,11 @@ class PlayersScreen:
     def _challenge(self):
         """Challenge them to a friendly battle (main.py asks first)."""
         target = self._target()
-        callback = self.callbacks.get("on_challenge")
+        callback: Any = self.callbacks.get("on_challenge")
         if target is not None and callback:
             if target.get("id") == self.session.you:
-                return self._say("You can't challenge yourself.", WARN_COLOR)
+                self._say("You can't challenge yourself.", WARN_COLOR)
+                return
             self.close()
             callback(target)
 
@@ -265,11 +268,13 @@ class PlayersScreen:
         if target is None:
             return
         if self._reason():
-            return self._act("kick")
+            self._act("kick")
+            return
         warned = self.kick_warned
         if warned and warned[0] == target["id"] and time.monotonic() - warned[1] < KICK_CONFIRM:
             self.kick_warned = None
-            return self._act("kick", confirm=True)
+            self._act("kick", confirm=True)
+            return
         self.kick_warned = (target["id"], time.monotonic())
         self._say("No reason given: it'll be logged as \"no reason given\". Press Kick again to go ahead.",
                   WARN_COLOR)
@@ -280,7 +285,8 @@ class PlayersScreen:
             return
         if not self._reason():
             self.reason.focus()
-            return self._say("A ban needs a reason: write it in the Reason box.", WARN_COLOR)
+            self._say("A ban needs a reason: write it in the Reason box.", WARN_COLOR)
+            return
         self._act("ban", duration=self.ban_time.value)
 
     def _set_role(self):
@@ -333,17 +339,20 @@ class PlayersScreen:
     def _unplace_banned(self):
         index = self.ban_list.selected
         if index is None or index >= len(self.bans):
-            return self._say("Pick a ban first.", WARN_COLOR)
+            self._say("Pick a ban first.", WARN_COLOR)
+            return
         ban = self.bans[index]
         if not ban.get("placed"):
-            return self._say(f"{ban.get('name', 'They')} placed nothing.", GREY)
+            self._say(f"{ban.get('name', 'They')} placed nothing.", GREY)
+            return
         self.session.send_live("removeall", player=ban.get("pid"))
         self._say(f"Removing what {ban.get('name', 'they')} placed...", GREY)
 
     def _unban(self):
         index = self.ban_list.selected
         if index is None or index >= len(self.bans):
-            return self._say("Pick a ban to lift.", WARN_COLOR)
+            self._say("Pick a ban to lift.", WARN_COLOR)
+            return
         self.session.send_mod("unban", target=self.bans[index].get("pid"))
         self._say("Sent to the server...", GREY)
 

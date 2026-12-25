@@ -16,6 +16,7 @@ played is passed over for the game's. Worlds' own tracks aren't touched.
 """
 import os
 from pathlib import Path
+from typing import Any
 
 import pygame
 
@@ -82,7 +83,7 @@ class AudioManager:
         sound.set_volume(volume)
         sound.play()
 
-    def _get_sound(self, name):
+    def _get_sound(self, name) -> Any:
         """A cached Sound for a name in Assets/Audio/SFX, or for a full file path."""
         if not self.enabled:
             return None
@@ -199,11 +200,12 @@ class AudioManager:
                     return self._start_next()
             self._loaded = None
             self._fade_dir = 0
-            return
+            return None
         self._loaded = name
         self._fade = 0.0
         self._fade_dir = 1
         self._applied = 0.0
+        return None
 
     def _fade_out_current(self):
         if self._loaded is not None:
@@ -224,9 +226,10 @@ class AudioManager:
 
     # --- Helpers ---
 
-    def _init_mixer(self):
+    @staticmethod
+    def _init_mixer():
         try:
-            if pygame.mixer.get_init() is None:
+            if not pygame.mixer.get_init():
                 pygame.mixer.init()
         except (pygame.error, NotImplementedError) as err:
             # No sound card, no audio driver, or pygame built without the mixer

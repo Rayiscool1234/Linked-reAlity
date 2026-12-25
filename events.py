@@ -104,6 +104,7 @@ import math
 import re
 import time
 from dataclasses import dataclass, field
+from typing import Any
 
 from gamestate import NUMBER_STATS, ConditionError, compile_condition
 
@@ -122,15 +123,15 @@ _ID = re.compile(r"[A-Za-z0-9_-]{1,64}")
 @dataclass
 class Choice:
     label: str
-    next: str = None              # script to switch to
-    then: list = None             # steps to run, then carry on
+    next: str | None = None              # script to switch to
+    then: list | None = None             # steps to run, then carry on
     condition: object = None      # compiled condition; offered only when it holds
 
 
 @dataclass
 class Page:
     text: str
-    face: str = None              # portrait name, or None for no portrait
+    face: str | None = None              # portrait name, or None for no portrait
     voice: str = DEFAULT_VOICE    # voice name, or "" for silence
     choices: list = field(default_factory=list)
 
@@ -206,6 +207,8 @@ def color_rgb(value, default=(0, 0, 0)):
     if isinstance(value, str) and _HEX.fullmatch(value):
         return tuple(int(value[i:i + 2], 16) for i in (1, 3, 5))
     return default
+
+
 OUTCOMES = ("won", "spared", "fled", "lost")
 
 
@@ -261,7 +264,7 @@ class ScriptReader:
             self.problems.append(f"{where}: {err}")
             return None
 
-    def _page(self, raw, at, face, voice, depth):
+    def _page(self, raw, at, face: Any, voice, depth):
         if not isinstance(raw["text"], str):
             self.problems.append(f"{at}: \"text\" must be text")
             return None, face, voice
@@ -305,8 +308,8 @@ class ScriptReader:
                 else:
                     self.problems.append(f"{at}: a choice's \"next\" must be a script name")
             if "then" in choice:
-                item.then = self.steps(choice["then"], f"{at} choice '{label}'", face, voice,
-                                       depth + 1)[0]
+                then: Any = self.steps(choice["then"], f"{at} choice '{label}'", face, voice, depth + 1)
+                item.then = then[0]
             if item.next and item.then is not None:
                 self.problems.append(f"{at}: choice '{label}' has both \"next\" and \"then\"; "
                                      "using \"then\"")
@@ -421,12 +424,13 @@ def _check_arg(kind, value):
     return value, None  # "number"
 
 
-def _point(value):
+def _point(value: Any):
     """(19e) [x, y]: (the spot as a tuple of floats, None) or (None, why not)."""
     if (isinstance(value, (list, tuple)) and len(value) == 2
             and all(isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v)
                     and abs(v) <= MAX_SPOT for v in value)):
-        return (float(value[0]), float(value[1])), None
+        x, y = value
+        return (float(x), float(y)), None
     return None, "must be a spot: [x, y]"
 
 
@@ -490,13 +494,19 @@ class ScriptRunner:
                 self.waiting = None
                 self._run()
 
+    def _run_on(self):
+        if not self.finished:
+            self._run()
+
     def _run(self):
         steps_run = 0
         while not self.finished:
             if not self.stack:
                 self._finish()
                 return
-            frame = self.stack[-1]
+            frame: Any = self.stack[-1]
+            steps: Any
+            index: Any
             steps, index = frame
             if index >= len(steps):
                 self.stack.pop()
@@ -599,7 +609,7 @@ class ScriptRunner:
             shop = getattr(context, "shop", None)
             if shop is None:
                 return True
-            shop(args, lambda: self._run() if not self.finished else None)
+            shop(args, self._run_on)
             return False
         elif name == "travel":   # (19f.3)
             travel = getattr(context, "travel", None)

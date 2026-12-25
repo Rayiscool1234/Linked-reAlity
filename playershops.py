@@ -40,6 +40,7 @@ To games:
     sold {text, money}       to the shopkeeper: what happened in their shop
 """
 import time
+from typing import Any
 
 import shoplib
 import versions
@@ -50,6 +51,8 @@ MAX_COUNT = 99            # of one thing in one sale
 
 
 class Sale:
+    ref: Any
+
     def __init__(self, sale_id, kind, seller, customer, item, count, total):
         self.id, self.kind = sale_id, kind              # kind: "buy" (the customer buys) or "sell"
         self.seller, self.customer = seller, customer
@@ -108,7 +111,7 @@ class PlayerShops:
         name = self.server.world.stat_rules().money_name
         return f"{amount} {name}"
 
-    def _player(self, pid):
+    def _player(self, pid) -> Any:
         return next((p for p in self.server.players.values() if p.id == pid and p.status == "joined"), None)
 
     # --- Messages ---
@@ -120,6 +123,7 @@ class PlayerShops:
         why = self.why_not(player)
         player.conn.send({"t": "shop", "do": "menu", "allowed": why is None, "why": why,
                           "open": player.shop is not None, "setup": player.shop})
+        return None
 
     def on_message(self, player, message):
         action = message.get("do")
@@ -153,6 +157,7 @@ class PlayerShops:
             self.server.mod.note_live(player, f"opened a shop in {player.room}")
         if player.customer is not None:
             player.customer.conn.send({"t": "shop", "do": "setup", "setup": setup})
+        return None
 
     def _on_close(self, player, _message):
         self.close(player, f"{player.name} closed their shop.", "Your shop is closed.")
@@ -181,9 +186,9 @@ class PlayerShops:
         self.server.send_status(customer)
 
     def _on_enter(self, player, message):
-        seller = self._player(message.get("seller"))
+        seller: Any = self._player(message.get("seller"))
         why = None
-        if seller is None or seller.shop is None:
+        if not seller or seller.shop is None:
             why = "Their shop isn't open."
         elif seller is player:
             why = "That's your own shop."
@@ -204,13 +209,14 @@ class PlayerShops:
                           "setup": seller.shop, "left": self._left_of(seller)})
         seller.conn.send({"t": "shop", "do": "customer", "name": player.name})
         self.server.send_status(player)
+        return None
 
     def _on_leave(self, player, _message):
         seller = player.shopping
         if seller is not None:
             self._part(player, seller)
 
-    def _left_of(self, seller):
+    def _left_of(self, seller: Any):
         """{"sells": {item: left}, "buys": {item: left}} for lines with "at most"."""
         out = {"sells": {}, "buys": {}}
         for side in ("sells", "buys"):
@@ -228,14 +234,15 @@ class PlayerShops:
     def _on_sell(self, player, message):
         self._start(player, message, "sell")
 
-    def _start(self, customer, message, kind):
+    def _start(self, customer, message, kind: Any):
         seller = customer.shopping
         sale_id_hint = message.get("ref")
         if seller is None or seller.shop is None:
             return customer.conn.send({"t": "shop", "do": "result", "ref": sale_id_hint, "result": "The shop closed."})
         side = "sells" if kind == "buy" else "buys"
+        count: Any
         item, count, price = message.get("item"), message.get("count"), message.get("price")
-        line = next((l for l in seller.shop[side] if l["item"] == item), None)
+        line: Any = next((line for line in seller.shop[side] if line["item"] == item), None)
         if any(s.customer is customer for s in self.sales.values()):
             return customer.conn.send({"t": "shop", "do": "result", "ref": sale_id_hint, "result": "* (One at a time.)"})
         if line is None:
@@ -246,7 +253,7 @@ class PlayerShops:
             return customer.conn.send({"t": "shop", "do": "result", "ref": sale_id_hint, "result": "changed"})
         if not (isinstance(count, int) and not isinstance(count, bool) and 1 <= count <= MAX_COUNT):
             return customer.conn.send({"t": "shop", "do": "result", "ref": sale_id_hint, "result": "* (How many?)"})
-        left = self._left_of(seller)[side].get(item)
+        left: Any = self._left_of(seller)[side].get(item)
         if left is not None and count > left:
             return customer.conn.send({"t": "shop", "do": "result", "ref": sale_id_hint, "result": "sold_out"})
         problem = self._item_problem(item) or self.why_not(seller)
@@ -262,9 +269,10 @@ class PlayerShops:
         giver, payer = sale.giver_of_item(), sale.payer()
         giver.conn.send({"t": "shop", "do": "hold", "sale": sale.id, "give": {"item": item, "count": count}})
         payer.conn.send({"t": "shop", "do": "hold", "sale": sale.id, "give": {"money": total}})
+        return None
 
     def _on_held(self, player, message):
-        sale = self.sales.get(message.get("sale"))
+        sale: Any = self.sales.get(message.get("sale"))
         if sale is None or player not in (sale.seller, sale.customer):
             return
         if message.get("ok") is not True:

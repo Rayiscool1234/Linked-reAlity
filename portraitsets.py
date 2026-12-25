@@ -21,6 +21,7 @@ import shutil
 import zipfile
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
+from typing import Any
 
 from importer import LABEL, label
 from paths import USER_DIR
@@ -70,7 +71,8 @@ def load_set(folder):
 def list_sets():
     if not SETS_DIR.is_dir():
         return []
-    sets = [load_set(f) for f in sorted(SETS_DIR.iterdir()) if f.is_dir() and _NAME.fullmatch(f.name)]
+    found: Any = sorted(SETS_DIR.iterdir())
+    sets = [load_set(f) for f in found if f.is_dir() and _NAME.fullmatch(f.name)]
     return sorted(sets, key=lambda s: s.name.lower())
 
 
@@ -177,7 +179,7 @@ def read_pictures(path):
     path = Path(path)
     found = []
     if path.is_dir():
-        for p in sorted(path.iterdir(), key=lambda p: p.name.lower()):
+        for p in sorted(path.iterdir(), key=lambda q: q.name.lower()):
             if p.suffix.lower() == ".png" and p.is_file():
                 if p.stat().st_size > MAX_FACE_BYTES:
                     raise PortraitError(f"{p.name} is larger than {MAX_FACE_BYTES >> 10} KB.")

@@ -26,12 +26,13 @@ import copy
 import math
 import threading
 import time
+from typing import Any
 
 import pygame
 
 from abilities import DAMAGE_ELEMENTS, ELEMENT_COLOURS, ELEMENT_NAMES
 from battle import MAX_ACTS, MAX_DROPS, MAX_EFFECTS, MAX_LINES, MAX_TEXT, BattleBook
-from battlescreen import _fire, _heart, _move
+from battlescreen import _fire, _move
 import souldraw   # (19a)
 from bullets import Wave
 from editorkit import DARK, OK, RED, WARN, History, Hot, held_ctrl, held_shift
@@ -43,7 +44,7 @@ from sheetimport import SheetImporter
 from spritelib import SpriteLibrary
 from sprites import placeholder_sheet
 from textmarkup import parse as parse_markup
-from ui import GREY, WHITE, YELLOW, fit_text, play_sound, wrap_text
+from ui import GREY, WHITE, YELLOW, fit_text, wrap_text
 from worlds import World, WorldError, read_manifest
 
 # --- Where things are (the window is 1280x720) ---
@@ -119,8 +120,8 @@ TEXTS = {
 class _Files:
     """What the form editor saves with (enemylib)."""
     check_name, save, save_draft, drop_draft, clean = (staticmethod(check_name), staticmethod(save_enemy),
-                                                      staticmethod(save_draft), staticmethod(drop_draft),
-                                                      staticmethod(clean))
+                                                       staticmethod(save_draft), staticmethod(drop_draft),
+                                                       staticmethod(clean))
 
 
 FILES = _Files()
@@ -130,6 +131,24 @@ class EnemyEditor(FormEditor):
     flash_area = STAGE
     NUMBERS, DEFAULTS, NUMBER_START, TABS, TAB_HELP = NUMBERS, DEFAULTS, NUMBER_START, TABS, TAB_HELP
     PANEL, LABEL_W, ROW, TEXT_LIMIT, LIST_LIMIT = PANEL, LABEL_W, ROW, MAX_TEXT, MAX_LINES
+    ask: Any
+    on_exit: Any
+    on_fight: Any
+    on_pattern: Any
+    play: Any
+    parties: list
+    party: str
+    invincible: bool
+    history: Any
+    scroll: dict
+    animation: str
+    anim_time: float
+    preview: Any
+    last_draft: float
+    peaks: dict
+    peak_job: Any
+    add_pattern: Any
+    world: Any
 
     def __init__(self, font, small):
         self.font, self.small = font, small
@@ -185,7 +204,7 @@ class EnemyEditor(FormEditor):
             self.world = None
         self.book = BattleBook(root)
         self.offer = choices(self.place)
-        state = self.world.new_state() if self.world is not None else None
+        state: Any = self.world.new_state() if self.world is not None else None
         self.start = ({"at": state.stat("at"), "df": state.stat("df"), "max_hp": state.stats["max_hp"]}
                       if state is not None else {"at": 10, "df": 10, "max_hp": 20})
         patterns = [p[0] for p in self.offer.patterns]
@@ -197,10 +216,16 @@ class EnemyEditor(FormEditor):
         self.visible = False
         self.preview = None
 
-    enemy_id = property(lambda self: self.item_id, lambda self, value: setattr(self, "item_id", value))
+    @property
+    def enemy_id(self):
+        return self.item_id
+
+    @enemy_id.setter
+    def enemy_id(self, value):
+        self.item_id = value
     NOUN = "enemy"
 
-    def _files(self):
+    def _files(self) -> Any:
         return FILES
 
     def _before_leave(self):
@@ -268,7 +293,7 @@ class EnemyEditor(FormEditor):
 
     def _play_attack(self, index):
         self._stop_typing()
-        attack = self.enemy.attacks[index] if index < len(self.enemy.attacks) else None
+        attack: Any = self.enemy.attacks[index] if index < len(self.enemy.attacks) else None
         if attack is None:
             self._flash("That attack can't play: its pattern isn't there.", RED)
             return
@@ -324,9 +349,9 @@ class EnemyEditor(FormEditor):
             return
 
         def work():
-            for key, pattern in wanted:
-                if key not in self.peaks:
-                    self.peaks[key] = bullet_peak(pattern, key[1])
+            for its_key, pattern in wanted:
+                if its_key not in self.peaks:
+                    self.peaks[its_key] = bullet_peak(pattern, its_key[1])
             self.peak_job = None
             self._want_peaks()
         thread = threading.Thread(target=work, daemon=True)
@@ -379,7 +404,7 @@ class EnemyEditor(FormEditor):
                 return
             self._load_world()   # (one of yours may have just been copied into the world)
             if self.world is not None:
-                self.world._sheets.pop(name, None)
+                self.world.forget_sheet(name)
             self._set(("sprite",), name)
             self._flash(f"{self.name} looks like {name} now.", OK)
         self.library.open(self.place.world_root, picked, current=self.model.get("sprite"), ask=self.ask,
@@ -395,7 +420,7 @@ class EnemyEditor(FormEditor):
     def _sheet_done(self, name):
         self._load_world()
         if self.world is not None:
-            self.world._sheets.pop(name, None)
+            self.world.forget_sheet(name)
         if name:
             self._set(("sprite",), name)
             self._flash(f"Made the look {name} (sprites/{name}.png and .json) and gave it to {self.name}.", OK)
@@ -469,9 +494,9 @@ class EnemyEditor(FormEditor):
                    ("Save", self.save, not self.place.read_only, "Save it (Ctrl+S)."),
                    ("Back", self.leave, True, "Back to the enemy list (Escape).")]
         right = 1274
-        for text, action, enabled, help in reversed(buttons):
+        for text, action, enabled, tip in reversed(buttons):
             width = self._width(text) + 16
-            self._button(surface, (right - width, y - 3, width, 36), text, action, help, enabled=enabled)
+            self._button(surface, (right - width, y - 3, width, 36), text, action, tip, enabled=enabled)
             right -= width + 2
         self._text_box(surface, pygame.Rect(8, y - 1, 300, 32), ("name",), TEXTS["name"], limit=MAX_NAME)
         where = f"{self.place.name}: enemies/{self.enemy_id}.json" if self.enemy_id else \
@@ -515,7 +540,7 @@ class EnemyEditor(FormEditor):
 
     def _draw_bubble(self, surface, text, at):
         lines = wrap_text(self.small, _plain(text) or " ", 260)[:3]
-        width = max(self._width(l) for l in lines) + 24
+        width = max(self._width(line) for line in lines) + 24
         rect = pygame.Rect(at[0], at[1] - 10, width, len(lines) * 26 + 14)
         if rect.right > STAGE.right - 8:
             rect.right = STAGE.right - 8
@@ -537,13 +562,14 @@ class EnemyEditor(FormEditor):
                 souldraw.draw_bullet(surface, b)
         souldraw.draw_over(surface, wave)
         self._text(surface, f"{self.preview['name']} at strength {self.preview['strength']:.1f}: arrow keys move, "
-                            f"Space or Escape stops. Hits: {self.preview['hits']}",
+                   f"Space or Escape stops. Hits: {self.preview['hits']}",
                    (STAGE.x + 10, STAGE.y + 8), GREY, font=self.tiny)
 
     def _draw_box(self, surface):
         pygame.draw.rect(surface, (0, 0, 0), BOX)
         pygame.draw.rect(surface, WHITE, BOX, width=3)
-        kind, text = self.shown if self.shown is not None and self.shown[0] == "box" else ("box", None)
+        shown: Any = self.shown
+        text = shown[1] if shown and shown[0] == "box" else None
         if text is None:
             text = self.model.get("intro") or next(iter(self.model.get("flavor") or []), "") or \
                 f"* {self.enemy.name} draws near!"
@@ -566,10 +592,10 @@ class EnemyEditor(FormEditor):
                     "Who fights it in Fight it now.")
         x = 14 + w + 10 + 300 + 18
         w = self._text(surface, "Invincible", (x, y + 2), GREY)
-        help = "On: its bullets do no damage in Fight it now, so you can see every attack."
-        self.hot.append(Hot((x, y, w, 30), None, help))
+        tip = "On: its bullets do no damage in Fight it now, so you can see every attack."
+        self.hot.append(Hot((x, y, w, 30), None, tip))
         self._button(surface, (x + w + 8, y, 60, 30), "On" if self.invincible else "Off",
-                     lambda: setattr(self, "invincible", not self.invincible), help, active=self.invincible)
+                     lambda: setattr(self, "invincible", not self.invincible), tip, active=self.invincible)
         self._button(surface, (NOTES.right - 168, y - 2, 168, 34), "Fight it now", self.fight,
                      "A real battle with it as it is now (nothing is saved). Back here afterwards.",
                      enabled=self.on_fight is not None)
@@ -617,18 +643,18 @@ class EnemyEditor(FormEditor):
         names = dict(items)
         drops = self.model.get("drops") or []
         for i, drop in enumerate(drops):
-            def draw(surface, x, y, i=i):
-                self._choice(surface, pygame.Rect(x, y, 238, 30), ("drops", i, "item"), items,
+            def draw(surface, x, y, n=i):
+                self._choice(surface, pygame.Rect(x, y, 238, 30), ("drops", n, "item"), items,
                              "Which of the world's items it drops.")
-                self._number(surface, x + 248, y, ("drops", i, "chance"), "chance", width=56, suffix="%")
-                self._button(surface, (x + PANEL.width - 44, y, 30, 30), "x", lambda: self._remove(("drops",), i),
+                self._number(surface, x + 248, y, ("drops", n, "chance"), "chance", width=56, suffix="%")
+                self._button(surface, (x + PANEL.width - 44, y, 30, 30), "x", lambda: self._remove(("drops",), n),
                              "Remove this drop.")
             rows.append((ROW, draw))
         if not items:
             rows.append(self._note("This world has no items (items.json), so there's nothing to drop."))
         else:
             rows.append(self._buttons_row([("Add a drop", lambda: self._add(("drops",), {"item": items[0][0], "chance": 30},
-                                                                           MAX_DROPS),
+                                                                            MAX_DROPS),
                                             f"Something it can drop ({MAX_DROPS} at most). Sparing it drops nothing.",
                                             len(drops) < MAX_DROPS)]))
         missing = [d.get("item") for d in drops if d.get("item") not in names]
@@ -653,7 +679,7 @@ class EnemyEditor(FormEditor):
                                     f"{ELEMENT_NAMES[element]}: how much {ELEMENT_NAMES[element]} magic does to it. Click: "
                                     "weak to it (1.5 times the damage), resists it (half), or neither.",
                                     right=lambda e=element: self._next_element(e, -1)))
-        return (ROW, draw)
+        return ROW, draw
 
     def _next_element(self, element, direction=1):
         weak, resists = list(self._get(("weak",)) or []), list(self._get(("resists",)) or [])
@@ -702,15 +728,15 @@ class EnemyEditor(FormEditor):
         sounds = [(None, "The game's")] + [(n, n + ("" if w else " (game)")) for n, w in self.offer.sounds]
         silent = [(None, "None")] + [(n, n + ("" if w else " (game)")) for n, w in self.offer.sounds]
         voices = [(None, "None")] + [(n, n + ("" if w else " (game)")) for n, w in self.offer.voices]
-        for key, label, options, help in (
+        for key, label, options, tip in (
                 ("hurt", "Hurt", sounds, "The sound when it's hit (the world's sounds/, or the game's)."),
                 ("defeated", "Defeated", silent, "The sound when it's defeated."),
                 ("voice", "Voice", voices, "Its voice, when it says its lines (the world's voices/, or the game's).")):
-            def draw(surface, x, y, key=key, label=label, options=options, help=help):
-                self._label(surface, x, y, label, help)
-                self._choice(surface, pygame.Rect(x + LABEL_W, y, PANEL.width - LABEL_W - 78, 30), ("sounds", key),
-                             options, help)
-                self._button(surface, (x + PANEL.width - 70, y, 58, 30), "Play", lambda: self._play_sound(key),
+            def draw(surface, x, y, its_key=key, its_label=label, its_options=options, its_tip=tip):
+                self._label(surface, x, y, its_label, its_tip)
+                self._choice(surface, pygame.Rect(x + LABEL_W, y, PANEL.width - LABEL_W - 78, 30), ("sounds", its_key),
+                             its_options, its_tip)
+                self._button(surface, (x + PANEL.width - 70, y, 58, 30), "Play", lambda: self._play_sound(its_key),
                              "Play it.")
             rows.append((ROW, draw))
         music = [(None, "The battle's")] + [(n, n + ("" if w else " (game)")) for n, w in self.offer.music]
@@ -746,44 +772,44 @@ class EnemyEditor(FormEditor):
         return next((name for pid, name, _w in self.offer.patterns if pid == pattern_id), pattern_id)
 
     def _rows_attacks(self):
-        rows = [self._header("Attacks", "one each turn")]
-        rows.append(self._choice_row("Order", ("attack_order",), ORDERS,
-                                     "Which one it uses each turn, from those it can: at random, one after another "
-                                     "(round and round), or by HP (the last one listed it can use: list the "
-                                     "easiest first, with 'Only below' on harder ones).", default="random", ))
+        rows = [self._header("Attacks", "one each turn"),
+                self._choice_row("Order", ("attack_order",), ORDERS,
+                                 "Which one it uses each turn, from those it can: at random, one after another "
+                                 "(round and round), or by HP (the last one listed it can use: list the "
+                                 "easiest first, with 'Only below' on harder ones).", default="random", )]
         attacks = self.model["attacks"]
         world = {pid for pid, _n, w in self.offer.patterns if w}
         known = {pid for pid, _n, _w in self.offer.patterns}
         for i, attack in enumerate(attacks):
             pattern_id = attack.get("pattern")
 
-            def head(surface, x, y, i=i, pattern_id=pattern_id):
-                name = self._pattern_name(pattern_id)
-                color = WHITE if pattern_id in known else RED
-                self._text(surface, fit_text(self.small, f"{i + 1}. {name}", 140), (x, y + 2), color)
+            def head(surface, x, y, n=i, its_pattern_id=pattern_id):
+                name = self._pattern_name(its_pattern_id)
+                color = WHITE if its_pattern_id in known else RED
+                self._text(surface, fit_text(self.small, f"{n + 1}. {name}", 140), (x, y + 2), color)
                 bx = x + 146
-                editable = pattern_id in world and not self.place.read_only
-                for text, action, help, enabled in (
-                        ("Preview", lambda: self._play_attack(self._attack_index(i)),
+                editable = its_pattern_id in world and not self.place.read_only
+                for text, action, tip, enabled in (
+                        ("Preview", lambda: self._play_attack(self._attack_index(n)),
                          "Play it here with your heart (arrow keys), at the strength a battle gives it.",
-                         pattern_id in known),
-                        ("Edit", lambda: self._pattern("edit", pattern_id),
+                         its_pattern_id in known),
+                        ("Edit", lambda: self._pattern("edit", its_pattern_id),
                          "Edit this pattern in the pattern editor, then come back here." if editable else
                          "The game's own patterns can't be changed: New pattern starts from a copy of one.", editable),
-                        ("Up", lambda: self._move_item(("attacks",), i, -1), "Move it up the list.", i > 0),
-                        ("Down", lambda: self._move_item(("attacks",), i, 1), "Move it down the list.",
-                         i < len(attacks) - 1),
-                        ("x", lambda: self._remove(("attacks",), i), "Remove this attack.", True)):
+                        ("Up", lambda: self._move_item(("attacks",), n, -1), "Move it up the list.", n > 0),
+                        ("Down", lambda: self._move_item(("attacks",), n, 1), "Move it down the list.",
+                         n < len(attacks) - 1),
+                        ("x", lambda: self._remove(("attacks",), n), "Remove this attack.", True)):
                     width = self._width(text) + 12
-                    self._button(surface, (bx, y, width, 30), text, action, help, enabled=enabled)
+                    self._button(surface, (bx, y, width, 30), text, action, tip, enabled=enabled)
                     bx += width + 2
             rows.append((ROW, head))
 
-            def settings(surface, x, y, i=i):
+            def settings(surface, x, y, n=i):
                 x += 20
                 for label, key, width, suffix in (("Strength", "strength", 64, ""), ("Below", "below", 96, "%")):
                     self._label(surface, x, y, label, NUMBERS[key][6])
-                    x = self._number(surface, x + self._width(label) + 8, y, ("attacks", i, key), key, width=width,
+                    x = self._number(surface, x + self._width(label) + 8, y, ("attacks", n, key), key, width=width,
                                      suffix=suffix) + 16
             rows.append((ROW + 4, settings))
         if not attacks:
@@ -820,11 +846,11 @@ class EnemyEditor(FormEditor):
     # Words
 
     def _rows_words(self):
-        rows = [self._header("Words")]
-        rows.append(self._text_row("Intro", ("intro",), TEXTS["intro"]))
-        rows.append(self._text_row("Check", ("check",), TEXTS["check"]))
-        rows.append(self._text_row("Spared", ("spared",), TEXTS["spared"]))
-        rows.append(self._text_row("Defeated", ("defeated",), TEXTS["defeated"]))
+        rows = [self._header("Words"),
+                self._text_row("Intro", ("intro",), TEXTS["intro"]),
+                self._text_row("Check", ("check",), TEXTS["check"]),
+                self._text_row("Spared", ("spared",), TEXTS["spared"]),
+                self._text_row("Defeated", ("defeated",), TEXTS["defeated"])]
         rows += self._list_rows("Flavor", ("flavor",), TEXTS["flavor"], "box", "Add flavor")
         rows += self._list_rows("Battle lines", ("lines",), TEXTS["lines"], "bubble", "Add a line")
         rows.append(self._header("At low HP"))
@@ -841,34 +867,34 @@ class EnemyEditor(FormEditor):
         acts = self.model["acts"]
         items = self.offer.items
         for i, act in enumerate(acts):
-            def head(surface, x, y, i=i):
-                self._text(surface, f"ACT {i + 1}", (x, y + 6), YELLOW)
+            def head(surface, x, y, n=i):
+                self._text(surface, f"ACT {n + 1}", (x, y + 6), YELLOW)
                 bx = x + PANEL.width - 156
-                for text, action, help, enabled in (("Up", lambda: self._move_item(("acts",), i, -1), "Move it up.", i > 0),
-                                                    ("Down", lambda: self._move_item(("acts",), i, 1), "Move it down.",
-                                                     i < len(acts) - 1),
-                                                    ("x", lambda: self._remove(("acts",), i), "Remove this ACT.", True)):
+                for text, action, tip, enabled in (("Up", lambda: self._move_item(("acts",), n, -1), "Move it up.", n > 0),
+                                                   ("Down", lambda: self._move_item(("acts",), n, 1), "Move it down.",
+                                                    n < len(acts) - 1),
+                                                   ("x", lambda: self._remove(("acts",), n), "Remove this ACT.", True)):
                     width = self._width(text) + 12
-                    self._button(surface, (bx, y + 4, width, 30), text, action, help, enabled=enabled)
+                    self._button(surface, (bx, y + 4, width, 30), text, action, tip, enabled=enabled)
                     bx += width + 2
             rows.append((ROW + 4, head))
             rows.append(self._text_row("Name", ("acts", i, "name"), TEXTS["act_name"], preview=None))
             rows.append(self._text_row("Text", ("acts", i, "text"), TEXTS["act_text"]))
 
-            def gives(surface, x, y, i=i):   # (19f.1: both on one row)
+            def gives(surface, x, y, n=i):   # (19f.1: both on one row)
                 for key, spec in (("mercy", "act_mercy"), ("tired", "act_tired")):
                     self._label(surface, x, y, NUMBERS[spec][0], NUMBERS[spec][6])
-                    x = self._number(surface, x + 82, y, ("acts", i, key), spec, width=64, suffix="%") + 24
+                    x = self._number(surface, x + 82, y, ("acts", n, key), spec, width=64, suffix="%") + 24
             rows.append((ROW, gives))
             effects = act.get("effects") or []
             for j, effect in enumerate(effects):
                 kind = next(iter(effect), "flag")
 
-                def draw(surface, x, y, i=i, j=j, kind=kind):
-                    self._effect(surface, x, y, i, j, kind, items)
+                def draw(surface, x, y, n=i, m=j, its_kind=kind):
+                    self._effect(surface, x, y, n, m, its_kind, items)
                 rows.append((ROW, draw))
-            rows.append(self._buttons_row([("Add an effect", lambda i=i: self._add(("acts", i, "effects"), {"flag": ""},
-                                                                                  MAX_EFFECTS),
+            rows.append(self._buttons_row([("Add an effect", lambda n=i: self._add(("acts", n, "effects"), {"flag": ""},
+                                                                                   MAX_EFFECTS),
                                             "Something else it does: set a flag, give or take an item, heal whoever "
                                             f"ACTed, or add mercy to every enemy ({MAX_EFFECTS} at most).",
                                             len(effects) < MAX_EFFECTS)]))
@@ -911,7 +937,7 @@ class EnemyEditor(FormEditor):
 
 def _normal(data):
     """An enemy's JSON ready to edit: a copy, with its lists there and attacks as objects."""
-    model = copy.deepcopy(data) if isinstance(data, dict) else {}
+    model: Any = copy.deepcopy(data) if isinstance(data, dict) else {}
     model.setdefault("name", "New enemy")
     for key, value in DEFAULTS.items():
         if key in ("hp", "attack", "defense", "exp", "money"):

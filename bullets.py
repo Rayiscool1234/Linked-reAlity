@@ -27,6 +27,7 @@ while the soul moves, orange ones only while it stands still; harmless, they pas
 import math
 import random
 from collections import namedtuple
+from typing import Any
 
 from soulstates import VECTORS, hint as state_hint
 
@@ -150,17 +151,19 @@ class Wave:
         states: False plays every attack with a free (red) SOUL (a server's rule, in battles
         between players)."""
         self.rng = random.Random(seed)
-        width = max((p.box[0] for p, _s, _src in attacks), default=280)
-        height = max((p.box[1] for p, _s, _src in attacks), default=200)
-        self.box = (round(center[0] - width / 2), round(center[1] - height / 2), width, height)
+        width: Any = max((p.box[0] for p, _s, _src in attacks), default=280)
+        height: Any = max((p.box[1] for p, _s, _src in attacks), default=200)
+        self.box: Any = (round(center[0] - width / 2), round(center[1] - height / 2), width, height)
+        left: Any
+        top: Any
         left, top = self.box[0], self.box[1]
         pairs = {(getattr(p, "state", "red"), getattr(p, "direction", "down")) for p, _s, _src in attacks}
         self.clash = len(pairs) > 1   # (19a) enemies together with different states: red
         self.state, self.direction = next(iter(pairs)) if len(pairs) == 1 and states else ("red", "down")
         self.hint = state_hint(self.state, self.direction)
         sx, sy = getattr(attacks[0][0], "start", (0.5, 0.5)) if attacks else (0.5, 0.5)
-        self.soul = Soul(min(max(left + width * sx, left + WALL), left + width - WALL),
-                         min(max(top + height * sy, top + WALL), top + height - WALL))
+        self.soul: Any = Soul(min(max(left + width * sx, left + WALL), left + width - WALL),
+                              min(max(top + height * sy, top + WALL), top + height - WALL))
         self.lines = self._lines() if self.state == "magenta" else []
         if self.lines:
             self._snap_to_line(nearest=True)
@@ -169,8 +172,8 @@ class Wave:
         self.blocks = 0         # green: bullets the shield stopped
         self.prev_move, self.prev_fire = (0, 0), False
         self.bullets = []
-        self.time = 0.0
-        self.duration = duration or max((p.duration for p, _s, _src in attacks), default=6.0)
+        self.time: Any = 0.0
+        self.duration: Any = duration or max((p.duration for p, _s, _src in attacks), default=6.0)
         self.spare = 0.0   # time not yet simulated
         self.ghost = False  # the pattern editor's preview: bullets pass through the soul
         self.runs = [_Run(self, pattern, spawner, max(0.3, min(4.0, float(strength))), source)
@@ -372,6 +375,7 @@ class Wave:
                 soul.go = (dx * 0.7071, dy * 0.7071) if dx and dy else (float(dx), float(dy))
             if soul.go:
                 gx, gy = soul.go
+                left: Any
                 left, top, width, height = self.box
                 nx, ny = soul.x + gx * SOUL_SPEED * soul.quick * STEP, soul.y + gy * SOUL_SPEED * soul.quick * STEP
                 if not left + WALL <= nx <= left + width - WALL:
@@ -400,7 +404,7 @@ class Wave:
     def _axes(self):
         """Blue: (vertical gravity?, sign: +1 when it pulls towards larger x or y)."""
         gx, gy = VECTORS[self.direction]
-        return (gy != 0, gy if gy else gx)
+        return gy != 0, gy if gy else gx
 
     def _fall(self, dx, dy):
         soul = self.soul
@@ -446,7 +450,7 @@ class Wave:
         if soul.v > 0:
             best = None
             for p in self.platforms:
-                if not self._solid(p) or not self._over(p, soul):
+                if not self.is_solid(p) or not self._over(p, soul):
                     continue
                 surface = self._surface(p)
                 if sign * (perp - surface) <= 1e-6 and sign * (new - surface) >= 0:
@@ -479,7 +483,7 @@ class Wave:
         return abs(along - centre) <= p.w / 2 + 3
 
     def _holds(self, p, soul):
-        return p in self.platforms and self._solid(p) and self._over(p, soul)
+        return p in self.platforms and self.is_solid(p) and self._over(p, soul)
 
     def _stand_on(self, p):
         vertical, _sign = self._axes()
@@ -488,7 +492,7 @@ class Wave:
         else:
             self.soul.x = self._surface(p)
 
-    def _solid(self, p):
+    def is_solid(self, p):
         if p.fall is not None:
             return False
         if p.kind != "yellow":

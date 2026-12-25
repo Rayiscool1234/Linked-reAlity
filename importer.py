@@ -34,6 +34,7 @@ import json
 import zipfile
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
+from typing import Any
 
 LABEL = ".linked-reality.json"
 KINDS = ("world", "character", "pattern", "enemy", "battle", "shop", "look", "room", "tileset", "stamp",
@@ -71,7 +72,7 @@ def recognise(path):
         if _manifest_in(path):
             return Found("world", _manifest_name(path))
         if (path / "character.json").is_file() or any((sub / "character.json").is_file()
-                                                     for sub in path.iterdir() if sub.is_dir()):
+                                                      for sub in path.iterdir() if sub.is_dir()):
             raise ImportKindError("Characters come as a .zip (made with Export). Zip the folder first.")
         if (path / "set.json").is_file():   # (19g.2)
             try:
@@ -116,7 +117,7 @@ def _in_zip(archive):
     if LABEL in names:
         try:
             info = json.loads(_read(archive, LABEL, 4096))
-            kind = info.get("kind") if isinstance(info, dict) else None
+            kind: Any = info.get("kind") if isinstance(info, dict) else None
         except ValueError:
             kind = None
         if kind in KINDS:
@@ -137,7 +138,7 @@ def _in_zip(archive):
             candidates = [n for n in visible if n.count("/") == 1 and n.lower().endswith(".json")]
     if len(candidates) == 1:
         try:
-            data = json.loads(_read(archive, candidates[0], MAX_JSON))
+            data: Any = json.loads(_read(archive, candidates[0], MAX_JSON))
         except ValueError:
             data = None
         if is_look(data):
@@ -202,7 +203,7 @@ def _pictures(names, name):
 def _read(archive, name, limit):
     """A member's bytes, counting what really comes out (a .zip can lie about sizes).
     Raises ValueError when it's larger than limit or can't be read."""
-    member = next((i for i in archive.infolist() if i.filename.replace("\\", "/") == name), None)
+    member: Any = next((i for i in archive.infolist() if i.filename.replace("\\", "/") == name), None)
     if member is None or member.flag_bits & 0x1:
         raise ValueError("not there, or password-protected")
     out = bytearray()
@@ -222,7 +223,7 @@ def _by_shape(data):
         raise ImportKindError(NOT_KNOWN)
     if is_look(data):   # (17c)
         return Found("look", _look_name(data, ""))
-    name = data.get("name") if isinstance(data.get("name"), str) else ""
+    name: Any = data.get("name") if isinstance(data.get("name"), str) else ""
     if isinstance(data.get("ability"), dict) and isinstance(data.get("soul"), str):   # (19f.2)
         name = data["ability"].get("name")
         return Found("soul", name if isinstance(name, str) else "")

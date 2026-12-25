@@ -29,6 +29,7 @@ import random
 import re
 import time
 from pathlib import Path
+from typing import Any
 
 import pygame
 
@@ -92,8 +93,8 @@ def _outfit(raw, parts, race_id):
     for must in ("top", "bottom"):               # (always dressed)
         out[must] = out[must] or (parts.start.get(must) if parts.start.get(must) in parts.parts[must] else next(iter(parts.parts[must]), None))
     out["extras"] = [e for e in parts.parts["extra"] if e in extras]
-    given = raw.get("colors") if isinstance(raw.get("colors"), dict) else {}
-    colours = {**START_COLOURS, **tones(parts, race_id)[0]}
+    given: Any = raw.get("colors") if isinstance(raw.get("colors"), dict) else {}
+    colours: dict = {**START_COLOURS, **tones(parts, race_id)[0]}
     for part in parts.worn(race_id, out):        # (19g.2: a pack's part can have colours nothing else has)
         if part.pack is not None:
             colours.update({n: c for n, c in part.start.items() if n not in colours})
@@ -110,7 +111,7 @@ def clean(data, parts=None):
     data = data if isinstance(data, dict) else {}
     parts = parts or parts_for(data)
     race = parts.race(data.get("race"))["id"]
-    outfits = data.get("outfits") if isinstance(data.get("outfits"), list) else []
+    outfits: Any = data.get("outfits") if isinstance(data.get("outfits"), list) else []
     return {"format": FORMAT, "set": parts.id, "race": race,
             "outfits": [_outfit(o, parts, race) for o in (outfits[:2] or [{}])]}
 
@@ -155,7 +156,9 @@ def set_colour(outfit, name, colour):
 
 def random_outfit(parts, race_id, rng=random):
     race = parts.race(race_id)
-    pick = lambda category, none: (None if rng.random() < none or not parts.parts[category] else rng.choice(list(parts.parts[category])))
+
+    def pick(category, none):
+        return None if rng.random() < none or not parts.parts[category] else rng.choice(list(parts.parts[category]))
     outfit = {"hair": pick("hair", .08 if race["kind"] == "human" else .4), "top": pick("top", 0),
               "bottom": pick("bottom", 0),
               "tail": race.get("tail") if rng.random() < .85 else pick("tail", .5),
@@ -215,26 +218,29 @@ def bake(vessel, name, parts=None, grid=False):
     w, h = parts.width, parts.height
     pictures, spots, numbers = [], [], {}        # each picture once
     forms, faces = [], {}
-    cell = None
+    cell: Any = None
     if grid:                                     # (one box that holds them all)
-        boxes = [_trim(parts.pixels(vessel["race"], outfit, row, col), w, h) for outfit in vessel["outfits"]
-                 for row, about in enumerate(parts.rows) for col in range(about.frames)]
+        boxes: Any = [_trim(parts.pixels(vessel["race"], outfit, row, col), w, h) for outfit in vessel["outfits"]
+                      for row, about in enumerate(parts.rows) for col in range(about.frames)]
         boxes = [b for b in boxes if b]
-        x, y = min(b[0] for b in boxes), min(b[1] for b in boxes)
-        cell = (x, y, max(b[0] + b[2] for b in boxes) - x, max(b[1] + b[3] for b in boxes) - y)
+        x: int = min(b[0] for b in boxes)
+        y: int = min(b[1] for b in boxes)
+        right: int = max(b[0] + b[2] for b in boxes)
+        bottom: int = max(b[1] + b[3] for b in boxes)
+        cell = (x, y, right - x, bottom - y)
     across = SHEET_WIDTH // cell[2] if grid else 0
 
     def add(raw):
         box = cell or _trim(raw, w, h) or (parts.feet[0], parts.feet[1], 1, 1)
-        x, y, bw, bh = box
-        cut = b"".join(raw[(y + i) * w * 4 + x * 4:(y + i) * w * 4 + (x + bw) * 4] for i in range(bh))
-        key = (bw, bh, cut)
+        left, top, its_bw, its_bh = box
+        its_cut = b"".join(raw[(top + i) * w * 4 + left * 4:(top + i) * w * 4 + (left + its_bw) * 4] for i in range(its_bh))
+        key = (its_bw, its_bh, its_cut)
         if key not in numbers:
             numbers[key] = len(pictures)
             pictures.append(key)
         if grid:
             return list(divmod(numbers[key], across)[::-1])
-        return {"frame": numbers[key], "origin": [max(0, parts.feet[0] - x), max(0, parts.feet[1] - y)]}
+        return {"frame": numbers[key], "origin": [max(0, parts.feet[0] - left), max(0, parts.feet[1] - top)]}
 
     for number, outfit in enumerate(vessel["outfits"]):
         animations = {}
@@ -260,7 +266,7 @@ def bake(vessel, name, parts=None, grid=False):
             at = ((py + i) * width + px) * 4
             sheet[at:at + bw * 4] = cut[i * bw * 4:(i + 1) * bw * 4]
     image = pygame.image.frombytes(bytes(sheet), (width, height), "RGBA")
-    data = {"name": " ".join(str(name).split())[:MAX_NAME] or "Vessel", "hitbox": list(parts.hitbox)}
+    data: dict = {"name": " ".join(str(name).split())[:MAX_NAME] or "Vessel", "hitbox": list(parts.hitbox)}
     data.update({"frame_size": list(cell[2:]), "origin": [parts.feet[0] - cell[0], parts.feet[1] - cell[1]]} if grid
                 else {"frames": spots})
     data["animations"] = forms[0]
@@ -326,7 +332,7 @@ def vessel_of(json_path):
 def missing(json_path):
     """(19g.2) The packs a vessel was made with that you don't have (any more): ["Hats, by Ray"]."""
     raw = _look_data(json_path).get(KEY)
-    packs = raw.get("packs") if isinstance(raw, dict) and isinstance(raw.get("packs"), list) else []
+    packs: Any = raw.get("packs") if isinstance(raw, dict) and isinstance(raw.get("packs"), list) else []
     have = {p.id for p in vesselpacks.list_packs() if p.usable}
     out = []
     for one in packs[:20]:
@@ -351,8 +357,9 @@ def free_id(name):
     stem = _SLUG.sub("_", name.lower()).strip("_")[:50] or "vessel"
     if re.fullmatch(r"con|prn|aux|nul|com[0-9]|lpt[0-9]", stem):      # (Windows' own names)
         stem = "_" + stem
-    taken = lambda one: any((folder / f"{one}{ext}").exists() for folder in (USER_SPRITES_DIR, SPRITES_DIR)
-                            for ext in (".json", ".png"))
+
+    def taken(one):
+        return any((folder / f"{one}{ext}").exists() for folder in (USER_SPRITES_DIR, SPRITES_DIR) for ext in (".json", ".png"))
     found, n = stem, 2
     while taken(found):
         found, n = f"{stem}_{n}", n + 1

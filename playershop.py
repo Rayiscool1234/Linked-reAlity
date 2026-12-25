@@ -15,16 +15,17 @@ Your last shop is remembered for each server in UserData/shops.json, so /shop op
 """
 import copy
 import json
+from typing import Any
 
 import pygame
 
 import shoplib
-from editorkit import DARK, OK, RED, WARN, History, held_ctrl
+from editorkit import OK, RED, History
 from formeditor import FormEditor
 from gamestate import MAX_ITEM_COUNT, MAX_ITEMS
 from paths import FONTS_DIR, USER_DIR
 from shopscreen import Offer
-from ui import GREY, WHITE, YELLOW, fit_text, wrap_text
+from ui import GREY, WHITE, YELLOW
 
 SETUPS = USER_DIR / "shops.json"
 MAX_SALES_SHOWN = 30
@@ -35,7 +36,7 @@ MAX_SALES_SHOWN = 30
 class Keeping:
     def __init__(self):
         self.held = {}          # sale id -> ("item", item id, count) or ("money", amount);
-                                # (16e) ("trade", id) -> ("bundle", [[item, count], ...], money)
+        # (16e) ("trade", id) -> ("bundle", [[item, count], ...], money)
         self.open = False       # your shop is open (the server said so)
         self.setup = None       # what it sells and buys, as the server has it
         self.customer = None    # who's in it right now
@@ -78,7 +79,7 @@ class Keeping:
                 return False, "item"
         if state.stat("money") < give[1]:
             return False, "money"
-        after = dict(state.items)
+        after: dict = dict(state.items)
         for item, count in give[0]:
             after[item] = after[item] - count
         kinds = sum(1 for count in after.values() if count > 0)
@@ -102,7 +103,7 @@ class Keeping:
         if held is None:
             return False
         if held[0] == "bundle":   # (16e: a trade)
-            bundle = _bundle(get) or ([], 0)
+            bundle: Any = _bundle(get) or ([], 0)
             for item, count in bundle[0]:
                 state.give(item, count)
             if bundle[1]:
@@ -156,6 +157,9 @@ class PlayerShopView:
     """For shopscreen.ShopScreen. Every sale goes through the server; the screen waits for it."""
 
     can_talk = False
+    setup: dict
+    left: dict
+    sells_back: bool
 
     def __init__(self, send, seller_id, seller_name, setup, left, world, state, sheet, voice=None):
         self.send, self.seller_id, self.seller_name = send, seller_id, seller_name
@@ -182,7 +186,7 @@ class PlayerShopView:
         self.set_setup(setup, left)
         self.refreshed = True
 
-    def line(self, key):
+    def line(self, key: Any):
         if key == "greeting" and self.setup.get("greeting"):
             return self.setup["greeting"] if self.setup["greeting"].startswith("*") else "* " + self.setup["greeting"]
         if key == "greeting":
@@ -206,7 +210,8 @@ class PlayerShopView:
     def stat(self, name):
         return self.state.stat(name)
 
-    def topics(self):
+    @staticmethod
+    def topics():
         return []
 
     def _allowed(self, item_id):
@@ -230,7 +235,7 @@ class PlayerShopView:
     def bag(self, kind):
         kinds = {"items": ("item", "consumable"), "weapons": ("weapon",), "armor": ("armor",)}[kind]
         prices = {line["item"]: line["price"] for line in self.setup["buys"]}
-        out = []
+        out: list = []
         for item_id, count in self.state.items.items():
             item = self.items.get(item_id)
             if count <= 0 or item.type not in kinds:
@@ -330,6 +335,18 @@ class ShopSetup(FormEditor):
     TEXT_LIMIT = shoplib.MAX_GREETING
     NOUN = "shop"
     flash_area = pygame.Rect(306, 80, 668, 40)
+    world: Any
+    state: Any
+    keeping: Any
+    items: Any
+    money_name: str
+    on_open: Any
+    on_close: Any
+    allowed: bool
+    why: Any
+    history: Any
+    scroll: dict
+    waiting: bool
 
     def __init__(self, font, small):
         self.font, self.small = font, small
@@ -338,7 +355,7 @@ class ShopSetup(FormEditor):
         self.model = {}
         self.visible = False
 
-    def _files(self):
+    def _files(self) -> Any:
         return SimpleFiles
 
     @property
@@ -399,7 +416,7 @@ class ShopSetup(FormEditor):
 
     # --- Input ---
 
-    def update(self, dt, keys=None):
+    def update(self, dt, _keys=None):
         if self.visible:
             self._hover(dt)
 
@@ -446,9 +463,9 @@ class ShopSetup(FormEditor):
         else:
             buttons.insert(0, ("Open shop", self._apply, not self.waiting and self.allowed,
                                "Open it: others press Z on you to shop. You keep playing."))
-        for text, action, enabled, help in reversed(buttons):
+        for text, action, enabled, tip in reversed(buttons):
             width = self._width(text) + 18
-            self._button(surface, (x - width, frame.y + 14, width, 34), text, action, help, enabled=enabled)
+            self._button(surface, (x - width, frame.y + 14, width, 34), text, action, tip, enabled=enabled)
             x -= width + 6
         self._draw_panel(surface)
         self._draw_flash(surface)
@@ -482,16 +499,16 @@ class ShopSetup(FormEditor):
                     self._text(surface, label, (x + at, y + 8), GREY, font=self.tiny)
             rows.append((26, head))
         for i in range(len(lines)):
-            def draw(surface, x, y, i=i):
-                options = options_for(lines[i].get("item"))
-                self._choice(surface, pygame.Rect(x, y, 310, 30), (side, i, "item"), options, "Which item.")
-                right = self._number(surface, x + 316, y, (side, i, "price"), "price", width=70)
-                self._number(surface, right + 10, y, (side, i, "most"), "most", width=60)
-                self._button(surface, (self.PANEL.right - 36, y, 30, 30), "x", lambda: self._remove((side,), i),
+            def draw(surface, x, y, n=i):
+                its_options = options_for(lines[n].get("item"))
+                self._choice(surface, pygame.Rect(x, y, 310, 30), (side, n, "item"), its_options, "Which item.")
+                right = self._number(surface, x + 316, y, (side, n, "price"), "price", width=70)
+                self._number(surface, right + 10, y, (side, n, "most"), "most", width=60)
+                self._button(surface, (self.PANEL.right - 36, y, 30, 30), "x", lambda: self._remove((side,), n),
                              "Take it off the list.")
             rows.append((self.ROW, draw))
         options = options_for(None)
-        unused = [i for i, _n in options if i not in {l.get("item") for l in lines}]
+        unused = [i for i, _n in options if i not in {line.get("item") for line in lines}]
         rows.append(self._buttons_row([(add_text, lambda: self._add((side,), {"item": unused[0], "price": 10},
                                                                     shoplib.MAX_PLAYER_LINES),
                                         f"Up to {shoplib.MAX_PLAYER_LINES}.",
@@ -517,9 +534,9 @@ class ShopSetup(FormEditor):
         return rows
 
     def _rows_shop(self):
-        rows = [self._header("Your shop")]
-        rows.append(self._text_row("Greeting", ("greeting",), "What your shop says when someone comes in.",
-                                   preview=None))
+        rows = [self._header("Your shop"),
+                self._text_row("Greeting", ("greeting",), "What your shop says when someone comes in.",
+                               preview=None)]
         keeping = self.keeping
         if not self.allowed:
             rows.append(self._note(self.why or "You can't open a shop here.", RED))

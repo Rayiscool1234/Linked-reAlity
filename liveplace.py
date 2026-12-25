@@ -59,6 +59,7 @@ To games:
 import json
 import re
 import time
+from typing import Any
 
 import placelib
 import shoplib
@@ -102,6 +103,7 @@ class LiveRooms:
         if not self.folder.is_dir():
             return
         rooms = set(self.server.world.room_ids())
+        path: Any
         for path in sorted(self.folder.glob("*.json")):
             if not _ID.fullmatch(path.stem):
                 continue
@@ -123,6 +125,7 @@ class LiveRooms:
         folder = self.folder / "shops"
         if not folder.is_dir():
             return
+        path: Any
         for path in sorted(folder.glob("*.json"))[:shoplib.MAX_SHOPS]:
             if not _ID.fullmatch(path.stem):
                 continue
@@ -198,12 +201,13 @@ class LiveRooms:
 
     def _locked(self, player, room_id):
         """Why this room can't be changed by them right now (someone else is editing it)."""
-        editor = self.editing.get(room_id)
+        editor: Any = self.editing.get(room_id)
         if editor is not None and editor is not player:
             return f"{editor.name} is editing this room. Try again when they're done."
         return None
 
-    def _own(self, player, thing):
+    @staticmethod
+    def _own(player, thing):
         return thing.get("by") == player.player_id
 
     # --- Messages ---
@@ -220,22 +224,25 @@ class LiveRooms:
             return
         handler(player, message, room_id)
 
-    def _answer(self, player, action, error=None, room=None, **extra):
+    @staticmethod
+    def _answer(player, action, error=None, room=None, **extra):
         player.conn.send(dict({"t": "live", "do": "answer", "for": action, "ok": error is None,
                                "error": error, "room": room}, **extra))
 
     def _on_edit(self, player, message, room_id):
         problem = None if self._staff(player) else "Only staff can edit a whole room."
         problem = problem or (self._may_place(player, room_id) if self.rules.live_placing == "off" else None)
-        editor = self.editing.get(room_id)
-        if problem is None and editor is not None and editor is not player:
+        editor: Any = self.editing.get(room_id)
+        if problem is None and editor and editor is not player:
             if message.get("take") is not True:
-                return self._answer(player, "edit", f"{editor.name} is editing this room.", room_id, busy=editor.name)
+                self._answer(player, "edit", f"{editor.name} is editing this room.", room_id, busy=editor.name)
+                return
             editor.conn.send({"t": "live", "do": "taken", "room": room_id, "by": player.name})
             self.server.mod.note_live(player, f"took over editing the room {room_id} from {editor.name}")
             self._stop_editing(editor)
         if problem:
-            return self._answer(player, "edit", problem, room_id)
+            self._answer(player, "edit", problem, room_id)
+            return
         self._stop_editing(player)   # (one room at a time)
         self.editing[room_id] = player
         player.editing = room_id
@@ -265,19 +272,23 @@ class LiveRooms:
 
     def _on_save(self, player, message, room_id):
         if not self._staff(player):
-            return self._answer(player, "save", "Only staff can edit a whole room.", room_id)
+            self._answer(player, "save", "Only staff can edit a whole room.", room_id)
+            return
         if self.rules.live_placing == "off":
-            return self._answer(player, "save", "Placing things is turned off on this server.", room_id)
+            self._answer(player, "save", "Placing things is turned off on this server.", room_id)
+            return
         if self.editing.get(room_id) is not player:
-            return self._answer(player, "save", "You aren't editing this room any more (someone may have "
-                                "taken it over). Open Edit this room again.", room_id)
+            self._answer(player, "save", "You aren't editing this room any more (someone may have "
+                         "taken it over). Open Edit this room again.", room_id)
+            return
         layer, problems = placelib.check_layer(message.get("layer"), "your room")
         if len(layer["things"]) > placelib.MAX_THINGS:
-            return self._answer(player, "save", f"A room can have up to {placelib.MAX_THINGS} live things.", room_id)
+            self._answer(player, "save", f"A room can have up to {placelib.MAX_THINGS} live things.", room_id)
+            return
         old = {t["id"]: t for t in (self.rooms.get(room_id) or placelib.empty())["things"]}
         now = int(time.time())
         for thing in layer["things"]:   # (who placed it is the server's to say)
-            before = old.get(thing["id"])
+            before: Any = old.get(thing["id"])
             for key in ("by", "by_name", "at"):
                 thing.pop(key, None)
             if before is not None and "by" in before:
@@ -304,7 +315,8 @@ class LiveRooms:
         if problem is None and len(layer["things"]) >= placelib.MAX_THINGS:
             problem = f"This room has {placelib.MAX_THINGS} live things already, the most a room can have."
         if problem:
-            return self._answer(player, "place", problem, room_id)
+            self._answer(player, "place", problem, room_id)
+            return
         thing["id"] = new_id(layer)
         thing.update(by=player.player_id, by_name=player.name, at=int(time.time()))
         layer = dict(layer, things=layer["things"] + [thing])
@@ -317,11 +329,13 @@ class LiveRooms:
     def _on_change(self, player, message, room_id):
         layer, index, problem = self._find(player, room_id, message.get("id"), "change")
         if problem:
-            return self._answer(player, "change", problem, room_id)
+            self._answer(player, "change", problem, room_id)
+            return
         old = layer["things"][index]
         thing, why = self._thing(player, message.get("thing"), kind=old["kind"])
         if why:
-            return self._answer(player, "change", why, room_id)
+            self._answer(player, "change", why, room_id)
+            return
         thing.update(id=old["id"], by=old.get("by", player.player_id), by_name=old.get("by_name", player.name),
                      at=old.get("at", int(time.time())))
         things = list(layer["things"])
@@ -331,12 +345,13 @@ class LiveRooms:
 
     def _on_move(self, player, message, room_id):
         layer, index, problem = self._find(player, room_id, message.get("id"), "move")
-        x, y = placelib._number(message.get("x")), placelib._number(message.get("y"))
+        x, y = placelib.to_number(message.get("x")), placelib.to_number(message.get("y"))
         room = self.server.rooms[room_id]
         if problem is None and (x is None or y is None or not room.contains(x, y)):
             problem = "That spot isn't in the room."
         if problem:
-            return self._answer(player, "move", problem, room_id)
+            self._answer(player, "move", problem, room_id)
+            return
         thing = dict(layer["things"][index], x=x, y=y)
         things = list(layer["things"])
         things[index] = thing
@@ -346,7 +361,8 @@ class LiveRooms:
     def _on_remove(self, player, message, room_id):
         layer, index, problem = self._find(player, room_id, message.get("id"), "remove")
         if problem:
-            return self._answer(player, "remove", problem, room_id)
+            self._answer(player, "remove", problem, room_id)
+            return
         thing = layer["things"][index]
         things = [t for n, t in enumerate(layer["things"]) if n != index]
         whose = "" if self._own(player, thing) else f" (placed by {thing.get('by_name', '?')})"
@@ -357,21 +373,27 @@ class LiveRooms:
         """(16d) Staff make or change one of the server's own shops."""
         shop_id = message.get("id")
         if not self._staff(player):
-            return self._answer(player, "saveshop", "Only staff can make the server's shops.")
+            self._answer(player, "saveshop", "Only staff can make the server's shops.")
+            return
         if self.rules.live_placing == "off":
-            return self._answer(player, "saveshop", "Placing things is turned off on this server.")
+            self._answer(player, "saveshop", "Placing things is turned off on this server.")
+            return
         if not (isinstance(shop_id, str) and _ID.fullmatch(shop_id)):
-            return self._answer(player, "saveshop", "That shop's name can't be used.")
+            self._answer(player, "saveshop", "That shop's name can't be used.")
+            return
         if shop_id not in self.shops and len(self.shops) >= shoplib.MAX_SHOPS:
-            return self._answer(player, "saveshop", f"The server has {shoplib.MAX_SHOPS} shops already.")
+            self._answer(player, "saveshop", f"The server has {shoplib.MAX_SHOPS} shops already.")
+            return
         shop, _problems = shoplib.check_shop(message.get("shop"), "shop")
         if len(json.dumps(shop)) > shoplib.MAX_FILE_BYTES:
-            return self._answer(player, "saveshop", "That shop is too big. Make its words shorter.")
+            self._answer(player, "saveshop", "That shop is too big. Make its words shorter.")
+            return
         try:
             write_json_atomic(self.folder / "shops" / f"{shop_id}.json", shop)
         except OSError as err:
             self.server.log(f"[live] couldn't save shops/{shop_id}.json: {err}")
-            return self._answer(player, "saveshop", f"The server couldn't save it ({err}).")
+            self._answer(player, "saveshop", f"The server couldn't save it ({err}).")
+            return
         new = shop_id not in self.shops
         self.shops[shop_id] = shop
         self.server.mod.note_live(player, f"{'made' if new else 'changed'} the server shop {shop['name']}")
@@ -379,7 +401,7 @@ class LiveRooms:
             other.conn.send({"t": "live", "do": "shops", "shops": self.shops})
         self._answer(player, "saveshop", None, shop=shop_id)
 
-    def _find(self, player, room_id, thing_id, action):
+    def _find(self, player, room_id, thing_id, action: Any):
         """(layer, index of the thing, problem) for changing one thing."""
         layer = self.rooms.get(room_id) or placelib.empty()
         index = next((n for n, t in enumerate(layer["things"]) if t["id"] == thing_id), None)
@@ -477,6 +499,7 @@ class LiveRooms:
                  "by_name": player.name if player else "the server", "what": what, "layer": layer}
         write_json_atomic(history / f"{int(stamp * 1000)}.json", entry)
         saves = sorted(history.glob("*.json"))
+        old: Any
         for old in saves[:-HISTORY]:
             try:
                 old.unlink()
@@ -497,21 +520,25 @@ class LiveRooms:
 
     def _on_history(self, player, _message, room_id):
         if not self._restorer(player):
-            return self._answer(player, "history", "Only the owner and admins can put a room back.", room_id)
+            self._answer(player, "history", "Only the owner and admins can put a room back.", room_id)
+            return
         saves = [{"at": e["at"], "by_name": str(e.get("by_name", "?"))[:40], "what": str(e.get("what", ""))[:120]}
                  for _p, e in self._saves(room_id)]
         player.conn.send({"t": "live", "do": "history", "room": room_id, "saves": saves})
 
     def _on_restore(self, player, message, room_id):
         if not self._restorer(player):
-            return self._answer(player, "restore", "Only the owner and admins can put a room back.", room_id)
+            self._answer(player, "restore", "Only the owner and admins can put a room back.", room_id)
+            return
         problem = self._locked(player, room_id)
         if problem:
-            return self._answer(player, "restore", problem, room_id)
+            self._answer(player, "restore", problem, room_id)
+            return
         at = message.get("at")
-        entry = next((e for _p, e in self._saves(room_id) if e["at"] == at), None)
+        entry: Any = next((e for _p, e in self._saves(room_id) if e["at"] == at), None)
         if entry is None:
-            return self._answer(player, "restore", "That save isn't there any more.", room_id)
+            self._answer(player, "restore", "That save isn't there any more.", room_id)
+            return
         layer, _problems = placelib.check_layer(entry.get("layer"))
         when = time.strftime("%d %b %H:%M", time.localtime(at))
         error = self._store(player, room_id, layer, f"put the room back as it was on {when}")
@@ -521,7 +548,8 @@ class LiveRooms:
         layer = self.rooms.get(room_id) or placelib.empty()
         thing = next((t for t in layer["things"] if t["id"] == message.get("id")), None)
         if thing is None:
-            return self._answer(player, "report", "That isn't there any more.", room_id)
+            self._answer(player, "report", "That isn't there any more.", room_id)
+            return
         reason = message.get("reason")
         reason = " ".join(reason.split())[:200] if isinstance(reason, str) else ""
         text = self.server.mod.report_placed(player, thing, room_id, reason)
@@ -530,14 +558,14 @@ class LiveRooms:
     def _on_removeall(self, player, message, _room_id):
         pid = message.get("player")
         if not self._staff(player) or not (isinstance(pid, str) and _PID.fullmatch(pid)):
-            return self._answer(player, "removeall", "Only staff can do that.")
+            self._answer(player, "removeall", "Only staff can do that.")
+            return
         count = self.remove_all(player, pid)
         self._answer(player, "removeall", None, note=f"Removed {count} placed thing{'s' if count != 1 else ''}.")
 
     def remove_all(self, staff, pid):
         """Remove everything one player placed, in every room. Returns how many."""
         count = 0
-        name = None
         for room_id in list(self.rooms):
             layer = self.rooms[room_id]
             theirs = [t for t in layer["things"] if t.get("by") == pid]
@@ -556,23 +584,25 @@ class LiveRooms:
 
     def _place_command(self, player, _rest, _face):
         if player.room is None:
-            return
+            return None
         problem = self._may_place(player, player.room) or self._locked(player, player.room)
         if problem:
             return self.server.chat.reply(player, problem)
         staff = self._staff(player)
         kinds = list(placelib.KINDS) if staff else list(PLAYER_KINDS)
         player.conn.send({"t": "live", "do": "place_menu", "room": player.room, "kinds": kinds, "staff": staff})
+        return None
 
     def _unstuck_command(self, player, _rest, _face):
-        now = time.monotonic()
-        last = self.last_unstuck.get(player.player_id)
+        now: Any = time.monotonic()
+        last: Any = self.last_unstuck.get(player.player_id)
         if player.battle:
             return self.server.chat.reply(player, "Not in a battle.")
         if last is not None and now - last < UNSTUCK_WAIT:
             return self.server.chat.reply(player, f"Once a minute: try again in {int(UNSTUCK_WAIT - (now - last)) + 1} s.")
         self.last_unstuck[player.player_id] = now
         player.conn.send({"t": "live", "do": "unstuck"})
+        return None
 
 
 def new_id(layer):

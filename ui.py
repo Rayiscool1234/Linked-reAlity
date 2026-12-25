@@ -27,6 +27,7 @@ is called they are silent, so this file doesn't depend on audio.py.
 """
 import math
 import time
+from typing import Any
 
 import pygame
 
@@ -39,7 +40,7 @@ GREY = (170, 170, 170)
 DISABLED = (100, 100, 100)
 HOVER_BG = (70, 70, 70)
 
-ANIMATIONS = True   # (19d fix 1) Settings > Animations
+ANIMATIONS: bool = True   # (19d fix 1) Settings > Animations
 
 # The SOUL heart, 5 x 5 cells (textbox.py, the shop and battles use it too)
 HEART = ("XX.XX",
@@ -74,7 +75,7 @@ class Glide:
 
     def at(self, key, x, y, now=None):
         now = time.perf_counter() if now is None else now
-        spot = self.spots.get(key)
+        spot: Any = self.spots.get(key)
         if spot is None or not ANIMATIONS or now - spot[2] > self.GAP:
             cx, cy = float(x), float(y)
         else:
@@ -91,7 +92,7 @@ class Glide:
 
 GLIDE = Glide()
 
-_sound_player = None
+_sound_player: Any = None
 
 
 def set_sound_player(play):
@@ -316,7 +317,7 @@ class Slider(Widget):
         self.hover_sound = hover_sound
         self.release_sound = release_sound
 
-        self.value = self._snap(value)
+        self.value: Any = self.snap(value)
         self.hovered = False
         self.dragging = False
 
@@ -373,7 +374,7 @@ class Slider(Widget):
         surface.fill(BLACK, handle.inflate(self.OUTLINE * 2, self.OUTLINE * 2))
         surface.fill(color, handle)
 
-    def _snap(self, value):
+    def snap(self, value):
         value = min(1.0, max(0.0, float(value)))
         return min(1.0, round(round(value / self.step) * self.step, 4))
 
@@ -390,7 +391,7 @@ class Slider(Widget):
         return self.track.inflate(self.HANDLE_WIDTH, self.HANDLE_HEIGHT - self.TRACK_HEIGHT + 8)
 
     def _set_from_x(self, x):
-        new_value = self._snap((x - self.track.left) / self.track.width)
+        new_value = self.snap((x - self.track.left) / self.track.width)
         if new_value != self.value:
             self.value = new_value
             if self.on_change:
@@ -559,17 +560,17 @@ class Row(Widget):
         super().__init__()
         self.widgets = widgets
         self.spacing = spacing
-        self._measure()
+        self.measure()
 
-    def _measure(self):
+    def measure(self):
         """Size to fit the widgets as they are now (a button's text can change)."""
         widgets = self.widgets
         width = sum(w.rect.width for w in widgets) + self.spacing * max(len(widgets) - 1, 0)
-        height = max((w.rect.height for w in widgets), default=0)
+        height: int = max((w.rect.height for w in widgets), default=0)
         self.rect = pygame.Rect(self.rect.x, self.rect.y, width, height)
 
     def set_center(self, center):
-        self._measure()
+        self.measure()
         self.rect.center = center
         x = self.rect.left
         for widget in self.widgets:
@@ -599,14 +600,14 @@ class Column(Row):
     def __init__(self, widgets, spacing=10):
         super().__init__(widgets, spacing)
 
-    def _measure(self):
+    def measure(self):
         widgets = self.widgets
-        width = max((w.rect.width for w in widgets), default=0)
+        width: int = max((w.rect.width for w in widgets), default=0)
         height = sum(w.rect.height for w in widgets) + self.spacing * max(len(widgets) - 1, 0)
         self.rect = pygame.Rect(self.rect.x, self.rect.y, width, height)
 
     def set_center(self, center):
-        self._measure()
+        self.measure()
         self.rect.center = center
         y = self.rect.top
         for widget in self.widgets:
@@ -789,7 +790,7 @@ class Panel:
     nearest-neighbour, so pixel art stays sharp.
     """
 
-    def __init__(self, image=None, slice_px=0, scale=1,
+    def __init__(self, image=None, slice_px: Any = 0, scale=1,
                  border=6, border_color=WHITE, fill_color=BLACK):
         self.image = image
         self.slice_px = slice_px
@@ -805,7 +806,7 @@ class Panel:
                     and slice_px >= 1 and scale >= 1):
                 raise ValueError("slice_px and scale must be whole numbers, 1 or more")
             width, height = image.get_size()
-            if slice_px * 2 >= min(width, height):
+            if slice_px * 2 >= width or slice_px * 2 >= height:
                 raise ValueError(f"slice_px={slice_px} is too big for a {width}x{height} image")
             self.edge = slice_px * scale  # border thickness on screen
 
@@ -890,7 +891,7 @@ class Menu:
         self.ghost = None         # (19d fix 1) (when it closed, a picture of it, where): fading out
         self.size = size or (None, None)
         self.min_size = min_size
-        self.padding = padding
+        self.padding: Any = padding
         self.spacing = spacing
 
         self.visible = False
@@ -908,7 +909,7 @@ class Menu:
         """Measure the widgets, size and centre the panel, then stack the widgets down it."""
         pad_x, pad_y = self.padding
         widgets = [widget for widget, _ in self.items]
-        content_w = max((w.rect.width for w in widgets), default=0)
+        content_w: Any = max((w.rect.width for w in widgets), default=0)
         content_h = (sum(w.rect.height for w in widgets)
                      + sum(extra for _, extra in self.items)
                      + self.spacing * max(len(widgets) - 1, 0))
@@ -1058,6 +1059,7 @@ class ScrollMenu(Menu):
     view aren't drawn and don't take clicks; "more" shows there's more above or below."""
 
     STEP = 48
+    most: int
 
     def __init__(self, panel, center, size, small, padding=(40, 46), spacing=12):
         self.scroll = 0
@@ -1075,7 +1077,8 @@ class ScrollMenu(Menu):
         content_h = (sum(w.rect.height for w in widgets) + sum(extra for _, extra in self.items)
                      + self.spacing * max(len(widgets) - 1, 0))
         width = self.size[0] or max(max((w.rect.width for w in widgets), default=0) + 2 * pad_x, self.min_size[0])
-        self.rect = pygame.Rect(0, 0, max(width, self.panel.min_size[0]), max(self.size[1], self.panel.min_size[1]))
+        least_w, least_h = self.panel.min_size
+        self.rect = pygame.Rect(0, 0, max(width, least_w), max(self.size[1] or 0, least_h))
         self.rect.center = (self.center[0], self.center[1] - getattr(self, "drop", 0))   # (19d fix 1: sliding in)
         if self.bg_surface is None or self.bg_surface.get_size() != self.rect.size:
             self.bg_surface = self.panel.build(self.rect.size)
@@ -1121,7 +1124,6 @@ class ScrollMenu(Menu):
         for widget, _ in self.items:
             if self.shown(widget):
                 widget.draw(surface)
-        inner = self._inner()
         if self.scroll > 0:
             image = self.small.render("more above (scroll)", True, GREY)
             surface.blit(image, (self.rect.centerx - image.get_width() // 2, self.rect.top + 16))
@@ -1178,8 +1180,8 @@ class Toast:
             return
         rendered = [self.font.render(line, True, self.color) for line in self.lines]
         line_h = self.font.get_height()
-        box = pygame.Rect(0, 0, max(r.get_width() for r in rendered) + 32,
-                          line_h * len(rendered) + 20)
+        widest: int = max(r.get_width() for r in rendered)
+        box = pygame.Rect(0, 0, widest + 32, line_h * len(rendered) + 20)
         box.midbottom = (surface.get_width() // 2, surface.get_height() - 24 - self.lift)
         shown = min(1.0, self.time_left / 0.5)   # fade over the last 0.5s
         if ANIMATIONS:   # (19d fix 1) in from below, and back down as it goes
@@ -1286,4 +1288,3 @@ class KeyRepeat:
                 left += 1 / self.RATE
             self.held[key] = left
         return events
-

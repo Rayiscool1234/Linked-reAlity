@@ -17,6 +17,7 @@ import base64
 import colorsys
 import re
 import zlib
+from typing import Any
 
 MAX_SIDE = 128           # pixels a side (agreed: frames up to 128 x 128)
 MAX_PEN = 32
@@ -44,7 +45,7 @@ class Canvas:
                 raise ValueError(f"{len(data)} bytes for {w}x{h}")
             self.data = bytearray(data)
 
-    def __eq__(self, other):
+    def __eq__(self, other: object) -> bool:
         return isinstance(other, Canvas) and (self.w, self.h) == (other.w, other.h) and self.data == other.data
 
     def copy(self):
@@ -68,13 +69,14 @@ class Canvas:
     def clear(self):
         self.data[:] = bytes(len(self.data))
 
-    def region(self, x, y, w, h):
+    def region(self, x: Any, y, w, h):
         """A copy of part of it (what's outside is see-through)."""
         out = Canvas(w, h)
         for row in range(h):
             sy = y + row
             if not 0 <= sy < self.h:
                 continue
+            x0: Any
             x0, x1 = max(x, 0), min(x + w, self.w)
             if x1 <= x0:
                 continue
@@ -83,12 +85,13 @@ class Canvas:
             out.data[dst:dst + (x1 - x0) * 4] = self.data[src:src + (x1 - x0) * 4]
         return out
 
-    def paste(self, src, x, y, over=False):
+    def paste(self, src, x: Any, y, over=False):
         """src's pixels at (x, y). over: its see-through pixels leave these as they are."""
         for row in range(src.h):
             ty = y + row
             if not 0 <= ty < self.h:
                 continue
+            x0: Any
             x0, x1 = max(x, 0), min(x + src.w, self.w)
             if x1 <= x0:
                 continue
@@ -144,13 +147,15 @@ def from_rgba(raw, width, rect):
     return out
 
 
-def into_rgba(raw, width, canvas, x, y):
+def into_rgba(raw, width, canvas, x: Any, y):
     """Write a Canvas into a picture's RGBA bytes (a bytearray) at (x, y)."""
     height = len(raw) // (width * 4)
     for row in range(canvas.h):
         ty = y + row
         if not 0 <= ty < height:
             continue
+        x1: Any
+        x0: Any
         x0, x1 = max(x, 0), min(x + canvas.w, width)
         if x1 <= x0:
             continue
@@ -217,7 +222,11 @@ def draw_line(canvas, a, b, colour, size=1, shape="square", mirror=None):
 
 
 def rect_points(a, b, filled=False):
+    x0: int
+    x1: int
     x0, x1 = sorted((a[0], b[0]))
+    y0: int
+    y1: int
     y0, y1 = sorted((a[1], b[1]))
     if filled:
         return [(x, y) for y in range(y0, y1 + 1) for x in range(x0, x1 + 1)]
@@ -293,7 +302,7 @@ def to_hsv(colour):
 
 def from_hsv(h, s, v):
     r, g, b = colorsys.hsv_to_rgb(min(max(h, 0.0), 1.0), min(max(s, 0.0), 1.0), min(max(v, 0.0), 1.0))
-    return (round(r * 255), round(g * 255), round(b * 255), 255)
+    return round(r * 255), round(g * 255), round(b * 255), 255
 
 
 def clean_palette(raw):

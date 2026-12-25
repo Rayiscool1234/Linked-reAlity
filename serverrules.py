@@ -88,6 +88,7 @@ import hashlib
 import json
 import re
 from dataclasses import dataclass, field
+from typing import Any
 
 import builtabilities   # (19f.2)
 import people   # (19f.3)
@@ -109,7 +110,7 @@ MAX_APPROVED = 500            # fingerprints per kind (the rules travel to every
 MAX_CAP = 999_999
 STANDARD_STATS = ("lv", "exp", "hp", "at", "df", "money")
 STAT_NAMES = {"lv": "LV", "exp": "EXP", "hp": "HP", "at": "AT", "df": "DF"}
-_FLAG = re.compile(r"\{([A-Za-z0-9_-]{1,64})\}")
+_FLAG = re.compile(r"\{([A-Za-z0-9_-]{1,64})}")
 _ID = re.compile(r"[A-Za-z0-9_-]{1,64}")
 
 
@@ -117,7 +118,7 @@ _ID = re.compile(r"[A-Za-z0-9_-]{1,64}")
 class StatLimit:
     hidden: bool = False
     off: bool = False
-    max: int = None
+    max: int | None = None
 
     @property
     def default(self):
@@ -142,22 +143,23 @@ class StatLimit:
 CHOOSE_TIME = 30   # co-op: seconds to pick an action, unless the rules say otherwise
 OWN_LIMITS = {"bullets": (200, 10, 400), "speed": (450, 100, 1500), "length": (10, 2, 20)}   # default, lowest, highest
 
+
 @dataclass
 class ServerRules:
     rules: list = field(default_factory=list)       # the written rules, numbered on screen
-    characters: dict = None                         # None: the world's rule
+    characters: dict | None = None                         # None: the world's rule
     items_mode: str = "any"                         # "any" or "only"
     allowed_items: list = field(default_factory=list)
     stats: dict = field(default_factory=dict)       # key -> StatLimit
     battles: str = "all"                            # "all", "world" or "off"
-    game_over: bool = None                          # None: the world decides
+    game_over: bool | None = None                          # None: the world decides
     rewards: bool = True
-    spells: list = None                             # None: any spell
+    spells: list | None = None                             # None: any spell
     coop: bool = True                               # others can join your battle
     choose_time: int = 30                           # co-op: seconds to pick an action
     pvp: bool = True                                # players can challenge each other
     pvp_states: bool = True                         # (19a) attacks may set a SOUL's state between players
-    attacks: list = None                            # None: any attack in battles between players
+    attacks: list | None = None                            # None: any attack in battles between players
     own_attacks: bool = True                        # players' own patterns as attacks (15b)
     own_bullets: int = OWN_LIMITS["bullets"][0]     # ...their limits (ownattacks.py)
     own_speed: int = OWN_LIMITS["speed"][0]
@@ -166,7 +168,7 @@ class ServerRules:
     share_world: bool = True                        # (17a) joiners may download the world
     live_placing: str = "staff"                     # (16c.5) "off", "staff" or "everyone"
     live_limit: int = LIVE_LIMIT                    # ...things per player, with "everyone"
-    live_rooms: list = None                         # ...rooms players may place in (None: all)
+    live_rooms: list | None = None                         # ...rooms players may place in (None: all)
     player_shops: str = "everyone"                  # (16d) "off", "staff" or "everyone"
     trades: str = "everyone"                        # (16e) "off", "staff" or "everyone"
     travel: bool = True                             # (19f.3) travel doors work here
@@ -174,9 +176,9 @@ class ServerRules:
     people: dict = field(default_factory=dict)      # (19f.3) characters who hide or step aside (people.py)
     soul_lock: bool = False                         # (19a) players keep the SOUL colour they joined with
     kind_lock: bool = False                         # (19f.1) players stay human or monster as they joined
-    old_spells: bool = None                         # (19f.1) players' old spells work (None: the world decides)
+    old_spells: bool | None = None                         # (19f.1) players' old spells work (None: the world decides)
     off: list = field(default_factory=list)         # (19f.1) abilities and elements that don't work here
-    built: object = field(default_factory=builtabilities.Rules)   # (19f.2) limits for built abilities
+    built: Any = field(default_factory=builtabilities.Rules)   # (19f.2) limits for built abilities
     editing: bool = True
 
     def to_dict(self):
@@ -218,8 +220,8 @@ class ServerRules:
                 and self.own_speed == OWN_LIMITS["speed"][0] and self.own_length == OWN_LIMITS["length"][0])
 
     def battle_dict(self):
-        out = {"allowed": self.battles, "game_over": self.game_over, "rewards": self.rewards,
-               "spells": None if self.spells is None else list(self.spells)}
+        out: dict = {"allowed": self.battles, "game_over": self.game_over, "rewards": self.rewards,
+                     "spells": None if self.spells is None else list(self.spells)}
         if not self.coop:                  # (only when changed: older rules keep their version)
             out["coop"] = False
         if self.choose_time != CHOOSE_TIME:
@@ -332,7 +334,7 @@ class Limits:
         return limit.off, limit.max
 
     def flag_limit(self, flag):
-        limit = self.flag_limits.get(flag)
+        limit: Any = self.flag_limits.get(flag)
         return (limit.off, limit.max) if limit is not None else (False, None)
 
     def hidden(self, key):
@@ -391,7 +393,8 @@ def parse_rules(raw, world=None):
         if not isinstance(allowed, list):
             problems.append('"items": "allowed" must be a list of item ids')
             allowed = []
-        known = world.items().items if world is not None else None
+        known: Any = world.items().items if world is not None else None
+        item: Any
         for item in allowed[:2000]:
             if not isinstance(item, str) or not _ID.fullmatch(item):
                 problems.append(f'"items": {str(item)[:30]!r} isn\'t an item id')
@@ -413,14 +416,14 @@ def parse_rules(raw, world=None):
         if not isinstance(value, dict):
             problems.append(f'"stats": "{key}" must be an object like {{"hidden": true}}')
             continue
-        cap = value.get("max")
+        cap: Any = value.get("max")
         if cap is not None and (type(cap) is not int or not 0 <= cap <= MAX_CAP):
             problems.append(f'"stats": "{key}" max must be a whole number from 0 to {MAX_CAP}')
             cap = None
         limit = StatLimit(value.get("hidden") is True, value.get("off") is True, cap)
         if not limit.default:
             result.stats[key] = limit
-    battles = raw.get("battles", {})
+    battles: Any = raw.get("battles", {})
     if not isinstance(battles, dict):
         problems.append('"battles" must be an object')
         battles = {}

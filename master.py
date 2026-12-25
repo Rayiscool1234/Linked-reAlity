@@ -43,6 +43,7 @@ import selectors
 import socket
 import threading
 import time
+from typing import Any
 
 import base64
 
@@ -157,7 +158,7 @@ class Master:
             if key.data == "listener":
                 self._accept()
                 continue
-            peer = self.peers.get(key.fileobj)
+            peer: Any = self.peers.get(key.fileobj)
             if peer is None:
                 continue
             if events & selectors.EVENT_READ:
@@ -219,18 +220,21 @@ class Master:
         try:
             messages = peer.conn.receive()
         except ProtocolError:
-            return self._close(peer)
+            self._close(peer)
+            return
         now = time.monotonic()
         peer.recent = [t for t in peer.recent if now - t < RATE_WINDOW] + [now] * len(messages)
         if len(peer.recent) > RATE_MESSAGES:
-            return self._close(peer, "Too many messages.")
+            self._close(peer, "Too many messages.")
+            return
         for message in messages:
             if peer.conn.closed or self.peers.get(peer.conn.sock) is not peer or peer.kind == "closing":
                 return
             peer.seen = now
             handler = getattr(self, f"_on_{message['t']}", None)
             if handler is None:
-                return self._close(peer, "Sent an unexpected message.")
+                self._close(peer, "Sent an unexpected message.")
+                return
             handler(peer, message)
 
     def _close(self, peer, reason=None):
@@ -269,25 +273,28 @@ class Master:
     # --- Players ---
 
     def _on_list(self, peer, _message):
-        games = [dict(r.info, code=r.code, direct=r.direct is not None)
-                 for r in self.servers.values() if r.listed]
+        games: Any = [dict(r.info, code=r.code, direct=r.direct is not None)
+                      for r in self.servers.values() if r.listed]
         games.sort(key=lambda g: (-g["players"], g["name"].lower()))
         peer.conn.send({"t": "servers", "servers": games[:LIST_LIMIT]})
         self._answered(peer)
 
     def _on_find(self, peer, message):
-        record = self.servers.get(str(message.get("code", ""))[:8].upper())
+        record: Any = self.servers.get(str(message.get("code", ""))[:8].upper())
         if record is None:
-            return self._refuse(peer, _no_code(message.get("code")))
+            self._refuse(peer, _no_code(message.get("code")))
+            return
         peer.conn.send({"t": "found", "code": record.code, "info": record.info, "rules": record.rules})
         self._answered(peer)
 
     def _on_connect(self, peer, message):
         if peer.kind != "new":
-            return self._close(peer, "Sent an unexpected message.")
-        record = self.servers.get(str(message.get("code", ""))[:8].upper())
+            self._close(peer, "Sent an unexpected message.")
+            return
+        record: Any = self.servers.get(str(message.get("code", ""))[:8].upper())
         if record is None:
-            return self._refuse(peer, _no_code(message.get("code")))
+            self._refuse(peer, _no_code(message.get("code")))
+            return
         session = secrets.token_hex(8)
         self.sessions[session] = (record.code, peer, time.monotonic() + SESSION_LIFE)
         peer.kind, peer.session = "player", session
@@ -298,25 +305,30 @@ class Master:
                         "relay": bool(self.relay_port)})
 
     def _session(self, peer):
-        entry = self.sessions.get(peer.session)
+        entry: Any = self.sessions.get(peer.session)
         record = self.servers.get(entry[0]) if entry else None
         if record is None:
             self._refuse(peer, "That game has stopped, or this took too long. Try again.")
         return record
 
     def _on_punch(self, peer, _message):
-        record = self._session(peer) if peer.kind == "player" else None
+        record: Any = self._session(peer) if peer.kind == "player" else None
         if record is None:
-            return self._close(peer) if peer.kind != "player" else None
+            if peer.kind != "player":
+                self._close(peer)
+            return
         record.peer.conn.send({"t": "punch", "session": peer.session, "peer": [peer.ip, peer.port]})
         peer.conn.send({"t": "punching"})
 
     def _on_relay(self, peer, _message):
-        record = self._session(peer) if peer.kind == "player" else None
+        record: Any = self._session(peer) if peer.kind == "player" else None
         if record is None:
-            return self._close(peer) if peer.kind != "player" else None
+            if peer.kind != "player":
+                self._close(peer)
+            return
         if not self.relay_port:
-            return self._refuse(peer, "This master server has no relay.")
+            self._refuse(peer, "This master server has no relay.")
+            return
         relay = {"host": self.relay_host, "port": self.relay_port,
                  "token": make_token(self.secret, peer.session, record.code.replace("-", ""))}
         record.peer.conn.send({"t": "relay", "session": peer.session, "relay": relay})
@@ -326,18 +338,23 @@ class Master:
 
     def _on_register(self, peer, message):
         if peer.kind != "new":
-            return self._close(peer, "Sent an unexpected message.")
+            self._close(peer, "Sent an unexpected message.")
+            return
         key = message.get("key")
         info = _clean_info(message.get("info"))
         port = message.get("port")
         if not (isinstance(key, str) and len(key) == 64 and set(key) <= _HEX64):
-            return self._refuse(peer, "The server's key isn't valid.")
+            self._refuse(peer, "The server's key isn't valid.")
+            return
         if info is None:
-            return self._refuse(peer, "The server's description isn't valid.")
+            self._refuse(peer, "The server's description isn't valid.")
+            return
         if port is not None and (type(port) is not int or not 0 < port < 65536):
-            return self._refuse(peer, "The server's port isn't valid.")
+            self._refuse(peer, "The server's port isn't valid.")
+            return
         if len(self.servers) >= self.max_servers and join_code(key) not in self.servers:
-            return self._refuse(peer, "The master server's list is full. Try again later.")
+            self._refuse(peer, "The master server's list is full. Try again later.")
+            return
         peer.kind = "registering"
         peer.nonce = secrets.token_bytes(32)
         peer.offer = (key, info, message.get("listed") is True, port, _clean_rules(message.get("rules")))
@@ -345,9 +362,11 @@ class Master:
 
     def _on_prove(self, peer, message):
         if peer.kind == "library-proving":   # (18c)
-            return self._library_proved(peer, message)
+            self._library_proved(peer, message)
+            return
         if peer.kind != "registering":
-            return self._close(peer, "Sent an unexpected message.")
+            self._close(peer, "Sent an unexpected message.")
+            return
         key, info, listed, port, rules = peer.offer
         try:
             proved = ed25519.verify(bytes.fromhex(key), MASTER_PREFIX + peer.nonce,
@@ -355,10 +374,11 @@ class Master:
         except ValueError:
             proved = False
         if not proved:
-            return self._refuse(peer, "The server couldn't prove its key.")
+            self._refuse(peer, "The server couldn't prove its key.")
+            return
         record = Record(peer, key, info, listed, port)
         record.rules = rules
-        old = self.servers.get(record.code)
+        old: Any = self.servers.get(record.code)
         if old is not None:   # the same server again (after a dropped connection)
             old.peer.record = None
             self._close(old.peer, "Replaced by a newer connection.")
@@ -371,7 +391,8 @@ class Master:
     def _on_update(self, peer, message):
         record = peer.record
         if peer.kind != "server" or record is None:
-            return self._close(peer, "Sent an unexpected message.")
+            self._close(peer, "Sent an unexpected message.")
+            return
         info = _clean_info(message.get("info"))
         if info is not None:
             record.info = info
@@ -386,7 +407,8 @@ class Master:
         if message.get("recheck") is True:
             self._start_probe(record)
 
-    def _on_ping(self, peer, _message):
+    @staticmethod
+    def _on_ping(peer, _message):
         peer.conn.send({"t": "pong"})
 
     def _on_pong(self, peer, _message):
@@ -399,12 +421,15 @@ class Master:
 
     def _on_library(self, peer, message):
         if peer.kind != "new":
-            return self._close(peer, "Sent an unexpected message.")
+            self._close(peer, "Sent an unexpected message.")
+            return
         if not self.library.enabled:
-            return self._refuse(peer, "This master server doesn't have a library.")
+            self._refuse(peer, "This master server doesn't have a library.")
+            return
         key = message.get("player")
         if not (isinstance(key, str) and len(key) == 64 and set(key) <= _HEX64):
-            return self._refuse(peer, "Your player ID isn't valid.")
+            self._refuse(peer, "Your player ID isn't valid.")
+            return
         peer.kind = "library-proving"
         peer.nonce = secrets.token_bytes(32)
         peer.offer = (key, str(message.get("name", ""))[:30])
@@ -418,14 +443,16 @@ class Master:
         except ValueError:
             proved = False
         if not proved:
-            return self._refuse(peer, "Your game couldn't prove your player ID.")
+            self._refuse(peer, "Your game couldn't prove your player ID.")
+            return
         peer.kind, peer.library_key = "library", key
         self.library.seen(key, name)
         peer.conn.send(dict(self.library.welcome(key), t="library_welcome"))
 
     def _library_do(self, peer, message, action):
         if peer.kind != "library":
-            return self._close(peer, "Sent an unexpected message.")
+            self._close(peer, "Sent an unexpected message.")
+            return
         try:
             action(peer.library_key)
         except LibraryError as err:

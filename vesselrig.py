@@ -17,10 +17,12 @@ rig.png is laid out as the sheets are. Each pixel of the body says where it is i
 from the same side: red its x, green its y, and blue which part of the body it is (TORSO...), plus 128 in the
 shade (the far arm and leg) or 64 when it's lit and wasn't standing (a raised arm). "rig" says how far the head, body, arms and legs moved in each frame.
 """
+from typing import Any
+
 TORSO, ARMS, LEGS, FEET, HEAD = 1, (2, 3), (4, 5), (6, 7), 8
 HOWS = ("head", "neck", "back", "body", "legs", "skirt")
 _LIMB = {2: "arm0", 3: "arm1", 4: "leg0", 5: "leg1", 6: "leg0", 7: "leg1"}
-MIDDLE = 176              # (vesselset.py)
+MIDDLE: Any = 176              # (vesselset.py)
 FAR = .75                 # how much darker the far arm and leg are
 
 
@@ -30,7 +32,7 @@ def _shade(colour):
 
 def _light(colour):
     """A sleeve that hung in the shade, raised: the part's colours only (a colour that stays as it's drawn, stays)."""
-    top = max(colour)
+    top: Any = max(colour)
     if top >= MIDDLE or sum(v == top for v in colour) + sum(v == 0 for v in colour) < 3:
         return colour
     return tuple(min(MIDDLE, round(v / FAR)) for v in colour)
@@ -63,7 +65,7 @@ class Rig:
         key = (stand, kinds)
         if key not in self._near:
             near = {q: v[2] for q, v in self.spots[stand, 0].items() if v[2] in kinds}
-            edge = sorted(near)
+            edge: list = sorted(near)
             while edge:
                 after = []
                 for x, y in edge:
@@ -75,7 +77,7 @@ class Rig:
             self._near[key] = near
         return self._near[key]
 
-    def follow(self, how, standing, row, col):
+    def follow(self, how: Any, standing, row, col):
         """The standing drawing {(x, y): colour} as it is in this frame."""
         moved, stand = self.moves[row][col], self.stands[self.rows[row][0]]
         if row == stand:
@@ -98,7 +100,7 @@ class Rig:
         else:
             kinds = (TORSO, *LEGS, *FEET)
         owner = self._owner(stand, kinds)
-        hangs = how == "skirt" and moved.get("skirt")
+        hangs: Any = how == "skirt" and moved.get("skirt")
         for (x, y), colour in standing.items():       # what stands out from the body, or lies over the rest of it
             about = there.get((x, y))
             mine = owner.get((x, y), TORSO)

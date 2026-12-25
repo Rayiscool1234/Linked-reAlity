@@ -21,6 +21,7 @@ Without a server a dodge contest can be tried alone; the other games need other 
 import math
 import random
 import time
+from typing import Any
 
 import pygame
 
@@ -57,6 +58,33 @@ def clock_text(seconds):
 
 
 class GamesPlay:
+    sign: Any
+    lobby: Any
+    game: Any
+    phase: str
+    until: float
+    names: dict
+    note: Any
+    contest: Any
+    results: Any
+    seekers: set
+    hidden: int
+    look: Any
+    spot: Any
+    seats: list
+    seated: bool
+    taken: set
+    alive: set
+    still_for: float
+    stood: Any
+    leaving_at: float
+    count_label: Any
+    begins: float
+    hearts: dict
+    pops: list
+    sent: float
+    flash: float
+
     def __init__(self, panel, center, font, small, size, audio, hooks):
         self.font, self.small, self.size, self.audio, self.hooks = font, small, size, audio, hooks
         self.menu = Menu(panel, center, size=(860, None), padding=(40, 24), spacing=10)     # a sign
@@ -111,8 +139,8 @@ class GamesPlay:
 
     def open_sign(self, ref):
         ow, session = self.hooks.overworld(), self.hooks.session()
-        obj = next((o for o in ow.room.talkables if o.properties.get("ref") == ref), None)
-        kind = obj.properties.get("game") if obj is not None else None
+        obj: Any = next((o for o in ow.room.talkables if o.properties.get("ref") == ref), None)
+        kind = obj.properties.get("game") if obj else None
         if kind not in GAME_NAMES:
             return
         if self.game is not None:
@@ -321,18 +349,19 @@ class GamesPlay:
         if self.contest is None or not isinstance(m.get("at"), dict):
             return
         for key, spot in m["at"].items():
-            heart = self.hearts.get(int(key)) if key.isdigit() else None
+            heart: Any = self.hearts.get(int(key)) if key.isdigit() else None
             if heart is not None and isinstance(spot, list) and len(spot) == 3:
                 heart["at"], heart["lives"] = (float(spot[0]), float(spot[1])), int(spot[2])
 
     def _on_gone(self, m):
-        heart = self.hearts.get(m.get("id")) if self.contest is not None else None
+        contest: Any = self.contest
+        heart: Any = self.hearts.get(m.get("id")) if contest else None
         if heart is None:
             return
         heart["out"], heart["lives"] = float(m.get("secs") or 0), 0
         self.alive.discard(m.get("id"))
         if m.get("id") != self.you:
-            self.pops.append([*self.contest.spot(heart["x"], heart["y"]), heart["soul"], 0.0])
+            self.pops.append([*contest.spot(heart["x"], heart["y"]), heart["soul"], 0.0])
             self.sfx("break")
 
     def contest_event(self, evt):
@@ -350,16 +379,17 @@ class GamesPlay:
                 self.say("Press Esc again to leave the contest.", GREY, 3)
 
     def contest_update(self, dt, keys):
-        self.time += dt
         c, now = self.contest, time.perf_counter()
+        self.time = self.time + dt
         for pop in self.pops:
             pop[3] += dt
         self.pops = [p for p in self.pops if p[3] < 0.8]
         self.flash = max(0.0, self.flash - dt)
         if self.results is not None and self.time > self.results["until"]:
-            return self.stop()
+            self.stop()
+            return
         if now < self.begins:
-            return None
+            return
         self.phase = "on"
         move = (any(keys[k] for k in RIGHT_KEYS) - any(keys[k] for k in LEFT_KEYS),
                 any(keys[k] for k in DOWN_KEYS) - any(keys[k] for k in UP_KEYS))
@@ -371,10 +401,11 @@ class GamesPlay:
                 self.sfx("hurt")
                 self.flash = 0.25
             behind -= 1 / 30
-        me = self.hearts.get(self.you)
+        me: Any = self.hearts.get(self.you)
         if me is not None:
             me["x"], me["y"] = c.where()
             me["lives"] = max(0, c.lives)
+        heart: Any
         for key, heart in self.hearts.items():   # (the others glide between what was sent)
             if key != self.you and heart["at"] is not None:
                 k = min(1.0, dt * 12)
@@ -392,7 +423,7 @@ class GamesPlay:
             self.sent = self.time
             x, y = c.where()
             self.send("at", x=x, y=y, lives=max(1, c.lives))
-        return None
+        return
 
     def contest_draw(self, screen):
         c, now = self.contest, time.perf_counter()
@@ -428,7 +459,7 @@ class GamesPlay:
                 pygame.draw.rect(screen, rgb, (round(x + math.cos(a) * d) - r, round(y + math.sin(a) * d + 60 * age * age) - r, 2 * r, 2 * r))
         if not started:
             self._text(screen, str(math.ceil(self.begins - now)), (left + width // 2, top + height // 2 - 24), YELLOW, self.font)
-        rows = sorted(self.hearts.items(), key=lambda i: (i[1]["out"] is not None, -(i[1]["out"] or 0), i[1]["name"].lower()))
+        rows = sorted(self.hearts.items(), key=lambda one: (one[1]["out"] is not None, -(one[1]["out"] or 0), one[1]["name"].lower()))
         for n, (key, heart) in enumerate(rows[:12]):   # who's still in, with their lives
             y = top + n * 30
             out = heart["out"] is not None
@@ -524,7 +555,7 @@ class GamesPlay:
         still = self.time - self.stood[2]
         return max(0.0, self.still_for - still) if still > 0.15 else None
 
-    def use_seat(self, seat):
+    def use_seat(self, _seat):
         """Z on a seat, by itself: only the game says who may while it's on."""
         return self.game == "chairs" and self.you in self.alive
 
@@ -654,7 +685,8 @@ class GamesPlay:
     def _bar(self, screen, lines, y=14):
         """Lines at the top of the screen on a dark band."""
         height = 8 + 30 * len(lines)
-        width = max(self.small.size(text)[0] for text, _c in lines) + 40
+        widest: int = max(self.small.size(text)[0] for text, _c in lines)
+        width = widest + 40
         band = pygame.Surface((width, height), pygame.SRCALPHA)
         band.fill((0, 0, 0, 170))
         screen.blit(band, ((self.size[0] - width) // 2, y))
@@ -716,9 +748,9 @@ class GamesPlay:
             self._bar(screen, [(f"Seeking: {self.hidden} still hidden  -  {clock_text(left)}", YELLOW), ("Z: look in front of you", GREY)])
             return
         what = f"Hide! {math.ceil(left)}" if self.phase == "hiding" else f"Stay hidden  -  {clock_text(left)}"
-        help = "Z: out of the hiding spot" if self.spot is not None else \
+        tip = "Z: out of the hiding spot" if self.spot is not None else \
             "Q: look like an object   Z: into a hiding spot" + ("   (you're in disguise)" if self.look else "")
-        self._bar(screen, [(what, YELLOW if self.phase == "hiding" else WHITE), (help, GREY)])
+        self._bar(screen, [(what, YELLOW if self.phase == "hiding" else WHITE), (tip, GREY)])
         if self.spot is None:   # a Z over the hiding spots near you
             ow = self.hooks.overworld()
             near = self._nearest(self.spots_here(), reach=40)

@@ -34,6 +34,7 @@ import secrets
 import shutil
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any
 
 import pygame
 
@@ -41,7 +42,7 @@ from paths import USER_DIR
 from portraits import MAX_FACES, PortraitSet, load_portraits
 
 KEY, SHEET = "portraits", "sheet_size"
-BETWEEN = "-"                 # between a form's id and a face's name
+BETWEEN: Any = "-"                 # between a form's id and a face's name
 CACHE = USER_DIR / "cache" / "faces"
 KEEP = 60                     # sets kept in the cache
 PER_ROW_WIDTH = 1024          # how wide the rows of faces are in the .png, at most
@@ -89,14 +90,14 @@ def faces_in(data, size=None):
     """({form id or None: {name: rect}}, problems) from a look's .json. size: the .png's."""
     found, problems = {}, []
 
-    def take(form, raw, where):
-        if raw is None or (form is not None and isinstance(raw, str)):   # (a form that shows another's: shared_in())
+    def take(its_form, its_raw, where):
+        if its_raw is None or (its_form is not None and isinstance(its_raw, str)):   # (a form that shows another's: shared_in())
             return
-        if not isinstance(raw, dict):
+        if not isinstance(its_raw, dict):
             problems.append(f"{where}\"portraits\" must be an object of faces")
             return
         good = {}
-        for name, rect in list(raw.items())[:MAX_FACES]:
+        for name, rect in list(its_raw.items())[:MAX_FACES]:
             if not isinstance(name, str) or not _FACE.fullmatch(name):
                 problems.append(f"{where}face {str(name)[:20]!r}: names may only use letters, digits and _")
             elif not (isinstance(rect, list) and len(rect) == 4 and all(type(v) is int and v >= 0 for v in rect)
@@ -107,7 +108,7 @@ def faces_in(data, size=None):
             else:
                 good[name] = tuple(rect)
         if good:
-            found[form] = good
+            found[its_form] = good
     if isinstance(data, dict):
         take(None, data.get(KEY), "")
         forms = data.get("forms")
@@ -173,7 +174,7 @@ def join_name(form, name):
     return name if form is None else f"{form}{BETWEEN}{name}"[:64]
 
 
-def by_form(faces, form_ids):
+def by_form(faces, form_ids: list[str]):
     """{form or None: [(name, Surface)]} from a portrait set: "no_hat-happy" is the face "happy" of the
     form no_hat, if the look has that form (else it's a face of Normal's)."""
     out = {}
@@ -205,7 +206,8 @@ def put_in(data, image, faces):
     if not todo:
         return data, image
     w, h = image.get_size()
-    wide = max(w, min(PER_ROW_WIDTH, sum(p.get_width() for _f, _n, p in todo)), max(p.get_width() for _f, _n, p in todo))
+    wide: int = max(w, min(PER_ROW_WIDTH, sum(p.get_width() for _f, _n, p in todo)), max(p.get_width() for _f, _n, p in todo))
+    row: int
     x, y, row, spots = 0, h, 0, []
     for form, name, picture in todo:
         pw, ph = picture.get_size()
@@ -279,7 +281,7 @@ def faces_of(json_path, limit=None):
         return None
     if faces is None:
         return None
-    raw_forms = data.get("forms") if isinstance(data.get("forms"), dict) else {}
+    raw_forms: Any = data.get("forms") if isinstance(data.get("forms"), dict) else {}
     titles = {key: str(raw.get("name") or key) for key, raw in raw_forms.items() if isinstance(raw, dict)}
     there = set(faces.names)
     names = {form: [n for n in (join_name(form, name) for name in rects) if n in there] for form, rects in found.items()}

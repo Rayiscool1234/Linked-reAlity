@@ -45,6 +45,7 @@ it's over. Nobody can join a battle between players. Only players in the same ro
 """
 import json
 import time
+from typing import Any
 
 from areas import NO_BATTLES
 from ownattacks import Limits, fit_me
@@ -95,7 +96,7 @@ class BattleRelay:
         self.of[player] = battle
         if not battle.coop:
             return
-        for other in self.server.chat._near(player):
+        for other in self.server.chat.near(player):
             if other is not player and other not in self.of and other.agreed and getattr(other, "editing", None) is None \
                     and getattr(other, "shopping", None) is None \
                     and getattr(other, "trading", None) is None:   # (16d, 16e: nor someone shopping or trading)
@@ -105,11 +106,11 @@ class BattleRelay:
 
     def _join(self, player, message):
         target = message.get("with")
-        battle = next((b for b in self.battles.values() if any(p.id == target for p in b.everyone)), None)
-        if battle is None and isinstance(message.get("battle"), int):
+        battle: Any = next((b for b in self.battles.values() if any(p.id == target for p in b.everyone)), None)
+        if not battle and isinstance(message.get("battle"), int):
             battle = self.battles.get(message["battle"])
         refusal = None
-        if battle is None:
+        if not battle:
             refusal = "That battle is already over."
         elif battle.duel:
             refusal = "That's a battle between two players: nobody else can join."
@@ -130,7 +131,7 @@ class BattleRelay:
                                  "me": message["me"]})
 
     def _answer(self, player, message):
-        battle = self.of.get(player)
+        battle: Any = self.of.get(player)
         if battle is None or battle.leader is not player:
             return
         joiner = self._player(message.get("to"))
@@ -145,7 +146,7 @@ class BattleRelay:
                           "battle": battle.id, "from": {"id": player.id, "name": player.name}})
 
     def _send(self, player, message):
-        battle = self.of.get(player)
+        battle: Any = self.of.get(player)
         data = message.get("data")
         if battle is None or battle.leader is not player or not isinstance(data, dict) or not _small(data):
             return
@@ -155,14 +156,14 @@ class BattleRelay:
                 member.conn.send({"t": "coop", "do": "data", "from": player.id, "data": data})
 
     def _tell(self, player, message):
-        battle = self.of.get(player)
+        battle: Any = self.of.get(player)
         data = message.get("data")
         if battle is None or battle.leader is player or not isinstance(data, dict) or not _small(data):
             return
         battle.leader.conn.send({"t": "coop", "do": "data", "from": player.id, "data": data})
 
     def _share(self, player, message):
-        battle = self.of.get(player)
+        battle: Any = self.of.get(player)
         data = message.get("data")
         if battle is None or not isinstance(data, dict) or not _small(data, 512):
             return
@@ -177,13 +178,13 @@ class BattleRelay:
 
     def _challenge(self, player, message):
         rules = self.server.rules
-        target = self._player(message.get("to"))
+        target: Any = self._player(message.get("to"))
         refusal = None
         if not rules.pvp or rules.battles == "off":
             refusal = "Battles between players are off on this server."
         elif player.room is not None and "friendly" in self.server.atlas().no_battles.get(player.room, ()):
             refusal = NO_BATTLES["friendly"]   # (19f.3)
-        elif target is None or target is player:
+        elif not target or target is player:
             refusal = "There's no one like that to challenge."
         elif player in self.of:
             refusal = "You're in a battle already."
@@ -218,6 +219,8 @@ class BattleRelay:
     def _accept(self, player, message):
         challenge = self.challenges.pop(message.get("challenge"), None)
         refusal = None
+        challenger: Any = None
+        their: Any = None
         if challenge is None or challenge[1] is not player:
             refusal = "That challenge isn't there any more."
         else:
@@ -250,7 +253,7 @@ class BattleRelay:
                           "opponent": {"id": challenger.id, "name": challenger.name, "me": their}})
 
     def _decline(self, player, message):
-        challenge = self.challenges.get(message.get("challenge"))
+        challenge: Any = self.challenges.get(message.get("challenge"))
         if challenge is None or challenge[1] is not player:
             return
         del self.challenges[message["challenge"]]
@@ -258,7 +261,7 @@ class BattleRelay:
         challenge[0].conn.send(dict({"t": "coop", "do": "declined", "by": player.name}, **why))
 
     def _result(self, player, message):
-        battle = self.of.get(player)
+        battle: Any = self.of.get(player)
         if battle is None or not battle.duel or battle.leader is not player or not battle.members:
             return
         other = battle.members[0]
@@ -276,7 +279,7 @@ class BattleRelay:
 
     def _announce(self, player, text):
         chat = self.server.chat
-        chat._send(chat._line("system", text=text), chat._in_room(player))
+        chat.send_to(chat.line("system", text=text), chat.in_room(player))
 
     @staticmethod
     def server_time():
@@ -296,7 +299,7 @@ class BattleRelay:
         if battle is None:
             return
         if battle.duel:
-            other = next((p for p in battle.everyone if p is not player), None)
+            other: Any = next((p for p in battle.everyone if p is not player), None)
             if other is not None and other.status == "joined":
                 self._announce(other, f"{player.name} left their friendly battle with {other.name}.")
         if battle.leader is player:
@@ -311,7 +314,7 @@ class BattleRelay:
 
     def ended(self, player):
         """The leader's battle is over (it told its members already)."""
-        battle = self.of.get(player)
+        battle: Any = self.of.get(player)
         if battle is not None and battle.leader is player:
             for member in battle.members:
                 self.of.pop(member, None)
@@ -324,7 +327,7 @@ class BattleRelay:
             if other.status == "joined" and other not in battle.members:
                 other.conn.send({"t": "coop", "do": "closed", "battle": battle.id})
 
-    def _player(self, player_id):
+    def _player(self, player_id) -> Any:
         return next((p for p in self.server.players.values() if p.id == player_id and p.status == "joined"), None)
 
 

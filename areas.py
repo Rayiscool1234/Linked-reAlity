@@ -31,11 +31,12 @@ No pygame here: the server reads areas and rooms' battles too.
 import json
 import re
 from dataclasses import dataclass, field
+from typing import Any
 
 MAX_AREA = 30                    # letters in an area's name
 MAX_ROOM_BYTES = 16 * 1024 * 1024
 SHOWS = ("all", "visited")       # manifest "travel"
-BATTLES = ("enemies", "friendly", "story")   # what a room can turn off (serious fights will join them)
+BATTLES: Any = ("enemies", "friendly", "story")   # what a room can turn off (serious fights will join them)
 BATTLE_NAMES = {"enemies": "Enemies", "friendly": "Friendly", "story": "Story"}
 NO_BATTLES = {"enemies": "There are no enemies here.", "friendly": "There are no friendly battles in this room.",
               "story": "There are no battles in this room."}
@@ -85,7 +86,7 @@ def clean_battles(raw):
     return {kind: raw[kind] for kind in BATTLES if isinstance(raw.get(kind), bool)} if isinstance(raw, dict) else {}
 
 
-def with_battles(off, change):
+def with_battles(off: Any, change):
     """The set of battles that are off, after a layer's "battles" on top of it."""
     return {kind for kind in BATTLES if not change.get(kind, kind not in off)}
 
@@ -164,20 +165,21 @@ def read(root, live=None, placed_now=None):
     {room id: its layer}, the room editor's unsaved ones) and a server's live layers. A file that can't be read is left out."""
     atlas, found = Atlas(), []
     rooms_dir = root / "rooms"
+    path: Any
     for path in sorted(rooms_dir.glob("*.tmj")) if rooms_dir.is_dir() else ():
         room = path.stem
         if not _ID.fullmatch(room):
             continue
-        data = _json(path)
+        data = read_json(path)
         if data is None:
             continue
-        placed = (placed_now or {}).get(room) or _json(root / "placed" / f"{room}.json") or {}
+        placed = (placed_now or {}).get(room) or read_json(root / "placed" / f"{room}.json") or {}
         above = (live or {}).get(room) or {}
-        area = clean_area(_properties(data).get("area"))
-        off = battles_off(_properties(data).get("no_battles"))
+        area = clean_area(properties_of(data).get("area"))
+        off = battles_off(properties_of(data).get("no_battles"))
         hidden = set()
         for layer in (placed, above):
-            about = layer.get("room") if isinstance(layer.get("room"), dict) else {}
+            about: Any = layer.get("room") if isinstance(layer.get("room"), dict) else {}
             if "area" in about:
                 area = clean_area(about["area"])
             off = with_battles(off, clean_battles(about.get("battles")))
@@ -187,16 +189,16 @@ def read(root, live=None, placed_now=None):
         atlas.areas[room] = area
         if off:
             atlas.no_battles[room] = off
-        for obj in _objects(data.get("layers")):
+        for obj in all_objects(data.get("layers")):
             cls = str(obj.get("type") or obj.get("class") or "").lower()
             if cls in GAME_CLASSES and str(obj.get("id")) not in hidden:
-                props = _properties(obj)
+                props = properties_of(obj)
                 x, y = (_number(obj.get(k)) for k in ("x", "y"))
                 w, h = (_number(obj.get(k)) for k in ("width", "height"))
                 _game_thing(atlas, room, GAME_CLASSES[cls], ref(obj.get("id"), "map"), x + w / 2, y + h,
                             dict(props, name=obj.get("name"), patterns=str(props.get("patterns") or "").replace(",", " ").split()))
             if str(obj.get("type") or obj.get("class") or "").lower() == TRAVEL_CLASS and str(obj.get("id")) not in hidden:
-                props = _properties(obj)
+                props = properties_of(obj)
                 found.append((room, spawn_name(obj.get("id"), "map"), props.get("locked"), props.get("if")))
         for source, layer in (("placed", placed), ("live", above)):
             for thing in layer.get("things") or () if isinstance(layer.get("things"), list) else ():
@@ -223,7 +225,7 @@ class Entry:
     room: str = ""
     spawn: str = ""
     why: str = ""                # why it can't be picked ("" if it can): "here", "locked" or "unknown"
-    players: int = None          # how many are there (None: not online)
+    players: int | None = None          # how many are there (None: not online)
 
     @property
     def title(self):
@@ -244,7 +246,7 @@ def entries(atlas, state, here, mode="all", rooms=None, check=None):
     check(condition): whether a door's "if" holds."""
     seen, out = set(), []
     current = atlas.door_area(here)
-    counts = None
+    counts: Any = None
     if rooms is not None:
         counts = {}
         for room in rooms:
@@ -254,7 +256,7 @@ def entries(atlas, state, here, mode="all", rooms=None, check=None):
     for door in atlas.doors:
         if door.condition is not None and check is not None and not check(door.condition):
             continue
-        entry = next((e for e in out if e.area == door.area), None)
+        entry: Any = next((e for e in out if e.area == door.area), None)
         shut = bool(door.locked) and not state.get(door.locked)
         if entry is not None:
             if entry.why == "locked" and not shut:   # (an area with two doors: the open one)
@@ -275,7 +277,7 @@ def _number(value):
     return float(value) if isinstance(value, (int, float)) and not isinstance(value, bool) else 0.0
 
 
-def _game_thing(atlas, room, kind, thing_id, x, y, props):
+def _game_thing(atlas, room, kind, thing_id, x, y, props: Any):
     """A sign, a seat or a hiding spot into the atlas."""
     if kind == "game":
         game = props.get("game")
@@ -292,7 +294,7 @@ def _game_thing(atlas, room, kind, thing_id, x, y, props):
         (atlas.seats if kind == "seat" else atlas.spots).setdefault(room, []).append(Spot(thing_id, x, y, facing))
 
 
-def _json(path):
+def read_json(path) -> Any:
     try:
         if path.stat().st_size > MAX_ROOM_BYTES:
             return None
@@ -302,18 +304,19 @@ def _json(path):
     return data if isinstance(data, dict) else None
 
 
-def _properties(data):
+def properties_of(data) -> dict:
     props = data.get("properties")
     return {p.get("name"): p.get("value") for p in props if isinstance(p, dict)} if isinstance(props, list) else {}
 
 
-def _objects(layers, depth=0):
+def all_objects(layers: Any, depth=0):
     if not isinstance(layers, list) or depth > 8:
         return
+    layer: Any
     for layer in layers:
         if not isinstance(layer, dict):
             continue
         for obj in layer.get("objects") or () if isinstance(layer.get("objects"), list) else ():
             if isinstance(obj, dict):
                 yield obj
-        yield from _objects(layer.get("layers"), depth + 1)
+        yield from all_objects(layer.get("layers"), depth + 1)

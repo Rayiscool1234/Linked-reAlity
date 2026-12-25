@@ -24,13 +24,14 @@ open(..., players=[(player id, name)]) says who can be picked). Travel doors are
 there too.
 """
 import math
+from typing import Any
 
 import pygame
 
 from patterns import PatternBook
 from assets import LOOK, PORTRAITS, VOICE, Asset, Checker, character_portraits, list_looks, list_voices
 import builtabilities   # (19f.2)
-import people   # (19f.3)
+import people as people_lib   # (19f.3)
 from abilities import ABILITIES, ELEMENT_NAMES, ELEMENTS, spell_for
 from battle import SPELLS
 from characters import list_characters
@@ -78,8 +79,8 @@ class Stack(Widget):
         self.rect.center = center
         y = self.rect.top
         for widget in self.widgets:
-            if hasattr(widget, "_measure"):
-                widget._measure()
+            if hasattr(widget, "measure"):
+                widget.measure()
             widget.set_center((self.rect.centerx, y + widget.rect.height // 2))
             y += widget.rect.height + self.spacing
 
@@ -105,6 +106,8 @@ class RuleList(Widget):
     clicking a rule picks it (for editing)."""
 
     PAD = 10
+    number_w: int
+    total: int
 
     def __init__(self, font_obj, width, height, on_select=None):
         super().__init__()
@@ -112,7 +115,7 @@ class RuleList(Widget):
         self.rect = pygame.Rect(0, 0, width, height)
         self.on_select = on_select
         self.rules = []
-        self.selected = None
+        self.selected: Any = None
         self.scroll = 0
         self.blocks = []        # (top, height, [lines]) per rule
         self._mouse = (-1, -1)
@@ -186,6 +189,21 @@ class RuleList(Widget):
 
 
 class RulesScreen:
+    versions_ok: bool
+    live_ok: bool
+    shops_ok: bool
+    trades_ok: bool
+    magic_ok: bool
+    people_ok: bool
+    players: list
+    cast: Any
+    person: Any
+    built_ok: bool
+    share_ok: bool
+    character_note: Any
+    base_note: str
+    unknown_prints: Any
+
     def __init__(self, panel, center, font, small):
         self.font, self.small = font, small
         self.menu = Menu(panel, center, size=(1040, None), padding=(40, 20), spacing=8)
@@ -294,7 +312,7 @@ class RulesScreen:
             self.show_tab(self.tab)
 
     def _call(self, name, *args):
-        callback = self.callbacks.get(name)
+        callback: Any = self.callbacks.get(name)
         return callback(*args) if callback else None
 
     def _say(self, text, color=GREY):
@@ -353,7 +371,7 @@ class RulesScreen:
         self.games_mode = Cycle("Games at signs", s, [True, False], True, self._set_games, {True: "On", False: "Off"}, padding=4)
         self.people_list = ListBox(s, s, BODY[0], rows=3, on_select=self._pick_person,
                                    empty_text="This world has no characters with a name and a look")
-        self.person_mode = Cycle("They", s, list(people.MODES), "show", self._set_person,
+        self.person_mode = Cycle("They", s, list(people_lib.MODES), "show", self._set_person,
                                  {"show": "are shown", "hide": "are hidden", "aside": "step aside"}, padding=4)
         self.person_player = Cycle("Played by", s, [None], None, self._set_person_player, {None: "Nobody yet"}, padding=4)
         # Looks & Voices
@@ -466,7 +484,7 @@ class RulesScreen:
         if not editing or not self.live_ok:
             return [self.live_text]
         self.live_mode.set_value(rules.live_placing)
-        widgets = [self.live_text, self.live_mode]
+        widgets: list = [self.live_text, self.live_mode]
         if rules.live_placing == "everyone":
             self.live_limit.set_value(rules.live_limit if rules.live_limit in LIVE_LIMITS else 10)
             self.live_rooms_mode.set_value("all" if rules.live_rooms is None else "only")
@@ -483,23 +501,25 @@ class RulesScreen:
             self.people_text.set_lines([("This server's version doesn't have this.", GREY)])
             return [self.people_text]
         if self.cast is None:
-            self.cast = people.listed(self.world.root)
+            self.cast = people_lib.listed(self.world.root)
         cast = [c for c in self.cast if editing or c.key in rules.people]
         cast.sort(key=lambda c: c.key not in rules.people)   # (the ones that differ first; else as they come)
         self.shown_cast = cast
-        rooms = lambda c: f"in {len(c.rooms)} room{'s' if len(c.rooms) != 1 else ''}"
-        self.people_list.set_items([(c.name, f"{people.says(rules.people.get(c.key))}  -  {rooms(c)}",
+
+        def rooms(c):
+            return f"in {len(c.rooms)} room{'s' if len(c.rooms) != 1 else ''}"
+        self.people_list.set_items([(c.name, f"{people_lib.says(rules.people.get(c.key))}  -  {rooms(c)}",
                                      YELLOW if c.key in rules.people else WHITE) for c in cast],
                                    next((i for i, c in enumerate(cast) if c.key == self.person), None))
         if not editing:
             lines = [(f"Travel doors are {'on' if rules.travel else 'off'} here, and games at signs are "
-                      f"{'on' if rules.games else 'off'}.", GREY)]
-            lines.append(("These characters are hidden, or step aside while a player acts as them:" if cast
-                          else "Every character of the world is here.", GREY))
+                      f"{'on' if rules.games else 'off'}.", GREY),
+                     ("These characters are hidden, or step aside while a player acts as them:" if cast
+                      else "Every character of the world is here.", GREY)]
             self.people_text.set_lines(lines)
             return [self.people_text] + ([self.people_list] if cast else [])
         self.travel_mode.set_value(rules.travel)
-        picked = next((c for c in cast if c.key == self.person), None)
+        picked: Any = next((c for c in cast if c.key == self.person), None)
         self.people_text.set_lines([("When players act as the world's characters: someone who steps aside is gone while "
                                      "their player is online. Hiding someone can stop a story that needs them.", GREY)])
         self.games_mode.set_value(rules.games)
@@ -539,7 +559,7 @@ class RulesScreen:
     def _set_person(self, mode):
         if mode == "show":
             self.rules.people.pop(self.person, None)
-        elif len(self.rules.people) < people.MAX_PEOPLE or self.person in self.rules.people:
+        elif len(self.rules.people) < people_lib.MAX_PEOPLE or self.person in self.rules.people:
             self.rules.people[self.person] = {"mode": mode}
         self._changed()
         self.show_tab(self.tab)
@@ -592,9 +612,11 @@ class RulesScreen:
     def _add_rule(self):
         text = self._field_text()
         if not text:
-            return self._say("Write the rule in the box first.", YELLOW)
+            self._say("Write the rule in the box first.", YELLOW)
+            return
         if len(self.rules.rules) >= MAX_RULES:
-            return self._say(f"That's the most rules a server can have ({MAX_RULES}).", YELLOW)
+            self._say(f"That's the most rules a server can have ({MAX_RULES}).", YELLOW)
+            return
         self.rules.rules.append(text)
         self.rule_field.set_text("")
         self._changed()
@@ -612,7 +634,8 @@ class RulesScreen:
     def _change_rule(self):
         index, text = self.rule_edit_list.selected, self._field_text()
         if index is None or not text:
-            return self._say("Pick a rule, change its words in the box, then press Change.", YELLOW)
+            self._say("Pick a rule, change its words in the box, then press Change.", YELLOW)
+            return
         self.rules.rules[index] = text
         self._changed()
         self.rule_edit_list.set_rules(self.rules.rules, index)
@@ -620,7 +643,8 @@ class RulesScreen:
     def _remove_rule(self):
         index = self.rule_edit_list.selected
         if index is None:
-            return self._say("Pick the rule to remove first.", YELLOW)
+            self._say("Pick the rule to remove first.", YELLOW)
+            return
         del self.rules.rules[index]
         self.rule_field.set_text("")
         self._changed()
@@ -692,7 +716,7 @@ class RulesScreen:
             lines.append(("Portraits: none are shown here.", WHITE))
         elif rule.portraits == "approved":
             lines.append((f"Portraits: only {len(rule.approved_portraits)} approved set"
-                           f"{'' if len(rule.approved_portraits) == 1 else 's'}; others aren't shown.", WHITE))
+                          f"{'' if len(rule.approved_portraits) == 1 else 's'}; others aren't shown.", WHITE))
         if rule.open:
             lines.append(("Nothing is limited.", GREY))
         elif rule.not_allowed == "block":
@@ -894,15 +918,16 @@ class RulesScreen:
     def _set_stat_max(self):
         text = self.max_field.text.strip()
         if not text:
-            return self._clear_stat_max()
+            self._clear_stat_max()
+            return
         if not text.isdigit() or int(text) > 999_999:
-            return self._say("The limit must be a whole number from 0 to 999999.", YELLOW)
+            self._say("The limit must be a whole number from 0 to 999999.", YELLOW)
+            return
         self._update_stat(max=int(text))
 
     def _clear_stat_max(self):
         self.max_field.set_text("")
         self._update_stat(max=None)
-
 
     # --- Battles tab ---
 
@@ -964,11 +989,12 @@ class RulesScreen:
             return [self.magic_text]
         if not editing:
             off = [_magic_name(a) for a in rules.off]
+            spells = {None: "as the world decides (usually off)", True: "on", False: "off"}[rules.old_spells]
             self.magic_text.set_lines([
                 ("Humans have Unleash and their SOUL's ability, monsters the magic of their two elements.", WHITE),
                 (f"Turned off here: {', '.join(off)}." if off else "All of them work here.", WHITE),
                 (f"Players' old spells (Heal Prayer, Rude Buster, Ice Shock, Pacify): "
-                 f"{ {None: 'as the world decides (usually off)', True: 'on', False: 'off'}[rules.old_spells]}.", WHITE),
+                 f"{spells}.", WHITE),
                 ("Players stay human or monster, with their elements, as they first joined." if rules.kind_lock else
                  "Players can change between human and monster (but not during a battle).", WHITE)]
                 + [(words, WHITE) for words in self._built_words()])

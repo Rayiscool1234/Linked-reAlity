@@ -18,6 +18,7 @@ No pygame: the server uses it too.
 """
 import re
 from dataclasses import dataclass, field
+from typing import Any
 
 import areas
 
@@ -52,13 +53,14 @@ def listed(root):
             who.rooms.add(room)
             who.talks = who.talks or talks
     rooms_dir = root / "rooms"
+    path: Any
     for path in sorted(rooms_dir.glob("*.tmj")) if rooms_dir.is_dir() else ():
-        data = areas._json(path) or {}
-        for obj in areas._objects(data.get("layers")):
-            props = areas._properties(obj)
+        data = areas.read_json(path) or {}
+        for obj in areas.all_objects(data.get("layers")):
+            props = areas.properties_of(obj)
             if isinstance(props.get("sprite"), str) and str(obj.get("type") or obj.get("class") or "").lower() not in GAME_CLASSES + (areas.TRAVEL_CLASS,):
                 add(obj.get("name"), path.stem, "dialogue" in props or "text" in props)
-        placed = areas._json(root / "placed" / f"{path.stem}.json") or {}
+        placed = areas.read_json(root / "placed" / f"{path.stem}.json") or {}
         for thing in placed.get("things") or () if isinstance(placed.get("things"), list) else ():
             if isinstance(thing, dict) and thing.get("kind") in ("person", "shop"):
                 add(thing.get("name") or thing.get("id"), path.stem, True)

@@ -37,6 +37,7 @@ draws the box (the game calls it after the chat, so it's on top).
 import math
 import time
 from collections import namedtuple
+from typing import Any
 
 import pygame
 
@@ -44,7 +45,7 @@ from abilities import BOOSTS, KINDS, clean_buffs, clean_elements
 import builtabilities as ba   # (19f.2)
 from battle import SPELLS, BattleDef, BattleError, Fight, Member, apply_effect
 from battlerelay import LEFT_REASON, MAX_PLAYERS
-from battlescreen import BACK, PARRY_COLOUR, RESOLVED_POSES, TALK_TIME, BattleScreen, _fire, _heart, _move
+from battlescreen import BACK, PARRY_COLOUR, RESOLVED_POSES, TALK_TIME, BattleScreen, _fire, _move
 import souldraw   # (19a)
 import soulstates
 from bullets import Wave
@@ -71,6 +72,22 @@ player's game version, or None (16b.5, optional)."""
 
 
 class CoopBattleScreen(BattleScreen):
+    members_by_key: dict
+    queue: list
+    after: Any
+    phase: str
+    wait_text: str
+    ended: bool
+    member: int
+    plans: dict
+    mode: str
+    cursor: int
+    commands: list
+    bar: float
+    ask_areas: list
+    ask_rect: Any
+    wait_until: Any
+
     def __init__(self, font, small, panel, audio=None, screen_size=(1280, 720)):
         super().__init__(font, small, panel, audio, screen_size)
         self.role = None
@@ -95,7 +112,7 @@ class CoopBattleScreen(BattleScreen):
         if not enemies:
             raise BattleError("That battle has no enemies")
         battle = book.battles.get(state.get("battle")) or BattleDef(str(state.get("battle") or "coop"),
-                                                                     list(state.get("enemies")))
+                                                                    list(state.get("enemies")))
         fight = Fight(battle, enemies, [], flee=state.get("flee") is not False, items=world.items() if world else None,
                       state=my_state)
         self._reset(coop, "follower")
@@ -129,12 +146,12 @@ class CoopBattleScreen(BattleScreen):
         self.wait_text = ""
         self.ended = False
         self.asks = []             # leader: who's asking to join, oldest first (16b.5):
-                                   # {"pid", "me", "name", "version", "since"}
+        # {"pid", "me", "name", "version", "since"}
         self.ask_areas = []        # (rect, choice) of the box's answers, as last drawn
         self.ask_rect = None       # the box, as last drawn
 
     @staticmethod
-    def _you_of(fight):
+    def _you_of(fight) -> Any:
         return next((m for m in fight.party if m.player and not m.remote), None)
 
     # --- The others in it ---
@@ -147,7 +164,7 @@ class CoopBattleScreen(BattleScreen):
     def _humans(self):
         return [m for m in self.fight.party if m.player and not m.down]
 
-    def _member_of(self, pid):
+    def _member_of(self, pid) -> Any:
         return next((m for m in self.fight.party if m.pid == pid and m.player and m.remote), None)
 
     def _send(self, kind, to=None, **fields):
@@ -209,7 +226,7 @@ class CoopBattleScreen(BattleScreen):
         if reason is not None:
             self.coop.net("answer", to=pid, ok=False, reason=reason)
             return
-        asking = next((a for a in self.asks if a["pid"] == pid), None)
+        asking: Any = next((a for a in self.asks if a["pid"] == pid), None)
         if asking is not None:   # asked again: same question, their newest character
             asking["me"] = me
             return
@@ -273,7 +290,8 @@ class CoopBattleScreen(BattleScreen):
         elif self.asks[0]["since"] is not None and time.monotonic() - self.asks[0]["since"] >= ASK_TIME:
             self.answer_ask("late")
 
-    def _ask_choices(self, ask):
+    @staticmethod
+    def _ask_choices(ask):
         other = version_note(ask["version"])
         return [("yes", "Y: Let in"), ("no", "N: Decline")] + ([("refuse", "R: Refuse")] if other else [])
 
@@ -320,6 +338,7 @@ class CoopBattleScreen(BattleScreen):
         self._send("choose", flavor=self.flavor, ids=[m.pid for m in humans],
                    left=self.coop.choose_time if self.deadline else None)
         self._next_member()
+        return None
 
     def _next_member(self):
         if self.role != "leader":
@@ -332,10 +351,11 @@ class CoopBattleScreen(BattleScreen):
         if self.member >= len(party):
             self.phase = "wait"
             self._picked()
-            return
+            return None
         self.mode = "commands"
         self.cursor = 0
         self.commands = self._commands(party[self.member])
+        return None
 
     def _not_picked(self):
         """Players who haven't picked yet (the leader counts once its allies are done too)."""
@@ -398,11 +418,11 @@ class CoopBattleScreen(BattleScreen):
         if self.role == "follower":
             self.phase = "wait"
             self.wait_text = "* Waiting for the others..."
-            return
+            return None
         if self.role != "leader":
             return super()._start_fights()
         if self._check_end():
-            return
+            return None
         if self.fighters and self.fighters[0][0].remote:
             member, foe = self.fighters.pop(0)
             if member.left:
@@ -417,13 +437,14 @@ class CoopBattleScreen(BattleScreen):
             self.bar, self.struck, self.bar_wait = 1.0, False, 0.0
             self.wait_until = self.time + WAIT_LIMIT
             self.wait_text = f"* Waiting for {member.name}'s attack..."
-            return
+            return None
         if not self.fighters and self._unready():
             self.phase = "wait_ready"
             self.wait_until = self.time + WAIT_LIMIT
             self.wait_text = "* Waiting for the others..."
-            return
+            return None
         super()._start_fights()
+        return None
 
     def _unready(self):
         return {m.pid for m in self.members} - self.ready
@@ -480,6 +501,7 @@ class CoopBattleScreen(BattleScreen):
             self.bullets_until = self.time + wave.duration + BULLETS_SLACK
         elif not dodging:
             self._tell("done")
+        return None
 
     def _update_bullets(self, dt, keys):
         if self.role is None:
@@ -496,11 +518,11 @@ class CoopBattleScreen(BattleScreen):
                     hurt = self.fight.hit(hit.source, hit.target, among=group)
                     if self._parries():   # (19f.1)
                         self._end_bullets()
-                        return
+                        return None
                     self._hurt(hurt)
                     if self.fight.outcome() == "lost":
                         self._end("lost")
-                        return
+                        return None
             else:
                 self.graze_buffer += grazes
                 self.graze_timer += dt
@@ -522,6 +544,7 @@ class CoopBattleScreen(BattleScreen):
                 (not self.dodgers or self.time >= self.bullets_until):
             self.lock(False)
             self._end_bullets()
+        return None
 
     def _share_soul(self, dt, gone=False):
         if not (self.members if self.role == "leader" else True):
@@ -711,7 +734,7 @@ class CoopBattleScreen(BattleScreen):
     def _follow_member_done(self):
         """Member: picked (Z on the last choice): tell the leader, then wait."""
         you = self._you()
-        plan = self.plans.get(self.fight.party.index(you)) if you is not None else None
+        plan: Any = self.plans.get(self.fight.party.index(you)) if you is not None else None
         if plan is not None:
             self._tell("plan", plan=encode_plan(plan, self.fight))
         self.phase = "wait"
@@ -919,6 +942,7 @@ class CoopBattleScreen(BattleScreen):
         self.show_ready(self.fight.party[self.member], plan[0])   # (17c fix 1)
         self.plans[self.member] = plan
         self._follow_member_done()
+        return None
 
     # --- Every frame ---
 
@@ -987,8 +1011,9 @@ class CoopBattleScreen(BattleScreen):
         choices = self._ask_choices(ask)
         lines = [choices[:2]] + ([choices[2:]] if len(choices) > 2 else [])   # Y and N, then R
         line_h = small.get_height()
-        width = max([small.size(text)[0] for text, _c in rows]
-                    + [sum(small.size(label)[0] for _c, label in line) + ASK_GAP * (len(line) - 1) for line in lines]) + 32
+        widest: int = max([small.size(text)[0] for text, _c in rows]
+                          + [sum(small.size(label)[0] for _c, label in line) + ASK_GAP * (len(line) - 1) for line in lines])
+        width = widest + 32
         rect = pygame.Rect(ASK_RIGHT - width, ASK_TOP, width, line_h * (len(rows) + len(lines)) + 26)
         self.ask_rect = rect
         pygame.draw.rect(surface, (0, 0, 0), rect)
@@ -1009,7 +1034,7 @@ class CoopBattleScreen(BattleScreen):
                 x += w + ASK_GAP
             y += line_h
 
-    def _draw_bullets(self, surface):
+    def _draw_bullets(self, surface, soul: Any = True):
         if self.wave is not None:
             super()._draw_bullets(surface, soul=False)
         elif self.box_rect is not None:
@@ -1023,12 +1048,12 @@ class CoopBattleScreen(BattleScreen):
             if self.time - when < 0.6:   # (19a: in their colour, dimmed; the outline is the state)
                 fill = tuple(round(c * 0.6) for c in soulstates.rgb(colour[0] if colour else "red"))
                 flip = len(colour) > 1 and colour[1]
-                who = next((m for m in self.fight.party if m.pid == pid), None)   # (19f.2: how big theirs is)
+                who: Any = next((m for m in self.fight.party if m.pid == pid), None)   # (19f.2: how big theirs is)
                 souldraw.draw_soul(surface, x, y, fill, outline=state, size=who.soul_size if who is not None else 1.0,
                                    flip=souldraw.soul_flip(self.wave, flip) if self.wave is not None else flip)
         soul = self.wave.soul if self.wave is not None else None
         if soul is not None and (soul.invincible <= 0 or int(soul.invincible * 12) % 2 == 0):
-            souldraw.draw_soul(surface, soul.x, soul.y, self.soul_fill, outline=self.wave.state, size=soul.size,
+            souldraw.draw_soul(surface, soul.x, soul.y, self.soul_fill, outline=state, size=soul.size,
                                flip=souldraw.soul_flip(self.wave, self.soul_flip))   # (yours on top)
 
     def _draw_clock(self, surface):
@@ -1107,7 +1132,7 @@ def decode_plan(raw, fight, member, allowed=None):
         return None
     kind = raw[0]
 
-    def foe(i):
+    def foe(i) -> Any:
         return fight.foes[i] if type(i) is int and 0 <= i < len(fight.foes) else None
 
     def ally(i):
@@ -1116,13 +1141,13 @@ def decode_plan(raw, fight, member, allowed=None):
     if kind in ("defend", "flee") and len(raw) == 1:
         return (kind,) if kind == "defend" or fight.flee_allowed else None
     if kind in ("fight", "spare") and len(raw) == 2 and foe(raw[1]) is not None:
-        return (kind, foe(raw[1]))
+        return kind, foe(raw[1])
     if kind == "act" and len(raw) == 3 and foe(raw[1]) is not None and type(raw[2]) is int:
         acts = foe(raw[1]).enemy.acts
         if raw[2] == -1:
-            return ("act", foe(raw[1]), None)
+            return "act", foe(raw[1]), None
         if 0 <= raw[2] < len(acts) and member.player:
-            return ("act", foe(raw[1]), acts[raw[2]])
+            return "act", foe(raw[1]), acts[raw[2]]
         return None
     if kind == "spell" and len(raw) in (4, 5) and isinstance(raw[1], str) and fight.spell(member, raw[1]) is not None \
             and (allowed is None or raw[1] in allowed or raw[1] in fight.own_abilities(member)):
@@ -1138,7 +1163,7 @@ def decode_plan(raw, fight, member, allowed=None):
         if items is not None and raw[1] in items:
             item = items.get(raw[1])
             if item.type == "consumable":
-                return ("item", raw[1], ally(raw[2]))
+                return "item", raw[1], ally(raw[2])
     return None
 
 
@@ -1161,15 +1186,15 @@ def take_kind(member, data):
         member.built_used = data.get("built_used") is True
 
 
-def _joiner(pid, me):
+def _joiner(pid, me: Any):
     """A Member for someone joining (from what their game sent), or None."""
     if not isinstance(me, dict) or pid is None:
         return None
     try:
         name = str(me.get("name") or "?")[:20]
-        hp, max_hp = int(me.get("hp")), int(me.get("max_hp"))
-        at, df, lv = int(me.get("at")), int(me.get("df")), int(me.get("lv", 1))
-    except (TypeError, ValueError):
+        hp, max_hp = int(me["hp"]), int(me["max_hp"])
+        at, df, lv = int(me["at"]), int(me["df"]), int(me.get("lv", 1))
+    except (KeyError, TypeError, ValueError):
         return None
     if not (0 < max_hp <= 999_999 and -999_999 <= at <= 999_999 and -999_999 <= df <= 999_999):
         return None

@@ -26,8 +26,8 @@ every sale goes through the server). Views have:
 Keys as in Deltarune: arrows move, Z or Enter picks, X or Shift goes back; left and right
 pick how many. The mouse works too.
 """
-import math
 from dataclasses import dataclass
+from typing import Any
 
 import pygame
 
@@ -57,13 +57,32 @@ RED = (255, 110, 110)
 class Offer:
     item_id: str
     name: str
-    price: int = None           # None: not for sale here (or it won't buy it)
-    left: int = None            # how many more (None: as many as you like)
+    price: int | None = None           # None: not for sale here (or it won't buy it)
+    left: int | None = None            # how many more (None: as many as you like)
     enabled: bool = True
     why: str = ""               # why it's greyed out
 
 
 class ShopScreen:
+    on_close: Any
+    time: float
+    money_shown: Any
+    mode: str
+    index: int
+    top: int
+    kind: Any
+    count: int
+    picked: Any
+    right_text: str
+    right_color: Any
+    waiting: bool
+    runner: Any
+    leaving: bool
+    closed_shown: bool
+    offers: list
+    bags: dict
+    topics: list
+
     def __init__(self, font, small, panel, audio=None, screen_size=(1280, 720)):
         self.font, self.small = font, small
         self.audio = audio
@@ -74,7 +93,7 @@ class ShopScreen:
         self.right_back = panel.build(RIGHT.size)
         self.info_back = panel.build(INFO.size)
         self.active = False
-        self.view = None
+        self.view: Any = None
 
     # --- Opening and closing ---
 
@@ -96,7 +115,7 @@ class ShopScreen:
         self.runner = None
         self.leaving = False
         self.closed_shown = False
-        self._say(view.line("greeting"))
+        self.say_text(view.line("greeting"))
 
     def close(self):
         """Leave at once (the game is going elsewhere)."""
@@ -110,7 +129,7 @@ class ShopScreen:
         if self.on_close:
             self.on_close()
 
-    def _say(self, text, done=None):
+    def say_text(self, text, done=None):
         voice = self.view.voice
         self.box.say(text or " ", voice=voice, on_done=done)
 
@@ -150,13 +169,13 @@ class ShopScreen:
         name = self.view.money_name
         return f"{amount}{name}" if len(name) <= 2 else f"{amount} {name}"
 
-    def _enter(self, mode, text=None):
+    def enter_mode(self, mode: Any, text=None):
         self.mode, self.index, self.top = mode, 0, 0
         view = self.view
         if mode == "menu":
             self.right_text = ""
             if text is not None:
-                self._say(text)
+                self.say_text(text)
         elif mode == "buy":
             self.offers = view.offers()
             self.right_text, self.right_color = text or view.line("buy"), WHITE
@@ -179,60 +198,60 @@ class ShopScreen:
         if choice == "Exit":
             self.leaving = True
             self.mode = "bye"
-            self._say(view.line("bye"), done=lambda _c: self._leave())
+            self.say_text(view.line("bye"), done=lambda _c: self._leave())
             return
         if choice in ("Buy", "Sell") and view.money_off:
-            self._say("* (Money isn't used on this server, so nothing can be bought or sold here.)")
+            self.say_text("* (Money isn't used on this server, so nothing can be bought or sold here.)")
             return
         if choice == "Buy":
-            self._enter("buy")
+            self.enter_mode("buy")
         elif choice == "Sell":
             if not view.sells_back:
-                self._say(view.line("refuse"))
+                self.say_text(view.line("refuse"))
                 return
-            self._enter("sell_kind")
+            self.enter_mode("sell_kind")
         elif choice == "Talk":
             if not view.can_talk or not view.topics():
-                self._say("* (There's nothing to talk about.)")
+                self.say_text("* (There's nothing to talk about.)")
                 return
-            self._enter("talk")
+            self.enter_mode("talk")
 
     def _pick_row(self, index):
         rows = self._rows()
         if index >= len(rows) - 1:   # Exit
             if self.mode == "sell":
-                self._enter("sell_kind")
+                self.enter_mode("sell_kind")
             else:
-                self._enter("menu", self.view.line("menu"))
+                self.enter_mode("menu", self.view.line("menu"))
             return
         view = self.view
         if self.mode == "buy":
             offer = self.offers[index]
             if offer.left == 0:
-                self._tell(view.line("sold_out"))
+                self.tell_text(view.line("sold_out"))
             elif not offer.enabled or not offer.price:
-                self._tell(offer.why or "* (It isn't for sale.)", GREY)
+                self.tell_text(offer.why or "* (It isn't for sale.)", GREY)
             else:
                 self.picked, self.count = offer, 1
                 self.mode = "buy_count"
         elif self.mode == "sell_kind":
             kind = SELL_KINDS[index][0]
             if not self.bags[kind]:
-                self._tell(f"* (You have no {SELL_KINDS[index][1].lower()} to sell.)", GREY)
+                self.tell_text(f"* (You have no {SELL_KINDS[index][1].lower()} to sell.)", GREY)
                 return
             self.kind = kind
-            self._enter("sell")
+            self.enter_mode("sell")
         elif self.mode == "sell":
             offer = self.offers[index]
             if offer.price is None or not offer.enabled:
-                self._tell(offer.why or view.line("refuse"))
+                self.tell_text(offer.why or view.line("refuse"))
             else:
                 self.picked, self.count = offer, 1
                 self.mode = "sell_count"
         elif self.mode == "talk":
             self._talk(self.topics[index])
 
-    def _most(self):
+    def _most(self) -> Any:
         """How many of the picked thing can be bought or sold at once."""
         view, offer = self.view, self.picked
         if self.mode == "buy_count":
@@ -251,7 +270,7 @@ class ShopScreen:
         back = "buy" if self.mode == "buy_count" else "sell"
         if self.mode == "buy_count" and view.money() < total:
             self.mode = back
-            self._tell(view.line("poor"), RED)
+            self.tell_text(view.line("poor"), RED)
             return
         self.waiting = True
 
@@ -260,15 +279,15 @@ class ShopScreen:
             if not self.active:
                 return
             index, top = self.index, self.top
-            self._enter(back)
+            self.enter_mode(back)
             self.index, self.top = min(index, len(self._rows()) - 1), top
             if result in shoplib.LINES:
                 good = result in ("thanks", "sold")
-                self._tell(view.line(result), GREEN if good else RED if result in ("poor", "sold_out") else WHITE)
+                self.tell_text(view.line(result), GREEN if good else RED if result in ("poor", "sold_out") else WHITE)
                 if good:
                     play_sound("click")
             elif result:
-                self._tell(result, RED)
+                self.tell_text(result, RED)
         if self.mode == "buy_count":
             view.buy(offer.item_id, count, offer.price, done)
         else:
@@ -276,7 +295,7 @@ class ShopScreen:
         if self.waiting:
             self.right_text, self.right_color = "* ...", GREY
 
-    def _tell(self, text, color=WHITE):
+    def tell_text(self, text, color=WHITE):
         self.right_text, self.right_color = text, color
 
     # --- Talking ---
@@ -294,11 +313,11 @@ class ShopScreen:
     def _talk_done(self):
         self.runner = None
         if self.active:
-            self._enter("talk")
+            self.enter_mode("talk")
 
     # --- Every frame, input ---
 
-    def update(self, dt, keys=None):
+    def update(self, dt, _keys=None):
         if not self.active:
             return
         self.time += dt
@@ -313,13 +332,13 @@ class ShopScreen:
             self.waiting = False
             self.mode = "bye"
             self.leaving = True
-            self._say(view.closed, done=lambda _c: self._leave())
+            self.say_text(view.closed, done=lambda _c: self._leave())
         refreshed = getattr(view, "refreshed", False)
         if refreshed and self.mode in ("buy", "sell", "buy_count", "sell_count"):   # (a player changed prices)
             view.refreshed = False
             back = "buy" if self.mode in ("buy", "buy_count") else "sell"
             index, top = self.index, self.top
-            self._enter(back, "* (The prices just changed. Have another look.)")
+            self.enter_mode(back, "* (The prices just changed. Have another look.)")
             self.index, self.top = min(index, len(self._rows()) - 1), top
 
     def handle_event(self, evt):
@@ -333,7 +352,7 @@ class ShopScreen:
         if evt.type == pygame.KEYDOWN:
             return self._key(evt.key)
         if evt.type == pygame.MOUSEMOTION:
-            hit = self._hit(evt.pos)
+            hit: Any = self._hit(evt.pos)
             if hit is not None and hit != self.index:
                 self.index = hit
                 play_sound("hover")
@@ -404,9 +423,9 @@ class ShopScreen:
                 return True
             elif key in BACK:
                 if self.mode == "sell":
-                    self._enter("sell_kind")
+                    self.enter_mode("sell_kind")
                 else:
-                    self._enter("menu", self.view.line("menu"))
+                    self.enter_mode("menu", self.view.line("menu"))
                 return True
             else:
                 return False
@@ -556,13 +575,13 @@ class ShopScreen:
         x, y = INFO.x + 24, INFO.y + 20
         surface.blit(self.font.render(fit_text(self.font, item.name, INFO.width - 48), True, YELLOW), (x, y))
         y += 44
-        lines = []
+        lines: list = []
         if item.type == "consumable" and item.heal:
             lines.append((f"Heals {item.heal} HP", GREEN))
         if item.equippable:
             slot = item.type
             worn = view.worn(slot)
-            old = view.item(worn) if worn else None
+            old: Any = view.item(worn) if worn else None
             for stat in ("at", "df"):
                 now = view.stat(stat)
                 after = now - (getattr(old, stat) if old else 0) + getattr(item, stat)
@@ -607,7 +626,8 @@ class _TalkContext:
     def script(self, name):
         return self.book.get(name)
 
-    def report(self, message):
+    @staticmethod
+    def report(message):
         print(f"[shop] {message}")
 
     def save(self):
@@ -622,16 +642,19 @@ class _TalkContext:
     def turn(self, *args):
         pass
 
-    def animate(self, *args):
+    @staticmethod
+    def animate(*_args):
         return 0
 
     def place(self, *args):
         pass
 
-    def warp(self, room, spawn, done):
+    @staticmethod
+    def warp(_room, _spawn, done):
         done()
 
-    def battle(self, args, done):
+    @staticmethod
+    def battle(_args, done):
         done(None)
 
 
@@ -699,7 +722,7 @@ class WorldShopView:
 
     def bag(self, kind):
         kinds = {"items": ("item", "consumable"), "weapons": ("weapon",), "armor": ("armor",)}[kind]
-        out = []
+        out: list = []
         for item_id, count in self.state.items.items():
             item = self.items.get(item_id)
             if count <= 0 or item.type not in kinds:
@@ -729,8 +752,8 @@ class WorldShopView:
             return False
         return self.state.count(item_id) + count <= MAX_ITEM_COUNT
 
-    def buy(self, item_id, count, price, done):
-        line_ = next((l for l in self.shop.get("sells", []) if l["item"] == item_id), None)
+    def buy(self, item_id, count, _price, done):
+        line_ = next((line for line in self.shop.get("sells", []) if line["item"] == item_id), None)
         if line_ is None or not self._allowed(item_id):
             done("* (That isn't for sale.)")
             return
@@ -750,7 +773,7 @@ class WorldShopView:
         shoplib.note_bought(self.flag_id, self.shop, line_, self.state, count, self.now, self.prefix)
         done("thanks")
 
-    def sell(self, item_id, count, price, done):
+    def sell(self, item_id, count, _price, done):
         price = shoplib.buy_price(self.shop, item_id, self.items)
         if price is None:
             done("refuse")

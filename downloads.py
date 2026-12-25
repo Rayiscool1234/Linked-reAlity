@@ -28,6 +28,7 @@ import shutil
 import time
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 from paths import BUILTIN_WORLDS_DIR, USER_DIR, WORLDS_DIR
 from world_library import (WorldImportError, _check_contents, _list_folder, _remove_tree, check_file_list,
@@ -45,7 +46,7 @@ DIRECT_SPEED = 1024 * 1024       # (the server sends at most this; worldshare.RA
 class DownloadEntry:
     """A downloaded copy, for the Worlds menu."""
     root: Path
-    info: object           # worlds.WorldInfo
+    info: Any           # worlds.WorldInfo
     hash: str
     server: str
     used: float
@@ -73,12 +74,14 @@ def _read_meta(folder):
 
 def list_downloads(world_id=None):
     """Every complete downloaded copy (of one world, if given), most recently used first."""
-    out = []
+    out: list = []
     if not DOWNLOADS_DIR.is_dir():
         return out
+    world_folder: Path
     for world_folder in sorted(DOWNLOADS_DIR.iterdir()):
         if not world_folder.is_dir() or (world_id is not None and world_folder.name != world_id):
             continue
+        folder: Path
         for folder in sorted(world_folder.iterdir()):
             if not folder.is_dir() or folder.name.endswith(".part") or not (folder / "manifest.json").is_file():
                 continue
@@ -99,10 +102,11 @@ def list_downloads(world_id=None):
 def _copies(world_id):
     """[(folder, server name or "")] of every copy of this world you have: your own, the
     built-in one, then the downloaded ones (most recently used first)."""
-    out = []
+    out: list = []
     for base in (WORLDS_DIR, BUILTIN_WORLDS_DIR):
         if not base.is_dir():
             continue
+        folder: Path
         for folder in sorted(base.iterdir()):
             if folder.is_dir() and not folder.name.startswith(".") and (folder / "manifest.json").is_file():
                 try:
@@ -181,7 +185,7 @@ def about(size, relayed, relay_kb=None):
     return f"about {round(seconds / 60)} minutes"
 
 
-def size_text(size):
+def size_text(size: float):
     if size >= 1024 * 1024:
         return f"{size / (1024 * 1024):.1f} MB"
     return f"{max(1, round(size / 1024))} KB" if size else "nothing"
@@ -255,14 +259,16 @@ class WorldDownload:
             if list_hash(files) != self.world_hash:
                 raise WorldImportError("The server's files don't match the world it runs.")
         except WorldImportError as err:
-            return self._fail(f"The server's world can't be downloaded: {err}")
+            self._fail(f"The server's world can't be downloaded: {err}")
+            return
         self.files = files
         self.relayed = message.get("relayed") is True
         self.relay_kb = getattr(self.client.conn, "relay_kb", None)
         try:
             self._prepare()
         except OSError as err:
-            return self._fail(f"Couldn't get the download folder ready ({err}).")
+            self._fail(f"Couldn't get the download folder ready ({err}).")
+            return
         self.state = "asking"
 
     def _prepare(self):
@@ -285,7 +291,7 @@ class WorldDownload:
             if done.get(rel) == sha and target.is_file() and target.stat().st_size == size:
                 reused += size
                 continue
-            source = have.get(sha)
+            source: Any = have.get(sha)
             if source is not None:
                 target.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copyfile(source, target)
@@ -333,20 +339,25 @@ class WorldDownload:
         path, at, data = message.get("path"), message.get("at"), message.get("data")
         if self._file is None:
             if not self._wanted or path != self._wanted[0]:
-                return self._fail("The server sent a file it wasn't asked for.")
+                self._fail("The server sent a file it wasn't asked for.")
+                return
             size, sha = next((s, h) for p, s, h in self.files if p == path)
             target = self._target(path)
             target.parent.mkdir(parents=True, exist_ok=True)
             self._file = [path, open(target.with_name(target.name + ".download"), "wb"), sha, 0, size]
-        name, handle, sha, written, size = self._file
+        piece: Any = self._file
+        name, handle, sha, written, size = piece
         if path != name or at != written or not isinstance(data, str):
-            return self._fail("The server sent the world's pieces out of order.")
+            self._fail("The server sent the world's pieces out of order.")
+            return
         try:
             blob = base64.b64decode(data, validate=True)
         except ValueError:
-            return self._fail("The server sent a broken piece of the world.")
+            self._fail("The server sent a broken piece of the world.")
+            return
         if written + len(blob) > size:
-            return self._fail("The server sent more of a file than it said it had.")
+            self._fail("The server sent more of a file than it said it had.")
+            return
         handle.write(blob)
         self._file[3] = written + len(blob)
         self.done_bytes += len(blob)
@@ -357,7 +368,8 @@ class WorldDownload:
             temp = target.with_name(target.name + ".download")
             if _sha(temp) != sha:
                 temp.unlink()
-                return self._fail(f"'{name}' arrived damaged. Try again.")
+                self._fail(f"'{name}' arrived damaged. Try again.")
+                return
             os.replace(temp, target)
             self._wanted.pop(0)
             done = self._done()
@@ -366,7 +378,8 @@ class WorldDownload:
 
     def _finish(self):
         if self._wanted:
-            return self._fail("The server stopped before sending everything. Try again.")
+            self._fail("The server stopped before sending everything. Try again.")
+            return
         self.client.close()
         try:
             for leftover in self._extra_files():
@@ -380,7 +393,8 @@ class WorldDownload:
             if info.id != self.world_id:
                 raise WorldImportError("it's a different world from the one the server runs")
         except (WorldImportError, WorldError, OSError) as err:
-            return self._fail(f"The downloaded world didn't check out ({err}). Nothing was kept.", wipe=True)
+            self._fail(f"The downloaded world didn't check out ({err}). Nothing was kept.", wipe=True)
+            return
         if self.final.exists():
             _remove_tree(self.final)
         os.replace(self.part, self.final)
@@ -394,7 +408,7 @@ class WorldDownload:
     def _extra_files(self):
         """Files in the folder the server's list doesn't have (from an earlier try of a
         different world, say)."""
-        listed = {rel for rel, _size, _sha in self.files}
+        listed = {rel for rel, _size, digest in self.files}
         out = []
         for path in self.part.rglob("*"):
             if path.is_file() and path.name != ".done.json":

@@ -10,6 +10,8 @@ get a tile too, so you can see that they exist and (below the grid) why they don
 Mouse: click a tile to select it, double-click to choose it, scroll with the wheel.
 Keys: arrows move, Enter chooses.
 """
+from typing import Any
+
 import pygame
 
 from assets import SOURCE_NAMES
@@ -40,7 +42,7 @@ class LookGrid(Widget):
         self.hover = None
         self.scroll = 0          # first visible row
         self.frames = 0
-        self.last_click = (None, -99)
+        self.last_click: Any = (None, -99)
 
     # --- Filling it ---
 
@@ -57,7 +59,7 @@ class LookGrid(Widget):
     def selected_asset(self):
         return self.assets[self.selected] if self.selected is not None else None
 
-    def sheet(self, asset):
+    def sheet(self, asset) -> Any:
         return self.sheets.get(asset.name) if asset is not None else None
 
     # --- Input ---
@@ -186,6 +188,7 @@ class PortraitStrip(Widget):
     runs on each pick. Used in the character editor, and above the chat box (step 11b)."""
 
     BORDER = 3
+    _mouse: Any
 
     def __init__(self, small_font, width=900, face=84, gap=10, on_pick=None, keys=False):
         super().__init__()

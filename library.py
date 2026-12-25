@@ -34,6 +34,7 @@ import time
 import zipfile
 import zlib
 from pathlib import Path, PurePosixPath
+from typing import Any
 
 KINDS = ("look", "tileset", "stamp", "room", "voice", "portraits", "pattern", "transition", "soul", "parts")   # (19a: patterns; 19c: transitions; 19f.2: SOULs; 19g.2: vessel parts)
 NAMES = {"look": "Looks", "tileset": "Tilesets", "stamp": "Stamps", "room": "Rooms", "voice": "Voices",
@@ -105,7 +106,7 @@ def content_hash(blob):
     return hashlib.sha256(b"\n".join(parts)).hexdigest()
 
 
-def check_item(kind, blob, max_bytes=1024 * 1024):
+def check_item(kind: Any, blob, max_bytes=1024 * 1024):
     """Look inside an item's .zip the way Import does. Returns its content_hash().
     Raises LibraryError."""
     if kind not in KINDS:
@@ -242,8 +243,8 @@ def clean_tags(raw):
 # --- The library itself (on the master server) ---
 
 class Library:
-    def __init__(self, settings, base_folder=".", log=print):
-        self.settings = dict(DEFAULTS, **(settings or {}))
+    def __init__(self, settings, base_folder: Any = ".", log: Any = print):
+        self.settings: Any = dict(DEFAULTS, **(settings or {}))
         self.enabled = bool(settings) and self.settings.get("enabled") is True
         self.owners = {k.strip().lower() for k in self.settings.get("owners") or [] if isinstance(k, str)
                        and (_HEX64.fullmatch(k.strip().lower()) or _HEX24.fullmatch(k.strip().lower()))}
@@ -268,7 +269,7 @@ class Library:
         return [str(r) for r in rules] if isinstance(rules, list) and rules else list(DEFAULT_RULES)
 
     @property
-    def rules_version(self):
+    def rules_version(self) -> Any:
         version = self.settings.get("rules_version")
         return version if type(version) is int else 1
 
@@ -302,7 +303,7 @@ class Library:
             player["name"] = name
             self._save_players()
 
-    def agree(self, key, version):
+    def agree(self, key, version: Any):
         if version != self.rules_version:
             raise LibraryError("The rules have changed: read them again.")
         self.players.setdefault(key, {})["agreed"] = version
@@ -343,8 +344,8 @@ class Library:
         author = self.players.get(item["author"], {}).get("name", "")
         return " ".join([item["name"], item.get("description", ""), author, item.get("made_by") or ""] + list(item.get("tags", []))).lower()
 
-    def find(self, item_id):
-        item = self.items.get(str(item_id))
+    def find(self, item_id) -> Any:
+        item: Any = self.items.get(str(item_id))
         if item is None or item.get("removed"):
             raise LibraryError("That isn't in the library any more.")
         return item
@@ -417,12 +418,12 @@ class Library:
             raise LibraryError("That upload isn't complete.")
         replaces = offer.get("replaces")
         if replaces is not None:
-            old = self.items.get(str(replaces))
+            old: Any = self.items.get(str(replaces))
             if old is None or old["author"] != key or old.get("removed"):
                 raise LibraryError("You can only update things you shared yourself.")
             if old["kind"] != kind:
                 raise LibraryError("An update has to be the same kind of thing.")
-        same = next((i for i in self.items.values() if i.get("hash") == digest and not i.get("removed")), None)
+        same: Any = next((i for i in self.items.values() if i.get("hash") == digest and not i.get("removed")), None)
         if same is not None:
             if same["author"] == key:
                 raise LibraryError(f"You've shared this already (as {same['name']}).")
@@ -461,7 +462,7 @@ class Library:
         return token
 
     def add_piece(self, token, index, data):
-        pending = self.uploads.get(token)
+        pending: Any = self.uploads.get(token)
         if pending is None or time.monotonic() > pending["until"]:
             self.uploads.pop(token, None)
             raise LibraryError("That upload took too long. Try again.")
@@ -487,9 +488,9 @@ class Library:
         if digest != pending["hash"]:
             raise LibraryError("That upload went wrong (it changed on the way). Try again.")
         key, now = pending["key"], time.time()
-        old = self.items.get(str(pending["replaces"])) if pending["replaces"] else None
+        old: Any = self.items.get(str(pending["replaces"])) if pending["replaces"] else None
         item_id = old["id"] if old else self._new_id()
-        item = dict(old or {"id": item_id, "author": key, "created": now, "downloads": 0, "version": 0, "reports": []})
+        item: dict = dict(old or {"id": item_id, "author": key, "created": now, "downloads": 0, "version": 0, "reports": []})
         item.update({k: pending[k] for k in ("kind", "name", "description", "tags", "made_with", "size", "hash", "made_by")})
         item.update({"updated": now, "version": item.get("version", 0) + 1, "preview": pending["preview"] is not None,
                      "based_on": pending["based_on"] if not old else old.get("based_on")})

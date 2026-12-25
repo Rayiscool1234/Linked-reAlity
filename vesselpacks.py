@@ -32,14 +32,15 @@ import shutil
 import zipfile
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any
 
 import pygame
 
 import vesselset
 from importer import LABEL, label
 from paths import USER_DIR
-from pixellib import Canvas, from_rgba, into_rgba
-from vesselset import CATEGORIES, EXTRA_LAYERS, START_COLOURS, PartSet, SetError
+from pixellib import from_rgba, into_rgba
+from vesselset import CATEGORIES, EXTRA_LAYERS, START_COLOURS, PartSet
 
 PACKS_DIR = USER_DIR / "vessels"
 EXPORTS = USER_DIR / "exports"
@@ -70,9 +71,9 @@ class Pack:
     base: str = "starter"
     parts: dict = field(default_factory=lambda: {c: [] for c in CATEGORIES})
     races: list = field(default_factory=list)
-    body: list = None
+    body: list | None = None
     theirs: bool = False           # it came from someone else: the credit stays
-    folder: Path = None
+    folder: Path | None = None
     problem: str = ""
 
     def of(self, category):
@@ -107,7 +108,7 @@ def _colours(raw):
     return out + [None] * (4 - len(out))
 
 
-def _part(raw, category, taken):
+def _part(raw, category: Any, taken):
     if not isinstance(raw, dict) or not isinstance(raw.get("id"), str) or not _PART_ID.fullmatch(raw["id"]) or raw["id"] in taken:
         return None
     taken.add(raw["id"])
@@ -125,14 +126,14 @@ def _race(raw, taken):
     if not isinstance(raw, dict) or not isinstance(raw.get("id"), str) or not _PART_ID.fullmatch(raw["id"]) or raw["id"] in taken:
         return None
     taken.add(raw["id"])
-    tone = raw.get("tone") if isinstance(raw.get("tone"), dict) else {}
-    skin = tone.get("skin") if isinstance(tone.get("skin"), str) and _COLOUR.fullmatch(tone["skin"]) else START_COLOURS["skin"]
+    tone: Any = raw.get("tone") if isinstance(raw.get("tone"), dict) else {}
+    skin: Any = tone.get("skin") if isinstance(tone.get("skin"), str) and _COLOUR.fullmatch(tone["skin"]) else START_COLOURS["skin"]
     tail = raw.get("tail")
     out = {"id": raw["id"], "name": _words(raw.get("name"), MAX_NAME) or raw["id"],
            "kind": "human" if raw.get("kind") == "human" else "monster",
            "tail": tail if isinstance(tail, str) and len(tail) <= 110 else None,
            "tone": {"skin": skin.lower(), **{k: (tone[k].lower() if isinstance(tone.get(k), str) and _COLOUR.fullmatch(tone[k]) else d)
-                                            for k, d in (("fur", skin.lower()), ("fur2", START_COLOURS["fur2"]))}}}
+                                             for k, d in (("fur", skin.lower()), ("fur2", START_COLOURS["fur2"]))}}}
     for key in ("face", "ears"):
         out[key] = _colours(raw[key]) if isinstance(raw.get(key), list) else None
     if isinstance(raw.get("sheet"), str):
@@ -151,7 +152,7 @@ def read_pack(data, folder=None):
         raise PackError("It isn't a pack of vessel parts.")
     one = Pack(pack_id, _words(data.get("name"), MAX_NAME) or "Parts", _words(data.get("credit"), MAX_CREDIT),
                "set" if data.get("kind") == "set" else "extra", theirs=data.get("theirs") is True, folder=folder)
-    base = data.get("base")
+    base: Any = data.get("base")
     one.base = base if isinstance(base, str) and _ID.fullmatch(base) and one.kind == "extra" and base != pack_id else "starter"
     for category in CATEGORIES:
         raw, taken = data["parts"].get(category), set()
@@ -164,7 +165,7 @@ def read_pack(data, folder=None):
     return one
 
 
-def to_json(one, shared=False):
+def to_json(one: Any, shared=False):
     from versions import VERSION
     out = {"format": FORMAT, "id": one.id, "name": one.name, "credit": one.credit, "kind": one.kind, "made_with": VERSION}
     if one.kind == "extra":
@@ -192,8 +193,9 @@ def _load(folder):
 
 def list_packs():
     """Your packs, by name; the ones that can't be used last."""
-    out = []
+    out: list = []
     if PACKS_DIR.is_dir():
+        folder: Path
         for folder in sorted(PACKS_DIR.iterdir())[:MAX_PACKS * 2]:
             if not folder.is_dir() or not (folder / "set.json").is_file() or folder.name.startswith("."):
                 continue
@@ -284,7 +286,7 @@ def sheet_path(one, category, part_id):
     return one.folder / ("body.png" if category == "body" else f"{category}_{part_id}.png")
 
 
-def add_part(one, category, name, layer="head"):
+def add_part(one, category: Any, name, layer="head") -> Any:
     """A new part (category "race": a race) with nothing drawn yet. Returns its dict."""
     some = one.races if category == "race" else one.parts[category]
     if len(some) >= (MAX_RACES if category == "race" else MAX_PARTS):
@@ -303,7 +305,7 @@ def add_part(one, category, name, layer="head"):
     return made
 
 
-def remove_part(one, category, part_id):
+def remove_part(one, category: Any, part_id):
     some = one.races if category == "race" else one.parts[category]
     some[:] = [p for p in some if p["id"] != part_id]
     for key in (("face", "ears") if category == "race" else (category,)):
@@ -311,7 +313,7 @@ def remove_part(one, category, part_id):
     save(one)
 
 
-def copy_part(one, category, part_id):
+def copy_part(one, category: Any, part_id):
     """The same part once more, to change."""
     some = one.races if category == "race" else one.parts[category]
     old = one.find(category, part_id)
@@ -354,7 +356,7 @@ def image_frames(image):
     return out
 
 
-def put_frames(one, category, part_id, frames, colours=None):
+def put_frames(one, category: Any, part_id, frames, colours=None):
     """Keep a part's drawings (all of them: a frame that isn't here isn't drawn). colours: the four it's
     made in; those the drawing doesn't use are left out. Raises OSError."""
     frames = {k: c for k, c in frames.items() if not c.is_empty()}
@@ -364,8 +366,9 @@ def put_frames(one, category, part_id, frames, colours=None):
     colours = list(colours or before)
     if frames:
         w, h = FRAME
-        wide = w * (max(col for _r, col in frames) + 1)
-        high = h * (max(row for row, _c in frames) + 1)
+        last_col: int = max(col for _r, col in frames)
+        last_row: int = max(row for row, _c in frames)
+        wide, high = w * (last_col + 1), h * (last_row + 1)
         raw = bytearray(wide * high * 4)
         for (row, col), canvas in frames.items():
             into_rgba(raw, wide, canvas, col * w, row * h)
@@ -403,7 +406,7 @@ def channels(canvases):
     for canvas in canvases:
         for i in {bytes(canvas.data[i:i + 4]) for i in range(0, len(canvas.data), 4)}:
             if i[3] >= vesselset.SEEN:
-                about = vesselset._meaning(*i[:3])
+                about = vesselset.meaning_of(*i[:3])
                 if len(about) == 2:
                     used.add(about[0])
     return used
@@ -447,7 +450,7 @@ def as_set(one):
     if one.races:
         made = made.plus([one])
         made.races = [r for r in made.races if r["id"] != "someone"]
-        made._race.pop("someone")
+        made.races_by_id.pop("someone")
         made.start["race"] = made.races[0]["id"]
         return made
     return made.plus([one])
@@ -458,8 +461,10 @@ def catalog(set_id="starter"):
     SetError when the game's own can't be read."""
     if set_id not in _made:
         packs = [p for p in list_packs() if p.usable]
-        extra = lambda base: [p for p in packs if p.kind == "extra" and p.base == base]
-        whole = next((p for p in packs if p.kind == "set" and p.id == set_id), None)
+
+        def extra(base):
+            return [p for p in packs if p.kind == "extra" and p.base == base]
+        whole: Any = next((p for p in packs if p.kind == "set" and p.id == set_id), None)
         if whole is None:
             if set_id not in (None, "starter"):
                 return catalog()
@@ -479,7 +484,7 @@ def beside(one):
     if one.kind == "set":
         return as_set(one)
     if one.base != "starter":
-        base = next((p for p in whole_sets() if p.id == one.base), None)
+        base: Any = next((p for p in whole_sets() if p.id == one.base), None)
         if base is not None:
             return as_set(base).plus([one])
     return vesselset.starter().plus([one])
@@ -487,7 +492,7 @@ def beside(one):
 
 # --- Sharing ---
 
-def _files(one):
+def _files(one: Any):
     """The sheets that belong to it, by name."""
     found = [sheet_path(one, c, p["id"]) for c in CATEGORIES for p in one.of(c)]
     found += [sheet_path(one, k, r["id"]) for r in one.races for k in ("face", "ears") if r[k]]
@@ -522,7 +527,7 @@ class Pending:
     """A pack that's been looked at and can be brought in."""
     pack: Pack
     sheets: dict               # name -> bytes
-    taken: Pack = None         # the one of yours it would take the place of
+    taken: Pack | None = None         # the one of yours it would take the place of
     same: bool = False         # ...and that's exactly this one
 
     def install(self, replace=True):
@@ -554,6 +559,7 @@ def prepare_import(path, theirs=True, credit=""):
     its credit stays; credit: whose it is, unless it says so itself. Raises PackError."""
     import library
     path = Path(path)
+    names: dict = {}
     try:
         if path.is_dir():
             names = {p.name: p.read_bytes() for p in path.iterdir() if p.is_file() and p.suffix.lower() in (".png", ".json") and p.stat().st_size < 4 * 1024 * 1024}

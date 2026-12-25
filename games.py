@@ -41,6 +41,7 @@ import math
 import random
 import re
 import time
+from typing import Any
 
 from saves import read_json, write_json_atomic
 from versions import has as version_has
@@ -108,7 +109,8 @@ class Games:
 
     # --- Helping hands ---
 
-    def _send(self, player, do, /, **more):
+    @staticmethod
+    def _send(player, do, /, **more):
         player.conn.send(dict({"t": "game", "do": do}, **more))
 
     def _all(self, game, do, /, **more):
@@ -126,11 +128,11 @@ class Games:
 
     def playing(self, player):
         """"dodge", "chairs", "hide" or None: what a player is in the middle of."""
-        game = self.of.get(player)
+        game: Any = self.of.get(player)
         return game.kind if game is not None and game.phase != "signup" else None
 
     def hiding(self, player):
-        game = self.of.get(player)
+        game: Any = self.of.get(player)
         return game is not None and game.kind == "hide" and game.phase != "signup" and player in game.alive
 
     def _tell_around(self, game, text):
@@ -147,21 +149,25 @@ class Games:
         if do in ("look", "start", "join", "go", "leave"):
             sign = self._sign(message)
             if do == "leave":
-                return self._leave(player, "You left the game.")
+                self._leave(player, "You left the game.")
+                return None
             if sign is None:
-                return self._send(player, "off", why="That game isn't there any more.")
+                self._send(player, "off", why="That game isn't there any more.")
+                return None
             return getattr(self, "_" + do)(player, sign)
-        game = self.of.get(player)
+        game: Any = self.of.get(player)
         if game is None or game.phase == "signup":
             return None
         act = {"dodge": {"at": self._at, "out": self._out}, "chairs": {"sit": self._sit},
                "hide": {"as": self._as, "spot": self._spot, "check": self._check}}[game.kind].get(do)
-        return act(player, game, message) if act is not None else None
+        if act is not None:
+            act(player, game, message)
+        return None
 
     def _look(self, player, sign):
-        game = self.running.get((sign.room, sign.id))
-        info = {"game": sign.game, "room": sign.room, "sign": sign.id, "title": sign.name or NAMES[sign.game],
-                "scores": self.board(sign), "phase": game.phase if game is not None else None}
+        game: Any = self.running.get((sign.room, sign.id))
+        info: dict = {"game": sign.game, "room": sign.room, "sign": sign.id, "title": sign.name or NAMES[sign.game],
+                      "scores": self.board(sign), "phase": game.phase if game is not None else None}
         if game is not None:
             info.update(names=[p.name for p in game.players], left=max(0.0, game.until - time.monotonic()),
                         starter=game.starter.id, joined=player in game.players)
@@ -177,7 +183,7 @@ class Games:
             return "There are no seats in this room yet."
         if player.room != sign.room or math.hypot(player.x - sign.x, player.y - sign.y) > NEAR_SIGN:
             return "Come closer to the sign."
-        busy = self.server.trades._busy(player, you=True)
+        busy = self.server.trades.is_busy(player, you=True)
         return busy
 
     def _start(self, player, sign):
@@ -188,39 +194,45 @@ class Games:
         if player in self.of:
             why = "You're in another game already."
         if why:
-            return self._send(player, "off", why=why)
+            self._send(player, "off", why=why)
+            return None
         game = Game(sign, player, time.monotonic())
         self.running[game.key] = self.of[player] = game
         self._lobby(game)
         area = self.server.atlas().door_area(sign.room)
         self._tell_around(game, f"{player.name} is starting {NAMES[sign.game].lower()} in {area}! "
-                                f"Press Z on the sign to join ({SIGNUP:.0f} seconds).")
+                          f"Press Z on the sign to join ({SIGNUP:.0f} seconds).")
         return None
 
     def _join(self, player, sign):
-        game = self.running.get((sign.room, sign.id))
+        game: Any = self.running.get((sign.room, sign.id))
         if game is None:
             return self._start(player, sign)
         if player in game.players:
-            return self._lobby(game)
+            self._lobby(game)
+            return None
         why = "It has started already: wait for the next one." if game.phase != "signup" else \
             "You're in another game already." if player in self.of else \
             f"It's full ({MOST} players)." if len(game.players) >= MOST else self._why_not(player, sign)
         if why:
-            return self._send(player, "off", why=why)
+            self._send(player, "off", why=why)
+            return None
         game.players.append(player)
         self.of[player] = game
-        return self._lobby(game)
-
-    def _go(self, player, sign):
-        game = self.running.get((sign.room, sign.id))
-        if game is not None and game.phase == "signup" and player is game.starter:
-            if len(game.players) < FEWEST[game.kind]:
-                return self._send(player, "lobby", note="It takes two to play.", **self._lobby_info(game))
-            self._begin(game)
+        self._lobby(game)
         return None
 
-    def _lobby_info(self, game):
+    def _go(self, player, sign):
+        game: Any = self.running.get((sign.room, sign.id))
+        if game is not None and game.phase == "signup" and player is game.starter:
+            if len(game.players) < FEWEST[game.kind]:
+                self._send(player, "lobby", note="It takes two to play.", **self._lobby_info(game))
+                return
+            self._begin(game)
+        return
+
+    @staticmethod
+    def _lobby_info(game):
         return {"game": game.kind, "room": game.sign.room, "sign": game.sign.id, "starter": game.starter.id,
                 "left": max(0.0, game.until - time.monotonic()), "names": [p.name for p in game.players]}
 
@@ -258,7 +270,7 @@ class Games:
 
     def entered(self, player):
         """They're in another room now."""
-        game = self.of.get(player)
+        game: Any = self.of.get(player)
         if game is None:
             return
         if game.kind == "hide" and player.room in self._rooms(game.sign):
@@ -322,7 +334,7 @@ class Games:
             for player in winners:
                 self._send(player, "won", game=game.kind, flag=game.sign.flag or f"won_{game.kind}")
             self._tell_around(game, f"{' and '.join(names[:3])}{' and others' if len(names) > 3 else ''} won "
-                                    f"{NAMES[game.kind].lower()}!")
+                              f"{NAMES[game.kind].lower()}!")
         self._end(game)
 
     def _end(self, game):
@@ -378,7 +390,8 @@ class Games:
             self._all(game, "hearts", at=game.hearts)
         left = 1 if len(game.names) > 1 else 0
         if game.phase == "on" and now - game.began > LONGEST:
-            return self._win(game, list(game.alive))
+            self._win(game, list(game.alive))
+            return
         if len(game.alive) <= left and game.phase in ("on", "ready"):
             game.phase, game.until = "last", now + 0.6   # (the last one's own end may be on its way)
         elif game.phase == "last" and now >= game.until:
@@ -388,9 +401,10 @@ class Games:
             winner = order[-1][3] if order and order[-1][3] in game.players else None
             game.results = order
             self._win(game, [winner] if winner is not None else [])
-        return None
+        return
 
-    def _at(self, player, game, message):
+    @staticmethod
+    def _at(player, game, message):
         x, y, lives = message.get("x"), message.get("y"), message.get("lives")
         if player in game.alive and all(isinstance(v, (int, float)) and not isinstance(v, bool) and 0 <= v <= 1 for v in (x, y)):
             game.hearts[str(player.id)] = [round(x, 3), round(y, 3), lives if lives in range(1, LIVES + 1) else 1]
@@ -409,14 +423,17 @@ class Games:
         seats = {s.id: s for s in self.server.atlas().seats.get(game.sign.room, ())}
         if not seats:
             self._all(game, "off", why="The seats are gone, so the game is over.")
-            return self._end(game)
+            self._end(game)
+            return
         if len(game.alive) <= 1:
             if game.alive and game.phase == "between" and now < game.until - BETWEEN + LAST_LOOK:
-                return None
+                return
             for player in list(game.alive):
                 self._gone(game, player, now - game.began)
-                return self._win(game, [player])
-            return self._end(game)
+                self._win(game, [player])
+                return
+            self._end(game)
+            return
         if game.phase in ("ready", "between") and now >= game.until:
             game.round += 1
             count = min(len(game.alive) - 1, len(seats))
@@ -427,7 +444,7 @@ class Games:
             self._all(game, "music", seats=game.active, round=game.round, alive=[p.id for p in game.alive], still=STILL)
         elif game.phase == "music":
             if self._stood_still(game, now):
-                return None
+                return
             for player in game.alive:   # (standing over a seat until it stops doesn't help)
                 close = any(math.hypot(player.x - seats[s].x, player.y - seats[s].y) < HUG for s in game.active if s in seats)
                 game.near[player] = (game.near.get(player) or now) if close else None
@@ -444,7 +461,7 @@ class Games:
                 self._gone(game, player, now - game.began)
             game.phase, game.until = "between", now + BETWEEN
             self._all(game, "round", out=[p.id for p in out], left=len(game.alive))
-        return None
+        return
 
     def _stood_still(self, game, now):
         """Whoever hasn't taken a step for STILL seconds is out, and that ends the round (a
@@ -469,16 +486,18 @@ class Games:
     def _sit(self, player, game, message):
         seat = message.get("seat")
         if player not in game.alive or player in game.taken.values():
-            return None
+            return
         now = time.monotonic()
         if game.phase != "stop" or (player in game.slow and now - game.stopped < HUG_WAIT):
-            return self._send(player, "early")
-        spot = next((s for s in self.server.atlas().seats.get(game.sign.room, ()) if s.id == seat), None)
+            self._send(player, "early")
+            return
+        spot: Any = next((s for s in self.server.atlas().seats.get(game.sign.room, ()) if s.id == seat), None)
         if spot is None or seat not in game.active or seat in game.taken \
                 or math.hypot(player.x - spot.x, player.y - spot.y) > NEAR_SEAT:
-            return self._send(player, "early", taken=seat in game.taken)
+            self._send(player, "early", taken=seat in game.taken)
+            return
         game.taken[seat] = player
-        return self._all(game, "seated", seat=seat, id=player.id)
+        self._all(game, "seated", seat=seat, id=player.id)
 
     # --- Hide and seek ---
 
@@ -486,6 +505,7 @@ class Games:
         if not game.alive or not game.seekers:
             # nobody seeking any more: everyone still hidden wins. Everyone found: whoever counted
             # does, and the last one hidden too if there were others to outlast
+            last: Any
             winners, how, last = list(game.alive), "time", None
             if not winners and game.phase == "seeking":
                 last = game.results[-1][3] if game.hiders > 1 and game.results[-1][3] in game.seekers else None
@@ -493,7 +513,8 @@ class Games:
                 how = "found"
             for player in list(game.alive):
                 self._gone(game, player, now - game.began)
-            return self._win(game, winners, how=how, last=last.id if last is not None else None)
+            self._win(game, winners, how=how, last=last.id if last is not None else None)
+            return
         if game.phase == "ready" and now >= game.began:
             game.phase, game.until = "hiding", now + HIDE_TIME
         elif game.phase == "hiding" and now >= game.until:
@@ -503,8 +524,9 @@ class Games:
             winners = list(game.alive)
             for player in winners:
                 self._gone(game, player, now - game.began)
-            return self._win(game, winners, how="time")
-        return None
+            self._win(game, winners, how="time")
+            return
+        return
 
     def _as(self, player, game, message):
         look = message.get("look")
@@ -527,11 +549,12 @@ class Games:
                 self.server.show_player(player)
                 self._send(player, "hidden", look=player.disguise, spot=None)
             return
-        place = next((s for s in self.server.atlas().spots.get(player.room, ()) if s.id == spot), None)
+        place: Any = next((s for s in self.server.atlas().spots.get(player.room, ()) if s.id == spot), None)
         if place is None or math.hypot(player.x - place.x, player.y - place.y) > NEAR_SPOT:
             return
         if any(p.spot == spot and p.room == player.room for p in game.alive if p is not player):
-            return self._send(player, "nothing", why="Somebody's in there already!")
+            self._send(player, "nothing", why="Somebody's in there already!")
+            return
         player.disguise = None
         self.server.hide_player(player)
         player.spot = spot
@@ -549,7 +572,7 @@ class Games:
             if other.room != player.room:
                 continue
             if other.spot is not None:
-                place = spots.get(other.spot)
+                place: Any = spots.get(other.spot)
                 away = math.hypot(place.x - player.x, place.y - player.y) if place is not None else 0
                 close = away <= NEAR_SPOT
             else:
@@ -560,7 +583,8 @@ class Games:
             if close and (best is None or away < best[0]):
                 best = (away, other)
         if best is None:
-            return self._send(player, "nothing")
+            self._send(player, "nothing")
+            return
         found = best[1]
         self._show_again(found)
         self._gone(game, found, now - game.began)

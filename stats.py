@@ -31,6 +31,7 @@ import json
 import re
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 from gamestate import DEFAULT_START, MAX_LV, STAT_LIMIT, ConditionError, compile_condition
 
@@ -82,7 +83,7 @@ class StatRules:
             return 0
         return getattr(self.items.get(item_id), stat, 0)
 
-    def slot(self, item_id):
+    def slot(self, item_id) -> Any:
         """'weapon' or 'armor' for equippable items, else None."""
         if self.items is None or item_id not in self.items:
             return None

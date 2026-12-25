@@ -35,7 +35,7 @@ SENTENCE_PAUSE = 0.2            # after . ! ? (when a space or line break follow
 COMMA_PAUSE = 0.08
 MAX_TEXT = 4000                 # characters per page of dialogue
 
-_TAG = re.compile(r"\[([^\[\]\n]{0,40})\]")
+_TAG = re.compile(r"\[([^\[\]\n]{0,40})]")
 _HEX = re.compile(r"#([0-9a-fA-F]{6})")
 
 
@@ -76,15 +76,15 @@ def parse(text, base_color=WHITE):
                 instant = True
         return color, speed, shake, wave, instant
 
-    def add(char):
+    def add(its_char):
         nonlocal pending_pause
         color, speed, shake, wave, instant = state()
-        if char == "\n" or instant:
+        if its_char == "\n" or instant:
             delay = pending_pause
         else:
             delay = pending_pause + 1.0 / (CHARS_PER_SECOND * speed)
         pending_pause = 0.0
-        glyphs.append(Glyph(char, color, shake, wave, delay))
+        glyphs.append(Glyph(its_char, color, shake, wave, delay))
 
     while i < len(text):
         if text.startswith("[[", i):

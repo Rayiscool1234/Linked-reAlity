@@ -23,6 +23,7 @@ import time
 import zipfile
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 import pygame
 
@@ -40,9 +41,9 @@ _RESERVED = {"CON", "PRN", "AUX", "NUL"} | {f"{n}{i}" for n in ("COM", "LPT") fo
 @dataclass
 class Thing:
     kind: str
-    ref: object
+    ref: Any
     name: str
-    where: str = ""          # the world it's in, for tilesets and rooms
+    where: Any = ""          # the world it's in, for tilesets and rooms
 
     @property
     def key(self):
@@ -65,21 +66,23 @@ def _your_worlds():
 
 def things(kind):
     """Your own things of a kind (built-in ones can't be shared)."""
-    out = []
+    out: list = []
     if kind == "look":
-        for path in sorted(USER_SPRITES_DIR.glob("*.json")) if USER_SPRITES_DIR.is_dir() else []:
+        looks: Any = sorted(USER_SPRITES_DIR.glob("*.json")) if USER_SPRITES_DIR.is_dir() else []
+        for path in looks:
             try:
                 name = json.loads(path.read_bytes()).get("name") or path.stem
             except (OSError, ValueError, AttributeError):
                 continue
             out.append(Thing("look", path, str(name)[:40]))
     elif kind == "voice":
-        for path in sorted(USER_VOICES_DIR.iterdir()) if USER_VOICES_DIR.is_dir() else []:
+        voices: Any = sorted(USER_VOICES_DIR.iterdir()) if USER_VOICES_DIR.is_dir() else []
+        for path in voices:
             if path.suffix.lower() in VOICE_SUFFIXES:
                 out.append(Thing("voice", path, path.stem))
     elif kind == "portraits":
         import portraitsets
-        out = [Thing("portraits", one.folder, one.name) for one in portraitsets.list_sets() if one.faces]
+        out: list = [Thing("portraits", one.folder, one.name) for one in portraitsets.list_sets() if one.faces]
     elif kind == "stamp":
         import stamplib
         out = [Thing("stamp", stamp.folder, stamp.name) for stamp in stamplib.list_stamps()[0]]
@@ -92,7 +95,8 @@ def things(kind):
     elif kind == "room":
         for place in _your_worlds():
             folder = place.world_root / "rooms"
-            for path in sorted(folder.glob("*.tmj")) if folder.is_dir() else []:
+            rooms: Any = sorted(folder.glob("*.tmj")) if folder.is_dir() else []
+            for path in rooms:
                 out.append(Thing("room", (place.key, path.stem), path.stem, place.name))
     elif kind == "pattern":   # (19a) yours, and your worlds'
         import patternlib
@@ -138,11 +142,11 @@ def _pattern(ref):
     return place, entry
 
 
-def _transition(ref):
+def _transition(ref) -> Any:
     """(19c) (place, entry) of one of your worlds' transitions."""
     import transitionlib
     place = transitionlib.find_place(ref[0])
-    entry = next((e for e in transitionlib.list_transitions(place, builtins=False) if e.id == ref[1]), None) \
+    entry: Any = next((e for e in transitionlib.list_transitions(place, builtins=False) if e.id == ref[1]), None) \
         if place else None
     if entry is None or entry.data is None:
         raise library.LibraryError("That transition isn't there any more.")
@@ -234,6 +238,7 @@ def _fit(surface, w=PREVIEW_W, h=PREVIEW_H):
 
 def preview(thing):
     """A small picture of the thing (PNG bytes, under 16 KB), or None."""
+    # noinspection PyBroadException
     try:
         surface = _preview_surface(thing)
     except Exception:   # (a preview is never worth stopping a share for)
@@ -301,6 +306,7 @@ def soul_words(thing):
 def made_by(thing):
     """(19g.2) Whose work something says it is, when it isn't yours: a pack of someone else's vessel parts, or a
     look made with them ("" when it doesn't say)."""
+    # noinspection PyBroadException
     try:
         if thing.kind == "parts":
             import vesselpacks
@@ -376,7 +382,6 @@ def _preview_surface(thing):
         frame = sheet.frame(name, "down", 0)
         return getattr(frame, "image", frame)   # (a Frame: its picture)
     if kind == "tileset":
-        import maplib
         import tiled
         place = _place(ref[0])
         ts = tiled.load_tileset(place.world_root / ref[1], place.world_root)

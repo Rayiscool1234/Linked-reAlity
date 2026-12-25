@@ -129,7 +129,7 @@ def check_sources(files):
     return problems
 
 
-def check_build(folder, exe_name, system=None):
+def check_build(folder: Path, exe_name, system=None):
     """What's wrong with a finished build folder ([] when nothing)."""
     system = system or this_system()
     problems = []
@@ -170,7 +170,7 @@ def _size(paths):
     return sum(p.stat().st_size for p in paths)
 
 
-def _mb(n):
+def _mb(n: float):
     return f"{n / 1024 / 1024:.1f} MB"
 
 
@@ -256,7 +256,7 @@ def gather_licences(licences):
         for file in dist.files or []:
             name = PurePath(str(file)).name
             if re.search(r"licen[cs]e|copying|lgpl", name, re.I):
-                source = Path(dist.locate_file(file))
+                source = Path(str(dist.locate_file(file)))
                 if source.is_file():
                     shutil.copy2(source, licences / f"pygame {name}")
                     found += 1
@@ -276,6 +276,7 @@ def make_zip(folder, zip_path, top):
     with zipfile.ZipFile(temp, "w", zipfile.ZIP_DEFLATED) as archive:
         for dirpath, dirnames, filenames in os.walk(folder):
             dirnames.sort()
+            name: str
             here = Path(dirpath)
             for name in sorted(filenames) + sorted(d for d in dirnames if (here / d).is_symlink()):
                 path = here / name

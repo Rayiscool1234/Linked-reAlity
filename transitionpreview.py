@@ -12,6 +12,8 @@ transition shows them: then you aren't drawn standing in the room, as in the gam
 None. note says what couldn't be drawn, or "". Drawn screens are kept until the world or
 the character changes (forget()).
 """
+from typing import Any
+
 import pygame
 
 from abilities import MONSTER_SOUL
@@ -26,6 +28,7 @@ SIZE = (1280, 720)
 
 class _Silent:
     """An audio stand-in: a preview is seen, not heard (the maker plays its sounds itself)."""
+
     def play_music(self, *a, **k): pass
     def stop_music(self, *a, **k): pass
     def play_sfx(self, *a, **k): pass
@@ -44,7 +47,8 @@ class Previewer:
     def forget(self):
         self._cache = {}
 
-    def scenes(self, world):
+    @staticmethod
+    def scenes(world):
         out = [(f"room:{room_id}", f"Room: {room_id}") for room_id in world.room_ids()]
         battles = world.battles().battles
         out += [(f"battle:{battle_id}", f"Battle: {battle.name}")
@@ -70,7 +74,7 @@ class Previewer:
 
     def _render(self, world, from_key, to_key, special):
         notes = []
-        kinds = [k.split(":", 1)[0] if isinstance(k, str) else None for k in (from_key, to_key)]
+        kinds: Any = [k.split(":", 1)[0] if isinstance(k, str) else None for k in (from_key, to_key)]
         room_key = next((k for k in (from_key, to_key) if isinstance(k, str) and k.startswith("room:")), None)
         battle_key = next((k for k in (from_key, to_key) if isinstance(k, str) and k.startswith("battle:")), None)
         mixed = sorted(kinds) == ["battle", "room"]
@@ -112,7 +116,7 @@ class Previewer:
             if spawn is not None:
                 overworld.enter(room_id, spawn)
             else:
-                overworld._arrive(room, room.width / 2, room.height / 2, "down")
+                overworld.arrive(room, room.width / 2, room.height / 2, "down")
         except (WorldError, pygame.error, OSError, ValueError) as err:
             notes.append(f"Room {room_id} couldn't be drawn ({err}).")
             return None

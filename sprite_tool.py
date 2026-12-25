@@ -25,6 +25,7 @@ import argparse
 import json
 import sys
 from pathlib import Path
+from typing import Any
 
 import pygame
 
@@ -37,7 +38,6 @@ TEXT = (255, 255, 255)
 
 def find_frames(image, gap=2, min_size=4):
     """(rects, background colour or None). Rects are (x, y, w, h), numbered row by row."""
-    w, h = image.get_size()
     corner = image.get_at((0, 0))
     if corner[3] < 128:
         mask = pygame.mask.from_surface(image, 127)
@@ -46,7 +46,8 @@ def find_frames(image, gap=2, min_size=4):
         background = tuple(corner[:3])
         mask = pygame.mask.from_threshold(image, background, (1, 1, 1, 255))
         mask.invert()
-    rects = [tuple(r) for r in mask.get_bounding_rects()]
+    found: Any = mask.get_bounding_rects()
+    rects = [tuple(r) for r in found]
     rects = _merge(rects, gap)
     rects = [r for r in rects if r[2] >= min_size or r[3] >= min_size]
     return _rows(rects), background
@@ -54,7 +55,7 @@ def find_frames(image, gap=2, min_size=4):
 
 def _merge(rects, gap):
     """Join rectangles that are within `gap` pixels of each other, until none are."""
-    rects = list(rects)
+    rects: list = list(rects)
     merged = True
     while merged:
         merged = False
@@ -63,7 +64,11 @@ def _merge(rects, gap):
                 a, b = rects[i], rects[j]
                 if (a[0] - gap <= b[0] + b[2] and b[0] - gap <= a[0] + a[2]
                         and a[1] - gap <= b[1] + b[3] and b[1] - gap <= a[1] + a[3]):
+                    x: int
+                    y: int
                     x, y = min(a[0], b[0]), min(a[1], b[1])
+                    right: int
+                    bottom: int
                     right, bottom = max(a[0] + a[2], b[0] + b[2]), max(a[1] + a[3], b[1] + b[3])
                     rects[i] = (x, y, right - x, bottom - y)
                     del rects[j]
@@ -97,7 +102,7 @@ def starter_json(sheet_name, rects, background):
     data = {"name": Path(sheet_name).stem.replace("_", " ").title(),
             "image": sheet_name}
     if background is not None:
-        data["transparent_color"] = "#{:02x}{:02x}{:02x}".format(*background)
+        data["transparent_color"] = "#" + bytes(background).hex()
     data["frames"] = [list(r) for r in rects]
     walk = list(range(min(4, len(rects))))
     data["animations"] = {"idle": {"down": [0]}, "walk": {"down": walk, "fps": 6}}

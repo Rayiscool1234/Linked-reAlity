@@ -46,6 +46,7 @@ import time
 import zipfile
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any
 
 import importer
 import itemlib
@@ -81,7 +82,7 @@ LINES = {   # key: (what it's for, the default)
 }
 DRAFTS = wf.Drafts("shops", "shop")
 NEW_SHOP = {"name": "New shop", "look": "player", "buys": "everything"}
-_ID = wf._ID
+_ID = wf.ID_SHAPE
 
 
 # --- Checking a shop (files can come from other people) ---
@@ -94,7 +95,7 @@ def check_shop(raw, where="shop"):
         return dict(NEW_SHOP, name="Shop"), [f"{where}: must be a JSON object"]
     if isinstance(raw.get("format"), int) and raw["format"] > FORMAT:
         return dict(NEW_SHOP, name="Shop"), [f"{where}: made by a newer version of the game (format {raw['format']})"]
-    shop = {"name": " ".join(str(raw.get("name") or "Shop").split())[:MAX_NAME] or "Shop"}
+    shop: dict = {"name": " ".join(str(raw.get("name") or "Shop").split())[:MAX_NAME] or "Shop"}
     if placelib.look_name(raw.get("look")):
         shop["look"] = raw["look"]
     for key in ("background",):
@@ -107,24 +108,24 @@ def check_shop(raw, where="shop"):
         elif value is not None:
             problems.append(f"{where}: \"{key}\" must be a name (or \"\" for none)")
     sells, seen = [], set()
-    for n, line in enumerate((raw.get("sells") or [])[:MAX_LINES] if isinstance(raw.get("sells"), list) else []):
-        if not isinstance(line, dict) or not (isinstance(line.get("item"), str) and _ID.fullmatch(line["item"])):
+    for n, row in enumerate((raw.get("sells") or [])[:MAX_LINES] if isinstance(raw.get("sells"), list) else []):
+        if not isinstance(row, dict) or not (isinstance(row.get("item"), str) and _ID.fullmatch(row["item"])):
             problems.append(f"{where}: sells line {n + 1} needs an \"item\"")
             continue
-        if line["item"] in seen:
-            problems.append(f"{where}: it sells {line['item']} twice; the second is left out")
+        if row["item"] in seen:
+            problems.append(f"{where}: it sells {row['item']} twice; the second is left out")
             continue
-        seen.add(line["item"])
-        clean = {"item": line["item"]}
-        price = _whole(line.get("price"), 1, MAX_PRICE)
+        seen.add(row["item"])
+        cleaned = {"item": row["item"]}
+        price = _whole(row.get("price"), 1, MAX_PRICE)
         if price is not None:
-            clean["price"] = price
-        elif line.get("price") is not None:
-            problems.append(f"{where}: the price of {line['item']} must be a whole number from 1 to {MAX_PRICE}")
-        stock = _whole(line.get("stock"), 1, MAX_STOCK)
+            cleaned["price"] = price
+        elif row.get("price") is not None:
+            problems.append(f"{where}: the price of {row['item']} must be a whole number from 1 to {MAX_PRICE}")
+        stock = _whole(row.get("stock"), 1, MAX_STOCK)
         if stock is not None:
-            clean["stock"] = stock
-        sells.append(clean)
+            cleaned["stock"] = stock
+        sells.append(cleaned)
     if isinstance(raw.get("sells"), list) and len(raw["sells"]) > MAX_LINES:
         problems.append(f"{where}: only the first {MAX_LINES} things it sells are kept")
     if sells:
@@ -140,17 +141,17 @@ def check_shop(raw, where="shop"):
         buys = "everything"
     shop["buys"] = buys
     prices, seen = [], set()
-    for line in (raw.get("buy_prices") or [])[:MAX_LINES] if isinstance(raw.get("buy_prices"), list) else []:
-        if not isinstance(line, dict) or not (isinstance(line.get("item"), str) and _ID.fullmatch(line["item"])):
+    for row in (raw.get("buy_prices") or [])[:MAX_LINES] if isinstance(raw.get("buy_prices"), list) else []:
+        if not isinstance(row, dict) or not (isinstance(row.get("item"), str) and _ID.fullmatch(row["item"])):
             continue
-        if line["item"] in seen:
+        if row["item"] in seen:
             continue
-        seen.add(line["item"])
-        clean = {"item": line["item"]}
-        price = _whole(line.get("price"), 1, MAX_PRICE)
+        seen.add(row["item"])
+        cleaned = {"item": row["item"]}
+        price = _whole(row.get("price"), 1, MAX_PRICE)
         if price is not None:
-            clean["price"] = price
-        prices.append(clean)
+            cleaned["price"] = price
+        prices.append(cleaned)
     if prices and buys != "nothing":
         shop["buy_prices"] = prices
     topics = []
@@ -158,7 +159,7 @@ def check_shop(raw, where="shop"):
         if not isinstance(topic, dict):
             continue
         name = " ".join(str(topic.get("name") or "").split())[:placelib.MAX_CHOICE_TEXT] or f"Topic {n + 1}"
-        talk = placelib._check_talk({"talk": {"pages": topic.get("pages")}}, f"{where}: topic {name}", problems)
+        talk = placelib.check_talk({"talk": {"pages": topic.get("pages")}}, f"{where}: topic {name}", problems)
         if not talk:
             problems.append(f"{where}: the topic {name} has nothing to say, so it's left out")
             continue
@@ -167,11 +168,11 @@ def check_shop(raw, where="shop"):
                 page["effects"] = [e for e in page["effects"] if e["do"] in TALK_EFFECTS]
                 if not page["effects"]:
                     del page["effects"]
-        clean = {"name": name, "pages": talk["talk"]["pages"]}
+        cleaned = {"name": name, "pages": talk["talk"]["pages"]}
         condition = topic.get("if")
-        if isinstance(condition, str) and placelib._FLAG_TEXT.fullmatch(condition.strip()):
-            clean["if"] = condition.strip()
-        topics.append(clean)
+        if isinstance(condition, str) and placelib.FLAG_TEXT.fullmatch(condition.strip()):
+            cleaned["if"] = condition.strip()
+        topics.append(cleaned)
     if topics:
         shop["talk"] = topics
     lines = raw.get("lines")
@@ -191,7 +192,7 @@ def _whole(value, low, high):
     return int(value)
 
 
-def clean(data):
+def clean(data) -> Any:
     """The JSON to save (check_shop's, without its problems)."""
     return check_shop(data)[0]
 
@@ -231,21 +232,21 @@ class ShopBook:
 
 # --- Prices and stock ---
 
-def sell_price(line_, items):
+def sell_price(line_, items) -> Any:
     """What a shop asks for one of a line's item: its own price, else the item's worth (0:
     it can't be bought)."""
     if line_.get("price"):
         return line_["price"]
-    item = items.items.get(line_["item"]) if items is not None else None
+    item: Any = items.items.get(line_["item"]) if items is not None else None
     return item.worth if item is not None else 0
 
 
 def buy_price(shop, item_id, items):
     """What a shop gives for one of an item, or None when it won't buy it."""
-    item = items.items.get(item_id) if items is not None else None
+    item: Any = items.items.get(item_id) if items is not None else None
     if item is None or item.type == "key" or shop.get("buys", "everything") == "nothing":
         return None
-    own = next((p for p in shop.get("buy_prices", []) if p["item"] == item_id), None)
+    own: Any = next((p for p in shop.get("buy_prices", []) if p["item"] == item_id), None)
     if shop.get("buys") == "only" and own is None:
         return None
     price = own.get("price") if own is not None and own.get("price") else item.worth // 2
@@ -304,7 +305,7 @@ class Entry:
     id: str
     name: str
     path: Path
-    data: dict = None
+    data: dict | None = None
     problem: str = ""
     usable: bool = True
     changed: float = 0.0
@@ -325,6 +326,7 @@ def list_shops(place):
     if not folder.is_dir():
         return []
     entries = []
+    path: Path
     for path in sorted(folder.glob("*.json"))[:MAX_SHOPS]:
         if not _ID.fullmatch(path.stem):
             continue
@@ -370,7 +372,7 @@ def new_shop(place):
     """A simple shop: the world's first few items with a worth, buying anything."""
     items = ItemBook(place.world_root)
     worthy = [i for i in items.items.values() if i.worth and i.type != "key"][:3]
-    shop = dict(NEW_SHOP, name=free_name("New shop", place))
+    shop: dict = dict(NEW_SHOP, name=free_name("New shop", place))
     if worthy:
         shop["sells"] = [{"item": i.id} for i in worthy]
     return shop
@@ -407,7 +409,7 @@ def writable_places():
     return [p for p in places() if not p.read_only]
 
 
-def duplicate(place, entry, target=None):
+def duplicate(place, entry, target: Any = None):
     """A copy with a free name: in the same world, or (from a built-in world) in one of
     yours. Returns (place, new id, note)."""
     note = ""
@@ -416,6 +418,7 @@ def duplicate(place, entry, target=None):
         if target is None:
             raise ValueError("Built-in worlds can't be changed, and you have no world of your own to copy it into. "
                              "Import one in Worlds first.")
+        place_to: Any
         place_to, note = target, f"Copied into {target.name}: it needs items of the same names there."
     else:
         place_to = place
@@ -447,6 +450,7 @@ def users(place, shop_id):
     root = place.world_root
     out = placelib.placed_users(root, "shop", shop_id)
     for folder in ("dialogue", "scripts"):
+        path: Path
         for path in sorted((root / folder).glob("*.json")):
             data = wf.read_json(path)
             if isinstance(data, dict):
@@ -475,9 +479,9 @@ def item_users(root, item_id):
         data = wf.read_json(path)
         if not isinstance(data, dict):
             continue
-        sells = any(isinstance(l, dict) and l.get("item") == item_id for l in data.get("sells") or []
+        sells = any(isinstance(row, dict) and row.get("item") == item_id for row in data.get("sells") or []
                     if isinstance(data.get("sells"), list))
-        buys = any(isinstance(l, dict) and l.get("item") == item_id for l in data.get("buy_prices") or []
+        buys = any(isinstance(row, dict) and row.get("item") == item_id for row in data.get("buy_prices") or []
                    if isinstance(data.get("buy_prices"), list))
         if sells or buys:
             name = data.get("name") if isinstance(data.get("name"), str) else path.stem
@@ -572,12 +576,12 @@ def export_shop(place, entry, folder=EXPORTS_DIR):
 @dataclass
 class PendingShop:
     """A shop that has been checked, waiting for commit() (or nothing, to cancel)."""
-    place: object
+    place: Any
     id: str
     data: dict
     files: dict = field(default_factory=dict)     # path in the world -> bytes (only new or changed)
     items: dict = field(default_factory=dict)     # items to add to the world's items.json: id -> item
-    existing: Entry = None                        # one in the world with the same id
+    existing: Entry | None = None                        # one in the world with the same id
     notes: list = field(default_factory=list)
 
     @property
@@ -604,7 +608,7 @@ class PendingShop:
                 raise OSError(str(err)) from None
             for item_id, item in self.items.items():
                 world.setdefault(item_id, item)
-            itemlib._write(self.place, world)
+            itemlib.write_items(self.place, world)
         save_shop(self.place, shop_id, data)
         return shop_id
 
@@ -659,7 +663,7 @@ def prepare_shop_import(source, place):
     shop, problems = check_shop(data)
     notes += [p.split(": ", 1)[-1] for p in problems[:3]]
     shop_id, error = check_name(shop["name"], place)
-    existing = None
+    existing: Any = None
     if error:
         shop_id = slug(shop["name"])
         existing = next((e for e in list_shops(place) if e.id == shop_id), None)
@@ -752,8 +756,8 @@ def check_setup(raw):
     problems = []
     raw = raw if isinstance(raw, dict) else {}
     greeting = raw.get("greeting")
-    setup = {"greeting": " ".join(greeting.split())[:MAX_GREETING] if isinstance(greeting, str) else "",
-             "sells": [], "buys": []}
+    setup: Any = {"greeting": " ".join(greeting.split())[:MAX_GREETING] if isinstance(greeting, str) else "",
+                  "sells": [], "buys": []}
     for side in ("sells", "buys"):
         seen = set()
         for line_ in (raw.get(side) or [])[:MAX_PLAYER_LINES] if isinstance(raw.get(side), list) else []:

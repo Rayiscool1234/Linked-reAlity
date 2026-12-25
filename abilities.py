@@ -24,6 +24,7 @@ The four spells from before 19f.1 (battle.SPELLS) belong to the world's allies. 
 theirs again where a world (manifest "battles": {"old_spells": true}) or a server says so.
 """
 from dataclasses import dataclass
+from typing import Any
 
 KINDS = ("human", "monster")
 KIND_NAMES = {"human": "Human", "monster": "Monster"}
@@ -51,9 +52,9 @@ class Ability:
     target: str           # who it's for: "foe", "ally" (or yourself), or "none" (nobody to pick)
     description: str      # one line, under the list
     duel: str = ""        # the same, in a battle between players ("" = as usual)
-    element: str = None   # what it hits with
+    element: str | None = None   # what it hits with
     power: float = 0.0    # damage: this many times your AT
-    colour: tuple = None  # its name's colour in the lists
+    colour: tuple | None = None  # its name's colour in the lists
 
 
 def _soul(ability_id, name, colour, target, description, duel=""):
@@ -135,7 +136,7 @@ def abilities_of(kind, soul="red", elements=DEFAULT_ELEMENTS, built=False):
     return []
 
 
-def words_for(kind, soul="red", elements=DEFAULT_ELEMENTS):
+def words_for(kind, elements=DEFAULT_ELEMENTS):
     """How a character's kind is shown: "Human", or "Monster (Fire, Heal)"."""
     if kind == "monster":
         return f"Monster ({', '.join(ELEMENT_NAMES[e] for e in clean_elements(elements))})"
@@ -178,7 +179,11 @@ TIRED_MAX = 100
 class Buffed:
     """Someone things can last a while on (battle.Member, duel.Side). Needs .at and
     .defending."""
-    buffs = None
+    buffs: Any = None
+    hp: Any
+    at: Any
+    max_hp: Any
+    defending: Any
 
     def give(self, buff, turns=None):
         if self.buffs is None:
@@ -250,10 +255,11 @@ class Buffed:
         self.hp = min(self.max_hp, self.hp + max(1, round(self.max_hp * share)))
         return self.hp - before
 
-    def taken(self, damage):
+    def taken(self, damage: Any):
         """What's left of a hit's damage after DEFEND, Courage and Boost (at least 1)."""
         if self.defending:
             damage = max(1, damage // 2)
+        times: Any
         for buff, times in (("courage", COURAGE), ("defence", DEFENCE_UP), ("halved", 0.5)):
             if self.has(buff):
                 damage = max(1, round(damage * times))

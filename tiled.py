@@ -19,6 +19,7 @@ import math
 import zlib
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath, PureWindowsPath
+from typing import Any
 
 # Limits for files we didn't make ourselves
 MAX_JSON_BYTES = 8 * 1024 * 1024
@@ -101,14 +102,14 @@ class TiledMap:
     height: int
     tile_w: int
     tile_h: int
-    background: tuple = None        # (r, g, b) or None
+    background: tuple | None = None        # (r, g, b) or None
     properties: dict = field(default_factory=dict)
     layers: list = field(default_factory=list)     # TileLayer / ObjectLayer, bottom to top
     tilesets: list = field(default_factory=list)   # sorted by firstgid
 
-    def tileset_for(self, gid):
+    def tileset_for(self, gid) -> Any:
         """The tileset a tile ID (flip bits removed) belongs to, or None."""
-        found = None
+        found: Any = None
         for ts in self.tilesets:
             if ts.firstgid <= gid:
                 found = ts
@@ -128,7 +129,7 @@ class TiledMap:
 def load_map(path, root):
     """Read a .tmj map. `root` is the world folder that every file must stay inside."""
     path, root = Path(path), Path(root)
-    return map_from_data(_read_json(path, root, _display(path, root)), path, root)
+    return map_from_data(load_json(path, _display(path, root)), path, root)
 
 
 def map_from_data(data, path, root, tilesets=None):
@@ -159,7 +160,7 @@ def map_from_data(data, path, root, tilesets=None):
         path=path, width=width, height=height,
         tile_w=_int(data, "tilewidth", name, 1, MAX_TILE_SIZE),
         tile_h=_int(data, "tileheight", name, 1, MAX_TILE_SIZE),
-        background=_color(data.get("backgroundcolor"), name),
+        background=read_color(data.get("backgroundcolor"), name),
         properties=_properties(data.get("properties"), name),
     )
 
@@ -192,14 +193,14 @@ def _load_tileset(entry, map_path, root, map_name, overrides=None):
     firstgid = _int(entry, "firstgid", map_name, 1, GID_MASK)
 
     if "source" in entry:  # external tileset file
-        ts_path = _safe_path(root, map_path.parent, entry["source"], map_name)
+        ts_path = safe_path(root, map_path.parent, entry["source"], map_name)
         ts_name = _display(ts_path, root)
         if ts_path.suffix.lower() != ".tsj":
             raise TiledError(f"{ts_name}: tilesets must be saved as JSON (.tsj). In Tiled, "
                              "open the tileset and use File > Save As... > JSON tileset")
         data = (overrides or {}).get(ts_path)
         if not isinstance(data, dict):
-            data = _read_json(ts_path, root, ts_name)
+            data = load_json(ts_path, ts_name)
         base_dir = ts_path.parent
     else:
         data, ts_name, base_dir = entry, map_name, map_path.parent
@@ -214,7 +215,7 @@ def _load_tileset(entry, map_path, root, map_name, overrides=None):
     tilecount = _int(data, "tilecount", ts_name, 1, 1_000_000)
     margin = _int(data, "margin", ts_name, 0, 1024, default=0)
     spacing = _int(data, "spacing", ts_name, 0, 1024, default=0)
-    image = _safe_path(root, base_dir, data["image"], ts_name)
+    image = safe_path(root, base_dir, data["image"], ts_name)
     if not image.is_file():
         raise TiledError(f"{ts_name}: tileset image not found: {_display(image, root)}")
 
@@ -374,12 +375,12 @@ def _properties(raw, where):
             raise TiledError(f"{where}: a custom property has no name")
         value = p.get("value")
         if p.get("type") == "color":
-            value = _color(value, where)
+            value = read_color(value, where)
         props[str(p["name"])] = value
     return props
 
 
-def _color(value, where):
+def read_color(value, where):
     """'#rrggbb' or '#aarrggbb' -> (r, g, b). Empty -> None."""
     if not value:
         return None
@@ -412,7 +413,7 @@ def _int(data, key, where, low, high, default=None):
     return value
 
 
-def _read_json(path, root, name):
+def load_json(path, name):
     if not path.is_file():
         raise TiledError(f"{name}: file not found")
     if path.stat().st_size > MAX_JSON_BYTES:
@@ -427,7 +428,7 @@ def _read_json(path, root, name):
     return data
 
 
-def _safe_path(root, base_dir, relative, where):
+def safe_path(root, base_dir, relative, where):
     """Resolve a path written in a map file, refusing anything outside the world folder."""
     if not isinstance(relative, str) or not relative.strip():
         raise TiledError(f"{where}: empty or invalid file path")

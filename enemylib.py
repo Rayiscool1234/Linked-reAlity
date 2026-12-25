@@ -34,6 +34,7 @@ import tempfile
 import zipfile
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any
 
 import importer
 import worldfiles as wf
@@ -51,7 +52,7 @@ MAX_ENEMIES = 200
 DRAFTS = wf.Drafts("enemies", "enemy")
 DRAFTS_DIR = DRAFTS.folder
 ZIP_FOLDERS = ("sprites", "patterns", "bullets", "sounds", "voices")
-_ID = wf._ID
+_ID = wf.ID_SHAPE
 
 # What's saved, in this order; a value equal to its default is left out (except ALWAYS)
 KEYS = ("name", "sprite", "scale", "hp", "attack", "defense", "exp", "money", "weak", "resists", "dark",
@@ -74,7 +75,7 @@ class Entry:
     id: str
     name: str
     path: Path
-    data: dict = None         # its JSON, or None if it couldn't be read
+    data: dict | None = None         # its JSON, or None if it couldn't be read
     problem: str = ""         # what's wrong with it (it may still load)
     usable: bool = True
     changed: float = 0.0
@@ -106,6 +107,7 @@ def list_enemies(place, battles=None):
         return []
     battles = battles or book(place)
     entries = []
+    path: Path
     for path in sorted(folder.glob("*.json"))[:MAX_ENEMIES]:
         if not _ID.fullmatch(path.stem):
             continue
@@ -153,6 +155,7 @@ def clean(data):
     """The JSON to save: settings in order, defaults and empty ones left out."""
     data = data if isinstance(data, dict) else {}
     out = {}
+    key: Any
     for key in KEYS:
         if key not in data:
             continue
@@ -191,7 +194,7 @@ def _clean_attacks(value):
             attack = {"pattern": attack}
         if not isinstance(attack, dict) or not attack.get("pattern"):
             continue
-        entry = {"pattern": attack["pattern"]}
+        entry: dict = {"pattern": attack["pattern"]}
         if attack.get("strength") is not None:
             entry["strength"] = round(float(attack["strength"]), 2)
         if attack.get("below") is not None:
@@ -205,7 +208,7 @@ def _clean_acts(value):
     for act in (value or [])[:MAX_ACTS]:
         if not isinstance(act, dict):
             continue
-        entry = {"name": " ".join(str(act.get("name", "")).split())[:20] or "Act", "text": str(act.get("text", ""))}
+        entry: dict = {"name": " ".join(str(act.get("name", "")).split())[:20] or "Act", "text": str(act.get("text", ""))}
         if act.get("mercy"):
             entry["mercy"] = int(act["mercy"])
         if act.get("tired"):   # (19f.1)
@@ -221,7 +224,7 @@ def _clean_acts(value):
 def _clean_low(value):
     if not isinstance(value, dict) or value.get("below") is None:
         return None
-    out = {"below": int(value["below"])}
+    out: dict = {"below": int(value["below"])}
     for key in ("lines", "flavor"):
         lines = [str(v)[:MAX_TEXT] for v in value.get(key) or [] if str(v).strip()][:MAX_LINES]
         if lines:
@@ -250,7 +253,7 @@ def writable_places():
     return [p for p in places() if not p.read_only]
 
 
-def duplicate(place, entry, target=None):
+def duplicate(place, entry, target: Any = None):
     """A copy of an enemy with a free name: in the same world, or (from a built-in world)
     in `target`, one of yours, bringing along its look, patterns and sounds. Returns
     (place it went to, new id, note). Raises ValueError when there's nowhere to put it."""
@@ -290,8 +293,9 @@ def delete(place, entry):
 
 def users(place, enemy_id):
     """The battles, scripts and (16c) placed things in its world that use an enemy, in words."""
-    out = []
+    out: list = []
     root = place.world_root
+    path: Path
     for path in sorted((root / "battles").glob("*.json")):
         data = wf.read_json(path)
         if isinstance(data, dict) and isinstance(data.get("enemies"), list) and enemy_id in data["enemies"]:
@@ -347,8 +351,9 @@ def export_enemy(place, entry, folder=EXPORTS_DIR):
     with zipfile.ZipFile(temp, "w", zipfile.ZIP_DEFLATED) as archive:
         archive.writestr(importer.LABEL, importer.label("enemy"))   # (17b: what it is)
         archive.writestr(f"{entry.id}.json", json.dumps(data, indent=4) + "\n")
-        for name, blob in sorted(wf.bundle_enemy(place.world_root, data).items()):
-            archive.writestr(name, blob)
+        files: dict[str, bytes] = wf.bundle_enemy(place.world_root, data)
+        for name in sorted(files):
+            archive.writestr(name, files[name])
     os.replace(temp, target)
     return target
 
@@ -361,7 +366,7 @@ class PendingEnemy:
     data: dict
     files: dict = field(default_factory=dict)      # path in the world -> bytes (only new or changed)
     renamed: dict = field(default_factory=dict)    # (folder, old name) -> new name
-    existing: Entry = None                         # one in the world with the same id
+    existing: Entry | None = None                         # one in the world with the same id
     notes: list = field(default_factory=list)
 
     @property
@@ -411,7 +416,7 @@ def prepare_enemy_import(source, place):
         raise EnemyImportError(f"It isn't an enemy file (the JSON is broken: {err}).") from None
     if not isinstance(data, dict) or "spawners" in data or not any(k in data for k in ("hp", "attacks", "acts", "name")):
         raise EnemyImportError("It isn't an enemy file." + (" (It's a bullet pattern: import it in Patterns.)"
-                                                           if isinstance(data, dict) and "spawners" in data else ""))
+                                                            if isinstance(data, dict) and "spawners" in data else ""))
     if not any(k in data for k in ("hp", "attacks", "acts")) and (
             isinstance(data.get("buys"), str) or isinstance(data.get("sells"), list) or "buy_prices" in data):
         raise EnemyImportError("It isn't an enemy file. (It's a shop: import it in Shops.)")   # (17b)
@@ -443,7 +448,7 @@ def _pending(place, stem, data, files, notes):
     if data.get("music") and not wf.has_music(root, data["music"]):
         notes.append(f"Its music, {data['music']}, isn't in {place.name}, so it plays the battle's.")
     enemy_id, error = check_name(data["name"], place)
-    existing = None
+    existing: Any = None
     if error:
         enemy_id = slug(data["name"])
         existing = next((e for e in list_enemies(place) if e.id == enemy_id), None)

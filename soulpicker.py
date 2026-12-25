@@ -10,6 +10,7 @@ A Menu widget (ui.Widget): it has a rect and draws and handles its own events.
 """
 import colorsys
 import time
+from typing import Any
 
 import pygame
 
@@ -129,7 +130,8 @@ class SoulPicker(Widget):
 
     def draw(self, surface):
         custom = soulstates.is_custom(self.value)
-        for i, name in enumerate(soulstates.NAMES + ("custom",)):
+        names: Any = soulstates.NAMES + ("custom",)
+        for i, name in enumerate(names):
             rect = self._swatch(i)
             chosen = (name == "custom" and custom) or name == self.value
             hovered = rect.collidepoint(self.mouse)
@@ -137,7 +139,7 @@ class SoulPicker(Widget):
                 pygame.draw.rect(surface, YELLOW if chosen else GREY, rect, width=2)
             colour = soulstates.rgb(self._custom_hex() if name == "custom" else name)
             _big_heart(surface, rect.centerx, rect.y + 34, colour)
-            label = self.small.render("Custom" if name == "custom" else name.title(), True, YELLOW if chosen else WHITE)
+            label = self.small.render("Custom" if name == "custom" else str(name).title(), True, YELLOW if chosen else WHITE)
             surface.blit(label, label.get_rect(midtop=(rect.centerx, rect.y + 62)))
         x, y = self.rect.x + 10, self.rect.y + 104
         if custom:

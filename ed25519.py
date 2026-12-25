@@ -28,7 +28,7 @@ def _add(a, b):
     g = 2 * a[3] * b[3] * D % P
     h = 2 * a[2] * b[2] % P
     e, f, g, h = f - e, h - g, h + g, f + e
-    return (e * f % P, g * h % P, f * g % P, e * h % P)
+    return e * f % P, g * h % P, f * g % P, e * h % P
 
 
 def _mul(scalar, point):

@@ -53,6 +53,7 @@ import copy
 import re
 import time
 from types import SimpleNamespace
+from typing import Any
 
 import pygame
 
@@ -133,7 +134,7 @@ def _padlock(surface, x, y, color=(170, 170, 190)):
 
 class _Files:
     @staticmethod
-    def check_name(name, place, editing=None):
+    def check_name(_name, _place, editing=None):
         return editing, None
 
     save, save_draft, clean = staticmethod(lib.save_layer), staticmethod(lib.save_draft), staticmethod(lib.clean)
@@ -155,7 +156,7 @@ class _LiveFiles(_Files):
         pass
 
     @staticmethod
-    def drop_draft(*_args):
+    def drop_draft(place, room_id):
         pass
 
 
@@ -166,7 +167,7 @@ PLAYER_KINDS = ("person", "sign", "decoration")
 class Offer:
     """What the world has to pick from."""
 
-    def __init__(self, world, room_id, model):
+    def __init__(self, world, room_id):
         self.items = sorted(((i.id, i.name) for i in world.items().items.values()), key=lambda p: p[1].lower())
         book = world.battles()
         self.enemies = sorted(book.enemies)
@@ -178,6 +179,7 @@ class Offer:
         self.faces = sorted({p.stem for p in (root / "faces").glob("*.png")})
         self.voices = [n for n, _w in wf.audio_names(root / "voices", VOICES_DIR, wf.SOUND_SUFFIXES)]
         self.tracks = [n for n, _w in wf.audio_names(root / "music", MUSIC_DIR, wf.MUSIC_SUFFIXES)]
+        # noinspection PyBroadException
         try:   # (19e) transitions for doors and pages: the world's own, then the game's
             self.transitions = world.transition_book().names()
         except Exception:   # (a world whose transitions can't be read still edits)
@@ -243,7 +245,37 @@ class RoomEditor(TilesTab, FormEditor):
     TEXT_LIMIT = lib.MAX_TEXT
     NOUN = "room"
     TALK_EFFECTS = lib.EFFECTS   # (16d: the shop editor borrows the page rows, with fewer effects)
-    room_id = property(lambda self: self.item_id, lambda self, value: setattr(self, "item_id", value))
+    live: Any
+    layer_name: str
+    only: Any
+    staff: bool
+    waiting: Any
+    restoring: bool
+    history_saves: Any
+    ask: Any
+    on_exit: Any
+    on_walk: Any
+    pick_png: Any
+    parties: list
+    party: str
+    scroll: dict
+    time: float
+    last_draft: float
+    zoom: int
+    view_x: float
+    view_y: float
+    history: Any
+    world_format: int
+    press_pos: Any
+    on_library: Any
+
+    @property
+    def room_id(self):
+        return self.item_id
+
+    @room_id.setter
+    def room_id(self, value):
+        self.item_id = value
 
     def __init__(self, font, small):
         self.font, self.small = font, small
@@ -254,11 +286,11 @@ class RoomEditor(TilesTab, FormEditor):
         self.library = SpriteLibrary(font, small)
         self.pixel = PixelEditor(font, small)   # (18b) Draw on a tile
         self.selected = None
-        self.drag = None
+        self.drag: Any = None
         self.areas = []
         self.more_kinds = False   # (19f.3) the bar shows the second row of kinds
 
-    def _files(self):
+    def _files(self) -> Any:
         return LIVE_FILES if self.live is not None else FILES
 
     @property
@@ -268,13 +300,13 @@ class RoomEditor(TilesTab, FormEditor):
             return (thing.get("name") or lib.KIND_NAMES[thing["kind"]]) if thing else "it"
         return f"the room {self.room_id}"
 
-    def thing_by_id(self, thing_id):
+    def thing_by_id(self, thing_id) -> Any:
         return next((t for t in self.model["things"] if t["id"] == thing_id), None)
 
     # --- Opening and closing ---
 
     def open(self, place, room_id, data, ask, on_exit, saved=None, parties=(("default", "Default (LV 1)"),),
-             on_walk=None, pick_png=None, live=None):
+             on_walk=None, pick_png=None, live: Any = None):
         self.place, self.room_id = place, room_id
         self.live = live
         self.layer_name = "live" if live is not None else "placed"
@@ -318,7 +350,7 @@ class RoomEditor(TilesTab, FormEditor):
         self.visible = True
         if self.only is not None:   # (16c.5: one thing: picked, and in view)
             thing = self.thing_by_id(self.only)
-            if thing is not None and live.new:
+            if thing is not None and self.live.new:
                 self._defaults(thing)
                 self.saved = copy.deepcopy(self.model)
                 self.history = RoomHistory(self.model, self.doc)
@@ -341,7 +373,7 @@ class RoomEditor(TilesTab, FormEditor):
         self.map_off = battles_off(self.room.properties.get("no_battles"))   # (19f.3)
         self.map_side = clean_side(self.room.properties.get("world"))   # (19g.1)
         self.map_area = clean_area(self.room.properties.get("area"))   # (19f.3) what the map itself says
-        self.offer = Offer(self.world, self.room_id, self.model)
+        self.offer = Offer(self.world, self.room_id)
         manifest = wf.read_json(root / "manifest.json") or {}
         self.world_format = manifest.get("format_version", 1) if isinstance(manifest, dict) else 1
 
@@ -368,7 +400,7 @@ class RoomEditor(TilesTab, FormEditor):
     @property
     def dirty(self):
         """(18a) Changed: what's placed, or the tiles."""
-        return FormEditor.dirty.fget(self) or (self.doc is not None and self.live is None and self.doc.dirty)
+        return super().dirty or (self.doc is not None and self.live is None and self.doc.dirty)
 
     def keep_draft(self):
         super().keep_draft()
@@ -405,7 +437,7 @@ class RoomEditor(TilesTab, FormEditor):
         super().redo()
 
     @property
-    def thing(self):
+    def thing(self) -> Any:
         sel = self.selected
         return self.model["things"][sel[1]] if sel and sel[0] == "placed" else None
 
@@ -419,7 +451,8 @@ class RoomEditor(TilesTab, FormEditor):
     def save(self, then=None):
         self._stop_typing()
         if self.live is not None:
-            return self._save_live(then)
+            self._save_live(then)
+            return
         if self.place.read_only:
             self._flash("The built-in worlds are read-only.", RED)
             return
@@ -590,7 +623,7 @@ class RoomEditor(TilesTab, FormEditor):
         thing = self.thing
         if thing is None or self.place.read_only or self.only is not None:
             return
-        copy_ = copy.deepcopy(thing)
+        copy_: Any = copy.deepcopy(thing)
         copy_["id"] = lib.unique_id(self.model) if self.live is not None else lib.next_id(self.model)
         for key in ("by", "by_name", "at"):
             copy_.pop(key, None)
@@ -644,11 +677,11 @@ class RoomEditor(TilesTab, FormEditor):
             return
         if not self.visible:
             return
-        self.time += dt
         now = time.time()
+        self.time = self.time + dt
         if self.dirty and now - self.last_draft >= DRAFT_EVERY and not self.place.read_only:
             self.last_draft = now
-            if FormEditor.dirty.fget(self):
+            if super().dirty:
                 lib.save_draft(self.place, self.room_id, self.model)
             if self.live is None and self.doc.dirty:   # (18a)
                 maplib.save_draft(self.place, self.room_id, self.doc)
@@ -753,7 +786,10 @@ class RoomEditor(TilesTab, FormEditor):
         elif ctrl and key == pygame.K_s:
             self.save()
         elif ctrl and key == pygame.K_z:
-            self.redo() if shift else self.undo()
+            if shift:
+                self.redo()
+            else:
+                self.undo()
         elif ctrl and key == pygame.K_y:
             self.redo()
         elif ctrl and key == pygame.K_d and not self._tiles_on():
@@ -776,10 +812,10 @@ class RoomEditor(TilesTab, FormEditor):
     # --- The view: positions, snapping, dragging ---
 
     def _to_room(self, pos):
-        return ((pos[0] - VIEW.x + self.view_x) / self.zoom, (pos[1] - VIEW.y + self.view_y) / self.zoom)
+        return (pos[0] - VIEW.x + self.view_x) / self.zoom, (pos[1] - VIEW.y + self.view_y) / self.zoom
 
     def _to_screen(self, x, y):
-        return (VIEW.x + x * self.zoom - self.view_x, VIEW.y + y * self.zoom - self.view_y)
+        return VIEW.x + x * self.zoom - self.view_x, VIEW.y + y * self.zoom - self.view_y
 
     def _clamp_view(self):
         width, height = self.room.width * self.zoom, self.room.height * self.zoom
@@ -832,7 +868,7 @@ class RoomEditor(TilesTab, FormEditor):
     def _place(self, sel, x, y):
         if sel[0] == "placed":
             thing = self.model["things"][sel[1]]
-            thing["x"], thing["y"] = lib._number(x), lib._number(y)
+            thing["x"], thing["y"] = lib.to_number(x), lib.to_number(y)
         elif sel[0] == "tiled":
             obj = self._tiled(sel[1])
             key = self._tkey(obj)
@@ -843,7 +879,7 @@ class RoomEditor(TilesTab, FormEditor):
                 if not change:
                     self.model["tiled"].pop(key)
             else:
-                change["x"], change["y"] = lib._number(x), lib._number(y)
+                change["x"], change["y"] = lib.to_number(x), lib.to_number(y)
 
     def _tiled(self, object_id):
         return next(o for o in self.tiled if o.id == object_id)
@@ -892,8 +928,8 @@ class RoomEditor(TilesTab, FormEditor):
             thing = self.model["things"][sel[1]]
             w, h = drag["size"]
             right, bottom = self._snap_point(fx + w + dx / self.zoom, fy + h + dy / self.zoom)
-            thing["w"] = max(4, lib._number(right - fx))
-            thing["h"] = max(4, lib._number(bottom - fy))
+            thing["w"] = max(4, lib.to_number(right - fx))
+            thing["h"] = max(4, lib.to_number(bottom - fy))
             return
         if sel[0] == "placed" and self.model["things"][sel[1]]["kind"] not in lib.RECT_KINDS + ("spawn",):
             x, y = self._snap_feet(rx, ry)
@@ -951,15 +987,15 @@ class RoomEditor(TilesTab, FormEditor):
     def _draw_top(self, surface):
         y = 9
         live = self.live
-        buttons = [("Undo", self.undo, self.history.can_undo, "Undo (Ctrl+Z)."),
-                   ("Redo", self.redo, self.history.can_redo, "Redo (Ctrl+Y).")]
+        buttons: list = [("Undo", self.undo, self.history.can_undo, "Undo (Ctrl+Z)."),
+                         ("Redo", self.redo, self.history.can_redo, "Redo (Ctrl+Y).")]
         if live is not None and self.only is None and live.restorer:
             buttons.append(("History", live.history, self.waiting is None,
                             "This room's last saves on the server: put it back as one of them."))
         if self.only is None:
             buttons.append(("Walk around", self.walk, self.on_walk is not None,
                             "Play this room as it is now, with nothing saved" + (" or sent: only you see it"
-                                                                                  if live else ", offline")
+                                                                                 if live else ", offline")
                             + ". If a spawn point is picked you start there. Escape comes back here."))
         save_words = "Place it" if live is not None and self.only is not None and live.new else "Save"
         buttons += [(save_words, self.save, not self.place.read_only and self.waiting is None,
@@ -967,9 +1003,9 @@ class RoomEditor(TilesTab, FormEditor):
                     ("Back", self.leave, True, ("Back to the world" if live else "Back to the room list")
                      + " (Escape).")]
         right = 1274
-        for text, action, enabled, help in reversed(buttons):
+        for text, action, enabled, tip in reversed(buttons):
             width = self._width(text) + 16
-            self._button(surface, (right - width, y - 3, width, 36), text, action, help, enabled=enabled)
+            self._button(surface, (right - width, y - 3, width, 36), text, action, tip, enabled=enabled)
             right -= width + 2
         where = f"{self.place.name}: rooms/{self.room_id}" + (" (changed)" if self.dirty else "") + \
             (" - read-only" if self.place.read_only else "")
@@ -1281,7 +1317,7 @@ class RoomEditor(TilesTab, FormEditor):
                                          "Once opened, it's empty for that character: for good, or until some "
                                          "minutes have passed (16c.5)."))
             rows.append(self._note("Each character can open it once" + (", then again when it refills."
-                                                                         if thing.get("refill") else ".")))
+                                                                        if thing.get("refill") else ".")))
         elif kind == "door":
             rows += self._door_rows(path, thing)
         elif kind == "trigger":
@@ -1326,35 +1362,35 @@ class RoomEditor(TilesTab, FormEditor):
                         "(drag it in the room, or type).")
             right = self._number(surface, x + LABEL_W - 20, y, path + ("x",), "x", width=60)
             self._number(surface, right + 10, y, path + ("y",), "y", width=60)
-        return (ROW, draw)
+        return ROW, draw
 
     def _wh_row(self, path):
         def draw(surface, x, y):
             self._label(surface, x, y, "Size", "Its width and height (or drag its corner).")
             right = self._number(surface, x + LABEL_W - 20, y, path + ("w",), "w", width=60)
             self._number(surface, right + 10, y, path + ("h",), "h", width=60)
-        return (ROW, draw)
+        return ROW, draw
 
-    def _words_row(self, label, path, help, limit):
+    def _words_row(self, label, path, tip, limit):
         def draw(surface, x, y):
-            self._label(surface, x, y, label, help)
-            self._text_box(surface, pygame.Rect(x + LABEL_W, y, PANEL.width - LABEL_W - 12, 30), path, help, limit=limit)
-        return (ROW, draw)
+            self._label(surface, x, y, label, tip)
+            self._text_box(surface, pygame.Rect(x + LABEL_W, y, PANEL.width - LABEL_W - 12, 30), path, tip, limit=limit)
+        return ROW, draw
 
-    def _flag_row(self, label, path, help, kind="flag"):
+    def _flag_row(self, label, path, tip, kind="flag"):
         def draw(surface, x, y):
-            self._label(surface, x, y, label, help)
-            self._text_box(surface, pygame.Rect(x + LABEL_W, y, PANEL.width - LABEL_W - 12, 30), path, help,
+            self._label(surface, x, y, label, tip)
+            self._text_box(surface, pygame.Rect(x + LABEL_W, y, PANEL.width - LABEL_W - 12, 30), path, tip,
                            limit=64, kind=kind)
-        return (ROW, draw)
+        return ROW, draw
 
     def _condition_row(self, path):
         return self._flag_row("Only when", path + ("if",), "A flag: it's only there while the flag is set. Start with ! "
                               "for while it isn't (!gate_open). Empty: always there.", kind="condition")
 
-    def _look_row(self, path, default, help):
+    def _look_row(self, path, default, tip):
         def draw(surface, x, y):
-            self._label(surface, x, y, "Look", help)
+            self._label(surface, x, y, "Look", tip)
             value = self._get(path)
             shown = value or ({None: "None", "player": "player (the game's)", lib.CHEST_LOOK: "the chest (the game's)"}
                               .get(default, default) if default is not False else "Its own")
@@ -1371,14 +1407,14 @@ class RoomEditor(TilesTab, FormEditor):
             self._button(surface, (PANEL.right - 36, y, 30, 30), "x", lambda: self._set(path, None),
                          "Back to " + ("none." if default is None else "its own look."),
                          enabled=value is not None and not self.place.read_only)
-        return (ROW, draw)
+        return ROW, draw
 
     def _open_library(self, path, current):
         self._stop_typing()
 
         def picked(name):
             if name:
-                self.world._sheets.pop(name, None)
+                self.world.forget_sheet(name)
                 self._set(path, name)
         live = self.live
         share = None
@@ -1412,9 +1448,9 @@ class RoomEditor(TilesTab, FormEditor):
 
     def _travel_rows(self, path, thing):
         """(19f.3) A travel door: its look, its lock, and which areas the world's doors list."""
-        rows = [self._look_row(path + ("sprite",), lib.TRAVEL_LOOK, "Its look (an animated one can keep moving).")]
-        rows.append(self._flag_row("Locked until", path + ("locked",), "A flag: until it's set, the door doesn't open, "
-                                   "and nobody without it can come out here either (empty: never locked)."))
+        rows = [self._look_row(path + ("sprite",), lib.TRAVEL_LOOK, "Its look (an animated one can keep moving)."),
+                self._flag_row("Locked until", path + ("locked",), "A flag: until it's set, the door doesn't open, "
+                               "and nobody without it can come out here either (empty: never locked).")]
         if thing.get("locked"):
             rows.append(self._words_row("Locked says", path + ("lock_text",), "What it says while it's locked.", lib.MAX_TEXT))
         area = self.model["room"].get("area", self.map_area)
@@ -1456,20 +1492,20 @@ class RoomEditor(TilesTab, FormEditor):
             if fits:
                 rows.append(self._note("Attacks of this world's to mix in (ones that don't aim at the SOUL):"))
             for name in fits[:12]:
-                def draw(surface, x, y, name=name):
+                def draw(surface, x, y, its_name=name):
                     picks = thing.get("patterns") or []
 
                     def turn():
-                        new = [p for p in picks if p != name] if name in picks else (picks + [name])[:lib.MAX_PICKS]
+                        new = [p for p in picks if p != its_name] if its_name in picks else (picks + [its_name])[:lib.MAX_PICKS]
                         self._set(path + ("patterns",), new or None)
-                    self._button(surface, (x + 20, y, 300, 28), name, turn, "In or out.", active=name in picks,
+                    self._button(surface, (x + 20, y, 300, 28), its_name, turn, "In or out.", active=its_name in picks,
                                  enabled=not self.place.read_only)
                 rows.append((30, draw))
         return rows
 
     def _travel_switch(self):
         names = {"all": "Every area", "visited": "Only visited (others \"???\")"}
-        help = "Which areas travel doors name, for the whole world. Saved straight away."
+        tip = "Which areas travel doors name, for the whole world. Saved straight away."
 
         def step(_direction):
             info = self.world.info
@@ -1483,16 +1519,16 @@ class RoomEditor(TilesTab, FormEditor):
             self._flash("Saved for the whole world.", OK)
 
         def draw(surface, x, y):
-            self._label(surface, x, y, "List shows", help)
+            self._label(surface, x, y, "List shows", tip)
             self._cycle(surface, pygame.Rect(x + LABEL_W, y, PANEL.width - LABEL_W - 12, 30), self.world.info.travel, names,
-                        step, help, enabled=not self.place.read_only)
-        return (ROW, draw)
+                        step, tip, enabled=not self.place.read_only)
+        return ROW, draw
 
     def _enemy_rows(self, path, thing):
         rows = []
         mode = "battle" if "battle" in thing else "enemy"
 
-        def set_mode(direction):
+        def set_mode(_direction):
             if mode == "enemy" and self.offer.battles:
                 thing.pop("enemy", None)
                 thing["battle"] = self.offer.battles[0]
@@ -1523,8 +1559,8 @@ class RoomEditor(TilesTab, FormEditor):
     def _shop_rows(self, path, thing):
         """(16d) A shopkeeper: their look, which shop, and what they say first."""
         rows = [self._look_row(path + ("sprite",), "player", "The shopkeeper's look in the room (the shop screen "
-                                                             "shows the shop's own).")]
-        rows.append(self._toggle_row("Solid", path + ("solid",), "Whether you bump into them.", default=True))
+                                                             "shows the shop's own)."),
+                self._toggle_row("Solid", path + ("solid",), "Whether you bump into them.", default=True)]
         server_shops = (getattr(self.live, "server_shops", None) or {}) if self.live is not None else {}
         options = [((shop_id, False), f"{name}") for shop_id, name in self.offer.shops]
         options += [((shop_id, True), f"{shop['name']} (the server's)") for shop_id, shop in
@@ -1548,10 +1584,10 @@ class RoomEditor(TilesTab, FormEditor):
             self._changed()
 
         def draw(surface, x, y):
-            help = "Which shop Z opens: one of the world's (Create > Shops)" + \
-                   (", or one of the server's own." if self.live is not None else ".")
-            self._label(surface, x, y, "Shop", help)
-            self._cycle(surface, pygame.Rect(x + LABEL_W, y, PANEL.width - LABEL_W - 12, 30), value, names, step, help,
+            tip = "Which shop Z opens: one of the world's (Create > Shops)" + (
+                ", or one of the server's own." if self.live is not None else ".")
+            self._label(surface, x, y, "Shop", tip)
+            self._cycle(surface, pygame.Rect(x + LABEL_W, y, PANEL.width - LABEL_W - 12, 30), value, names, step, tip,
                         enabled=bool(options) and not self.place.read_only)
         rows.append((ROW, draw))
         if self.live is not None and self.staff and getattr(self.live, "edit_shop", None) is not None:
@@ -1591,9 +1627,11 @@ class RoomEditor(TilesTab, FormEditor):
                          "Hide it, or show it again (Delete).", active=hidden, enabled=not self.place.read_only)
         rows.append((ROW, draw_hidden))
         if "x" in change:
-            rows.append(self._buttons_row([("Put it back", lambda: (self._place(("tiled", object_id), obj.x, obj.y),
-                                                                    self._changed()),
-                                            "Back where Tiled put it.", not self.place.read_only)]))
+
+            def put_back():
+                self._place(("tiled", object_id), obj.x, obj.y)
+                self._changed()
+            rows.append(self._buttons_row([("Put it back", put_back, "Back where Tiled put it.", not self.place.read_only)]))
         if "sprite" in obj.properties:
             rows.append(self._look_row(("tiled", key, "sprite"), obj.properties["sprite"],
                                        "Another look for it (x: back to its own)."))
@@ -1668,7 +1706,7 @@ class RoomEditor(TilesTab, FormEditor):
         rows = [self._header(f"{title} says" if base[0] != "room" else title)]
         mode = "script" if "script" in holder else "pages"
 
-        def set_mode(direction):
+        def set_mode(_direction):
             target = self._get(base)
             if mode == "pages":
                 if not self.offer.scripts:
@@ -1695,7 +1733,7 @@ class RoomEditor(TilesTab, FormEditor):
             return rows
         pages = self._get(base + ("talk", "pages")) or []
         for n in range(len(pages)):
-            rows += self._page_rows(base + ("talk", "pages"), n, len(pages))
+            rows += self.page_rows(base + ("talk", "pages"), n, len(pages))
         rows.append(self._buttons_row([("Add a page", lambda: self._add_page(base), f"Another page ({lib.MAX_PAGES} at most).",
                                         len(pages) < lib.MAX_PAGES and not self.place.read_only)]))
         return rows
@@ -1710,7 +1748,7 @@ class RoomEditor(TilesTab, FormEditor):
     def _add_page(self, base):
         self._add(base + ("talk", "pages"), {"text": "* ..."}, lib.MAX_PAGES)
 
-    def _page_rows(self, pages_path, n, count):
+    def page_rows(self, pages_path, n, count):
         path = pages_path + (n,)
         page = self._get(path)
         rows = []
@@ -1718,11 +1756,11 @@ class RoomEditor(TilesTab, FormEditor):
         def head(surface, x, y):
             self._text(surface, f"Page {n + 1}", (x, y + 4), YELLOW)
             bx = PANEL.right - 150
-            for text, action, help, enabled in (("Up", lambda: self._move_page(pages_path, n, -1), "Move it up.", n > 0),
-                                                ("Down", lambda: self._move_page(pages_path, n, 1), "Move it down.", n + 1 < count),
-                                                ("x", lambda: self._remove(pages_path, n), "Remove this page.", count > 1)):
-                width = self._width(text) + 14
-                self._button(surface, (bx, y, width, 28), text, action, help,
+            for its_text, action, tip, enabled in (("Up", lambda: self.move_page(pages_path, n, -1), "Move it up.", n > 0),
+                                                   ("Down", lambda: self.move_page(pages_path, n, 1), "Move it down.", n + 1 < count),
+                                                   ("x", lambda: self._remove(pages_path, n), "Remove this page.", count > 1)):
+                width = self._width(its_text) + 14
+                self._button(surface, (bx, y, width, 28), its_text, action, tip,
                              enabled=enabled and not self.place.read_only)
                 bx += width + 4
         rows.append((ROW, head))
@@ -1743,25 +1781,25 @@ class RoomEditor(TilesTab, FormEditor):
         choices = page.get("choices") or []
         targets = [(None, "Ends")] + [(k, f"Page {k + 1}") for k in range(count)]
         for c in range(len(choices)):
-            def choice(surface, x, y, c=c):
+            def choice(surface, x, y, char=c):
                 self._text(surface, ">", (x + 4, y + 2), GREY)
-                self._text_box(surface, pygame.Rect(x + 20, y, PANEL.width - 220, 30), path + ("choices", c, "text"),
+                self._text_box(surface, pygame.Rect(x + 20, y, PANEL.width - 220, 30), path + ("choices", char, "text"),
                                "A choice the player can pick.", limit=lib.MAX_CHOICE_TEXT)
-                self._choice(surface, pygame.Rect(PANEL.right - 190, y, 150, 30), path + ("choices", c, "go"), targets,
+                self._choice(surface, pygame.Rect(PANEL.right - 190, y, 150, 30), path + ("choices", char, "go"), targets,
                              "Where picking it goes: another page, or the talk ends.")
-                self._button(surface, (PANEL.right - 36, y, 30, 30), "x", lambda: self._remove(path + ("choices",), c),
+                self._button(surface, (PANEL.right - 36, y, 30, 30), "x", lambda: self._remove(path + ("choices",), char),
                              "Remove this choice.", enabled=not self.place.read_only)
             rows.append((ROW, choice))
-        effects = page.get("effects") or []
-        for e in range(len(effects)):
-            rows.append(self._effect_row(path + ("effects",), e))
+        doing = page.get("effects") or []
+        for e in range(len(doing)):
+            rows.append(self.effect_row(path + ("effects",), e))
         add = []
         if len(choices) < lib.MAX_CHOICES:
             add.append(("Add a choice", lambda: self._add(path + ("choices",), {"text": "Yes" if not choices else "No"},
                                                           lib.MAX_CHOICES),
                         "A choice for the player (up to 4). Each can go to a page or end the talk.",
                         not self.place.read_only))
-        if len(effects) < lib.MAX_EFFECTS and self.staff:
+        if len(doing) < lib.MAX_EFFECTS and self.staff:
             add.append(("Add an effect", lambda: self._add(path + ("effects",), {"do": "set", "flag": "flag"}, lib.MAX_EFFECTS),
                         "Something that happens after the page is read, in turn: a flag, an item, money, healing, "
                         "a battle, going to a room, or (19e) a cutscene: someone walking, the camera, a fade, a "
@@ -1773,7 +1811,7 @@ class RoomEditor(TilesTab, FormEditor):
             rows.append(self._note("Then it goes on to the next page."))
         return rows
 
-    def _move_page(self, pages_path, n, step):
+    def move_page(self, pages_path, n, step):
         pages = self._get(pages_path)
         other = n + step
         if not (0 <= other < len(pages)):
@@ -1787,7 +1825,7 @@ class RoomEditor(TilesTab, FormEditor):
                     choice["go"] = n
         self._changed()
 
-    def _effect_row(self, effects_path, e):
+    def effect_row(self, effects_path, e):
         path = effects_path + (e,)
         effect = self._get(path)
         do = effect["do"]
@@ -1875,7 +1913,7 @@ class RoomEditor(TilesTab, FormEditor):
             self._button(surface, (PANEL.right - 36, y, 30, 30), "x", lambda: self._remove(effects_path, e),
                          "Remove this effect.", enabled=not self.place.read_only)
         two_lines = do == "move" or (do == "camera" and not effect.get("back") and "follow" not in effect)   # (19e)
-        return (ROW * 2 if two_lines else ROW, draw)
+        return ROW * 2 if two_lines else ROW, draw
 
     def _people(self):
         """(19e) Who a page's move, camera or effect can be for: you, then the room's characters."""
@@ -1903,7 +1941,7 @@ class RoomEditor(TilesTab, FormEditor):
             def step(direction):
                 modes = ["spot", "follow", "back"]
                 new = modes[(modes.index(mode) + direction) % len(modes)]
-                fresh = {"do": "camera"}
+                fresh: dict = {"do": "camera"}
                 if new == "spot":
                     fresh.update(x=100, y=100)
                 elif new == "follow":
@@ -1973,11 +2011,15 @@ class RoomEditor(TilesTab, FormEditor):
                                      "Light World or Dark World: walking in from the other one puts people in that outfit, if "
                                      "their look has one. (Vessels can: the vessel maker. So can any look with a form of that name.)"))
         rows.append(self._header("Battles here", "the server's rules still come first"))   # (19f.3)
-        for kind, help in (("enemies", "Enemies and random battles. Off: the room's enemies aren't there."),
-                           ("friendly", "Whether players can challenge each other in this room."),
-                           ("story", "Battles a story or a script starts here.")):
-            rows.append(self._toggle_row(BATTLE_NAMES[kind], ("room", "battles", kind), help, default=kind not in self.map_off))
+        for kind, tip in (("enemies", "Enemies and random battles. Off: the room's enemies aren't there."),
+                          ("friendly", "Whether players can challenge each other in this room."),
+                          ("story", "Battles a story or a script starts here.")):
+            rows.append(self._toggle_row(BATTLE_NAMES[kind], ("room", "battles", kind), tip, default=kind not in self.map_off))
         has_enter = "enter" in self.model["room"]
+
+        def no_enter():
+            self.model["room"].pop("enter", None)
+            self._changed()
 
         def draw_enter(surface, x, y):
             self._label(surface, x, y, "Coming in", "What happens when a player enters the room.")
@@ -1988,26 +2030,26 @@ class RoomEditor(TilesTab, FormEditor):
                          enabled=has_enter or not self.place.read_only)
             if has_enter:
                 self._button(surface, (x + LABEL_W + width + 8, y, self._width("Remove") + 18, 30), "Remove",
-                             lambda: (self.model["room"].pop("enter", None), self._changed()),
+                             no_enter,
                              "Nothing happens when you come in.", enabled=not self.place.read_only)
         rows.append((ROW, draw_enter))
         rows.append(self._header("In this room", f"{len(self.model['things'])} placed"))
         for i, thing in enumerate(self.model["things"]):
-            def draw(surface, x, y, i=i, thing=thing):
-                label = f"{lib.KIND_NAMES[thing['kind']]}: {thing.get('name') or thing['id']}"
-                self._button(surface, (x, y, PANEL.width - 16, 30), label, lambda: self._pick(("placed", i)),
-                             "Pick it.", active=self.selected == ("placed", i))
+            def draw(surface, x, y, n=i, its_thing=thing):
+                label = f"{lib.KIND_NAMES[its_thing['kind']]}: {its_thing.get('name') or its_thing['id']}"
+                self._button(surface, (x, y, PANEL.width - 16, 30), label, lambda: self._pick(("placed", n)),
+                             "Pick it.", active=self.selected == ("placed", n))
             rows.append((32, draw))
         listed = [o for o in self.tiled if o.cls.lower() in ("spawn", "warp", "trigger") or "sprite" in o.properties
                   or "text" in o.properties or "dialogue" in o.properties]
         if listed:
             rows.append(self._header("Made in Tiled"))
         for obj in listed:
-            def draw(surface, x, y, obj=obj):
-                hidden = self.model["tiled"].get(self._tkey(obj), {}).get("hidden")
-                label = f"{obj.cls or 'object'}: {obj.name or obj.id}" + (" (hidden)" if hidden else "")
-                self._button(surface, (x, y, PANEL.width - 16, 30), label, lambda: self._pick(("tiled", obj.id)),
-                             "Pick it (it's in the Tiled map).", active=self.selected == ("tiled", obj.id))
+            def draw(surface, x, y, its_obj=obj):
+                hidden = self.model["tiled"].get(self._tkey(its_obj), {}).get("hidden")
+                label = f"{its_obj.cls or 'object'}: {its_obj.name or its_obj.id}" + (" (hidden)" if hidden else "")
+                self._button(surface, (x, y, PANEL.width - 16, 30), label, lambda: self._pick(("tiled", its_obj.id)),
+                             "Pick it (it's in the Tiled map).", active=self.selected == ("tiled", its_obj.id))
             rows.append((32, draw))
         return rows
 
@@ -2021,9 +2063,9 @@ class RoomEditor(TilesTab, FormEditor):
             when = time.strftime("%d %b %H:%M", time.localtime(save["at"]))
             label = f"{when}  {save.get('by_name', '?')}: {save.get('what', '')}"
 
-            def draw(surface, x, y, save=save, label=label, when=when):
-                self._button(surface, (x, y, PANEL.width - 16, 30), fit_text(self.tiny, label, PANEL.width - 40),
-                             lambda: self._ask_restore(save, when), "Put the room back as it was after this.",
+            def draw(surface, x, y, its_save=save, its_label=label, its_when=when):
+                self._button(surface, (x, y, PANEL.width - 16, 30), fit_text(self.tiny, its_label, PANEL.width - 40),
+                             lambda: self._ask_restore(its_save, its_when), "Put the room back as it was after this.",
                              font=self.tiny, enabled=self.waiting is None)
             rows.append((32, draw))
         rows.append(self._buttons_row([("Hide the list", lambda: setattr(self, "history_saves", None), "", True)]))
@@ -2038,6 +2080,15 @@ class RoomEditor(TilesTab, FormEditor):
         changes = " The changes here that aren't saved are dropped." if self.dirty else ""
         self.ask(f"Put {self.room_id} back as it was on {when} ({save.get('by_name', '?')}: {save.get('what', '')}), "
                  f"for everyone?{changes}", [("Put it back", go), ("Cancel", None)])
+
+    def show_tiles(self):
+        """The Tiles tab, with the whole room in view."""
+        self._switch(self.TABS.index("Tiles"))
+        self._fit(whole=True)
+
+    def pick(self, sel):
+        """Pick something in the room, as a click on it does."""
+        self._pick(sel)
 
     def _pick(self, sel):
         self.selected = sel

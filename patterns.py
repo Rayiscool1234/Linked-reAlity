@@ -145,9 +145,9 @@ _HEX = re.compile(r"#[0-9a-fA-F]{6}")
 class Spawner:
     name: str = ""
     start: float = 0.3
-    every: float = None       # None: one shot
-    times: int = None         # None: until `until`
-    until: float = None       # None: 0.8 seconds before the attack ends
+    every: float | None = None       # None: one shot
+    times: int | None = None         # None: until `until`
+    until: float | None = None       # None: 0.8 seconds before the attack ends
     origin: str = "top"
     x: object = None          # a number, (low, high), or None (random)
     y: object = None
@@ -166,14 +166,14 @@ class Spawner:
     size: object = 6
     kind: str = "normal"
     color: tuple = WHITE
-    image: str = None
+    image: str | None = None
     shape: str = "ball"       # (19a)
     hp: int = 0
     makes: str = "bullet"
     platform: str = "green"
     width: float = 60.0
-    on_from: float = None
-    on_until: float = None
+    on_from: float | None = None
+    on_until: float | None = None
 
 
 @dataclass
@@ -253,7 +253,7 @@ def parse_pattern(pattern_id, data, problems, where="pattern", images=None):
         problems.append(f"{where}: {NEWER_VERSION} (it's written in format {version}; this game reads "
                         f"up to {FORMAT_VERSION})")
         return None
-    pattern = Pattern(pattern_id, data.get("name")[:MAX_NAME] if isinstance(data.get("name"), str) and data["name"].strip()
+    pattern = Pattern(pattern_id, data["name"][:MAX_NAME] if isinstance(data.get("name"), str) and data["name"].strip()
                       else pattern_id.replace("_", " ").title())
     pattern.duration = _number(data, "duration", 1, 20, 6.0, problems, where)
     if "box" in data:
@@ -500,7 +500,7 @@ def _maybe_range(raw, key, low, high, default, problems, where, also=""):
         return float(value)
     if (isinstance(value, list) and len(value) == 2 and all(_is_number(v) and low <= v <= high for v in value)
             and value[0] <= value[1]):
-        return (float(value[0]), float(value[1]))
+        return float(value[0]), float(value[1])
     problems.append(f"{where}: \"{key}\" must be {also}a number from {low} to {high}, or [low, high]")
     return default
 

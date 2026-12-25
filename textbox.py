@@ -17,6 +17,7 @@ starts; the pages after it in the same talk don't. grow = False turns that off (
 """
 import math
 import random
+from typing import Any
 
 import pygame
 
@@ -28,7 +29,6 @@ CONFIRM_KEYS = (pygame.K_z, pygame.K_RETURN, pygame.K_KP_ENTER, pygame.K_SPACE)
 SKIP_KEYS = (pygame.K_x, pygame.K_LSHIFT, pygame.K_RSHIFT)
 
 
-
 class TextBox:
     LINES = 3                 # lines of text per page, as in Deltarune
     HEIGHT = 200
@@ -38,6 +38,15 @@ class TextBox:
     FACE_AREA = 170           # width kept for a portrait
     OPEN_TIME = 0.12          # (19d) seconds to grow open from the middle
     BLIP_GAP = 0.05           # shortest time between two voice blips
+    face: Any
+    voice: Any
+    choices: list
+    on_done: Any
+    text_x: int
+    chunks: list
+    shown: int
+    last_blip: float
+    selected: int
 
     def __init__(self, font_obj, panel, screen_size=(1280, 720)):
         self.font = font_obj
@@ -155,7 +164,7 @@ class TextBox:
                 return False
             return True
         if evt.type == pygame.MOUSEMOTION and self.choosing:
-            index = self._choice_at(evt.pos)
+            index: Any = self._choice_at(evt.pos)
             if index is not None and index != self.selected:
                 self.selected = index
                 play_sound("hover")

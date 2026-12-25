@@ -11,6 +11,7 @@ it's no good and lets it go: it always comes back, and you always keep it.
 """
 import math
 import random
+from typing import Any
 
 import pygame
 
@@ -62,6 +63,24 @@ NO = (pygame.K_x, pygame.K_ESCAPE)
 
 
 class VesselSteps:
+    on_done: Any
+    on_skip: Any
+    on_back: Any
+    rng: Any
+    parts: Any
+    vessel: dict
+    time: float
+    picked: dict
+    at: int
+    index: Any
+    flash: float
+    fake: bool
+    here: float
+    to: float
+    then: Any
+    typed: float
+    heard: int
+
     def __init__(self, font, small):
         self.font, self.small = font, small
         self.visible = False
@@ -275,7 +294,7 @@ class VesselSteps:
 
     # --- Each frame, input ---
 
-    def update(self, dt, keys):
+    def update(self, dt, _keys):
         if not self.visible:
             return
         self.time += dt
@@ -323,7 +342,7 @@ class VesselSteps:
         elif evt.type == pygame.TEXTINPUT and step == "name":
             self.field.handle_event(evt)
         elif evt.type == pygame.MOUSEMOTION and step not in (None, "name") and self.said:
-            found = next((i for i, r in enumerate(self._spots()) if r.collidepoint(evt.pos)), None)
+            found: Any = next((i for i, r in enumerate(self._spots()) if r.collidepoint(evt.pos)), None)
             if found is not None and found != self.index:
                 self._move(found - self.index)
         elif evt.type == pygame.MOUSEBUTTONDOWN and evt.button == 1:
@@ -353,7 +372,7 @@ class VesselSteps:
 
     # --- Drawing ---
 
-    def _spots(self):
+    def _spots(self) -> Any:
         """Where each choice is, for the mouse."""
         if not self.choices:
             return []
@@ -362,11 +381,10 @@ class VesselSteps:
             left = 640 - (len(self.choices) * (size + gap) - gap) // 2
             return [pygame.Rect(left + i * (size + gap), PICK_Y + 10, size, size) for i in range(len(self.choices))]
         widths = [self.font.size(words)[0] + 34 for _v, words, _c in self.choices]
-        rows, row = [[]], 0
         limit = 1000 if sum(widths) + 26 * len(widths) > 1000 else 9999
         per = math.ceil(len(widths) / 2) if limit == 1000 else len(widths)
         rows = [list(range(i, min(i + per, len(widths)))) for i in range(0, len(widths), per)]
-        out = [None] * len(widths)
+        out: list = [None] * len(widths)
         for row, some in enumerate(rows):
             total = sum(widths[i] for i in some) + 26 * (len(some) - 1)
             x = 640 - total // 2
@@ -461,6 +479,7 @@ class VesselSteps:
             count += 1
 
     def _draw_choices(self, surface):
+        rect: Any
         for i, ((_value, words, colour), rect) in enumerate(zip(self.choices, self._spots())):
             on = i == self.index
             if words is None:

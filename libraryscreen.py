@@ -19,6 +19,7 @@ with "owner".
 """
 import time
 from pathlib import Path
+from typing import Any
 
 import pygame
 
@@ -54,6 +55,36 @@ def _titled(kind):
 
 class LibraryScreen(EditorParts):
     flash_area = GRID
+    author_name: str
+    set_name: Any
+    server: str
+    on_get: Any
+    on_close: Any
+    ask: Any
+    filter_text: Any
+    play: Any
+    only: Any
+    tab: str
+    search: str
+    sort: str
+    page: int
+    pages: int
+    total: int
+    items: list
+    selected: Any
+    welcome: Any
+    state: str
+    panel: Any
+    share: Any
+    busy: Any
+    typing: Any
+    asked: int
+    previews: dict
+    list_scroll: int
+    tab_scroll: float
+    tab_target: float
+    time: float
+    reason: str
 
     def __init__(self, font, small):
         self.font, self.small = font, small
@@ -186,7 +217,7 @@ class LibraryScreen(EditorParts):
 
     # --- Each frame ---
 
-    def update(self, dt, keys=None):
+    def update(self, dt, _keys=None):
         if not self.visible:
             return
         self.time += dt
@@ -362,6 +393,10 @@ class LibraryScreen(EditorParts):
         self.share.update(kind=kind, things=libitems.things(kind), pick=None, origin=None, unchanged=False)
         self.list_scroll = 0
 
+    def tell(self, text, color):
+        """Say something at the top (main.py: how bringing a thing in went)."""
+        self._flash(text, color)
+
     def pick_thing(self, index):
         share = self.share
         thing = share["things"][index]
@@ -439,6 +474,10 @@ class LibraryScreen(EditorParts):
                  "agree": (self.welcome or {}).get("rules_version"), "author_name": self.author_name}
         self.busy = "Sharing..."
         self.client.upload(offer, blob)
+
+    def drop_share(self):
+        """Cancel: nothing is shared."""
+        self.panel = self.share = None
 
     def agree(self):
         self.welcome["agreed"] = True
@@ -573,11 +612,11 @@ class LibraryScreen(EditorParts):
                    f"   You: #{you.get('code', '')} (no name yet)") + (" (owner)" if self.owner else "")
         self._text(surface, fit_text(self.small, f"on {self.server}{who}", 700), (x, 16), GREY)
         x = 1272
-        for label, action, help in (("Back", self.close, "Back (Escape)."),
-                                    ("Rules", lambda: setattr(self, "panel", "rules"), "This library's rules.")):
+        for label, action, tip in (("Back", self.close, "Back (Escape)."),
+                                   ("Rules", lambda: setattr(self, "panel", "rules"), "This library's rules.")):
             width = self._width(label) + 24
             x -= width + 6
-            self._button(surface, (x, 9, width, 32), label, action, help, enabled=label == "Back" or self.welcome is not None)
+            self._button(surface, (x, 9, width, 32), label, action, tip, enabled=label == "Back" or self.welcome is not None)
 
     def _draw_tabs(self, surface):
         """(19d fix 1) The tabs in a strip that scrolls sideways (the mouse wheel over it, or < and >)
@@ -620,9 +659,9 @@ class LibraryScreen(EditorParts):
         y = 94
         if self.tab in library.KINDS:
             box = pygame.Rect(10, y, 360, 30)
-            typing = self.typing is not None and self.typing["field"] == "search"
+            typing: Any = self.typing if self.typing is not None and self.typing["field"] == "search" else None
             pygame.draw.rect(surface, YELLOW if typing else DARK, box, width=1)
-            text = (self.typing["text"] + "_") if typing else (self.search or "Search names, tags, authors...")
+            text = (typing["text"] + "_") if typing else (self.search or "Search names, tags, authors...")
             self._text(surface, tail(self.small, text, box.width - 12) if typing else fit_text(self.small, text, box.width - 12),
                        (box.x + 6, box.y + 2), WHITE if typing or self.search else GREY)
             self.hot.append(Hot(box, lambda: self._start_typing("search"), "Type, then Enter."))
@@ -698,9 +737,9 @@ class LibraryScreen(EditorParts):
         if self.panel in ("report", "remove"):
             self.panel = None
 
-    def _small_button(self, surface, x, y, text, action, help, enabled=True, active=False):
+    def _small_button(self, surface, x, y, text, action, tip, enabled=True, active=False):
         width = self._width(text) + 24
-        self._button(surface, (x, y, width, 30), text, action, help, enabled, active)
+        self._button(surface, (x, y, width, 30), text, action, tip, enabled, active)
         return x + width + 8
 
     def _draw_details(self, surface):
@@ -763,8 +802,8 @@ class LibraryScreen(EditorParts):
         if self.tab == "reports":
             bx = self._small_button(surface, bx, y, "Remove", self.remove, "Take it out of the library, with a reason "
                                     "(its author is told).")
-            bx = self._small_button(surface, bx, y, "Put back", lambda: self.put_back(item),
-                                    "It's fine: clear the reports and list it again.")
+            self._small_button(surface, bx, y, "Put back", lambda: self.put_back(item),
+                               "It's fine: clear the reports and list it again.")
             stopped = item.get("stopped")
             self._small_button(surface, x, y + 36, "Let them upload" if stopped else "Stop this player uploading",
                                lambda: self.stop_uploading(item, not stopped),
@@ -796,9 +835,9 @@ class LibraryScreen(EditorParts):
         title = "Why are you reporting it?" if self.panel == "report" else "Why is it being removed? (its author sees this)"
         y = self._lines(surface, [title], x, y, width, WHITE)
         box = pygame.Rect(x, y, width, 30)
-        typing = self.typing is not None and self.typing["field"] == "reason"
+        typing: Any = self.typing if self.typing is not None and self.typing["field"] == "reason" else None
         pygame.draw.rect(surface, YELLOW if typing else DARK, box, width=1)
-        text = (self.typing["text"] + "_") if typing else getattr(self, "reason", "")
+        text = (typing["text"] + "_") if typing else getattr(self, "reason", "")
         self._text(surface, tail(self.tiny, text, box.width - 10), (box.x + 5, box.y + 6), WHITE, font=self.tiny)
         self.hot.append(Hot(box, lambda: self._start_typing("reason"), "Type the reason, then Enter."))
         y += 40
@@ -806,19 +845,19 @@ class LibraryScreen(EditorParts):
                                 "Send it.")
         self._small_button(surface, bx, y, "Cancel", lambda: setattr(self, "panel", None), "Don't.")
 
-    def _field(self, surface, x, y, width, label, field, help, height=30):
+    def _field(self, surface, x, y, width, label, field, tip, height=30):
         self._text(surface, label, (x, y + 4), GREY, font=self.tiny)
         box = pygame.Rect(x + 96, y, width - 96, height)
-        typing = self.typing is not None and self.typing["field"] == field
+        typing: Any = self.typing if self.typing is not None and self.typing["field"] == field else None
         pygame.draw.rect(surface, YELLOW if typing else DARK, box, width=1)
-        text = (self.typing["text"] + "_") if typing else self.share[field]
+        text = (typing["text"] + "_") if typing else self.share[field]
         if height > 30:
             lines = wrap_text(self.tiny, text, box.width - 10)[-3:]
             for i, line in enumerate(lines):
                 self._text(surface, line, (box.x + 5, box.y + 4 + i * 18), WHITE, font=self.tiny)
         else:
             self._text(surface, tail(self.tiny, text, box.width - 10), (box.x + 5, box.y + 6), WHITE, font=self.tiny)
-        self.hot.append(Hot(box, lambda: self._start_typing(field), help))
+        self.hot.append(Hot(box, lambda: self._start_typing(field), tip))
         return y + height + 6
 
     def _draw_share(self, surface):
@@ -846,7 +885,7 @@ class LibraryScreen(EditorParts):
                 surface.fill((60, 40, 90), line)
             self._text(surface, fit_text(self.tiny, things[i].label, width - 12), (line.x + 5, line.y + 3),
                        YELLOW if share["pick"] == i else WHITE, font=self.tiny)
-            self.hot.append(Hot(line, lambda i=i: self.pick_thing(i), ""))
+            self.hot.append(Hot(line, lambda n=i: self.pick_thing(n), ""))
         y = rect.bottom + 6
         if share["origin"]:
             o = share["origin"]
@@ -860,12 +899,12 @@ class LibraryScreen(EditorParts):
                         f"Optional: up to {library.MAX_DESCRIPTION} letters.", height=62)
         y = self._made_row(surface, x, y, width)   # (19f.3)
         code = (self.welcome or {}).get("you", {}).get("code", "")
-        y = self._field(surface, x, y, width, "Your name", "author",
-                        f"Shown with what you share, with your code (#{code}), so nobody can pass as you.")
+        self._field(surface, x, y, width, "Your name", "author",
+                    f"Shown with what you share, with your code (#{code}), so nobody can pass as you.")
         y = PANEL.bottom - 40
         bx = self._small_button(surface, x, y, "Update it" if share["replaces"] else "Share it", self.send_share,
                                 "Put it in the library.", enabled=share["pick"] is not None and not self.busy)
-        self._small_button(surface, bx, y, "Cancel", lambda: (setattr(self, "panel", None), setattr(self, "share", None)),
+        self._small_button(surface, bx, y, "Cancel", self.drop_share,
                            "Don't share anything.")
 
     def _made_row(self, surface, x, y, width):
@@ -898,8 +937,8 @@ class LibraryScreen(EditorParts):
         y = self._lines(surface, [f"{i + 1}. {r}" for i, r in enumerate(welcome.get("rules", library.DEFAULT_RULES))],
                         x, y, width, WHITE, font=self.tiny)
         if welcome.get("contact"):
-            y = self._lines(surface, [f"To ask for something to be taken down: {welcome['contact']}"], x, y + 4, width,
-                            GREY, font=self.tiny)
+            self._lines(surface, [f"To ask for something to be taken down: {welcome['contact']}"], x, y + 4, width,
+                        GREY, font=self.tiny)
         y = PANEL.bottom - 40
         if self.share is not None and not welcome.get("agreed"):
             bx = self._small_button(surface, x, y, "Agree and share", self.agree, "You'll be asked again if they change.")
@@ -911,7 +950,7 @@ class LibraryScreen(EditorParts):
 
 def _fit(surface, w, h):
     sw, sh = surface.get_size()
-    scale = min(w / sw, h / sh)
+    scale: Any = min(w / sw, h / sh)
     scale = max(1, int(scale)) if scale >= 1 else scale
     return pygame.transform.scale(surface, (max(1, int(sw * scale)), max(1, int(sh * scale))))
 

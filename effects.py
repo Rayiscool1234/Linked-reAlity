@@ -25,6 +25,7 @@ The battle helpers:
     afterimages(surface, image, spots)   fading copies of a picture where it just was
 """
 import math
+from typing import Any
 
 import pygame
 
@@ -71,7 +72,7 @@ def particles(kind, t, loop=False, seed=0):
     """[(i, age 0..1, r1, r2, r3)] for the particles alive t seconds in: i counts them, the r's
     are fixed random numbers of each. A burst's are born over its first moments; a loop's,
     one every so often, forever."""
-    spec = _KIND.get(kind)
+    spec: Any = _KIND.get(kind)
     if spec is None or t < 0:
         return []
     life = spec["life"]
@@ -131,10 +132,11 @@ def _sparkle(surface, x, y, age, r1, r2, r3, scale, alpha):
 def _star(arm, colour, scale):
     key = ("star", arm, colour, scale)
     if key not in _cache:
-        px = max(1, round(scale))
+        px: Any = max(1, round(scale))
         n = arm * 2 + 1
         image = pygame.Surface((n * px, n * px), pygame.SRCALPHA)
         image.fill((0, 0, 0, 0))
+        k: Any
         for k in range(n):
             image.fill(colour, (k * px, arm * px, px, px))
             image.fill(colour, (arm * px, k * px, px, px))
@@ -176,13 +178,14 @@ def _smoke(surface, x, y, age, r1, r2, r3, scale, alpha):
 def _puff(radius, colour, scale):
     key = ("puff", radius, colour, scale)
     if key not in _cache:
-        px = max(1, round(scale))
+        px: Any = max(1, round(scale))
         n = radius * 2 + 1
         image = pygame.Surface((n * px, n * px), pygame.SRCALPHA)
         image.fill((0, 0, 0, 0))
+        row: Any
         for row in range(n):   # (a blocky circle, in the game's pixels)
             dy = row - radius
-            half = int(math.sqrt(max(0, radius * radius - dy * dy)) + 0.4)
+            half: Any = int(math.sqrt(max(0, radius * radius - dy * dy)) + 0.4)
             image.fill(colour, ((radius - half) * px, row * px, (half * 2 + 1) * px, px))
         _cache[key] = image
     return _cache[key]

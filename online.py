@@ -22,6 +22,7 @@ something; take_live() hands the game what came back (answers, /place's menu, /u
 import re
 import math
 import time
+from typing import Any
 
 from assets import LOOK
 from serverrules import parse_rules
@@ -83,13 +84,13 @@ class OnlineSession:
         overworld.state.limit(self.rules.limits(overworld.world, report))
         self.live = {}        # (16c.5) room id -> the server's live layer there
         self.editing = {}     # (16c.5) room id -> the name of who's editing it
-        self.live_events = [] # (16c.5) for the game: answers, /place, /unstuck, taken, history
-        self.shop_events = [] # (16d) player shops: for the game (playershop.py; the server's is playershops.py)
+        self.live_events = []  # (16c.5) for the game: answers, /place, /unstuck, taken, history
+        self.shop_events = []  # (16d) player shops: for the game (playershop.py; the server's is playershops.py)
         self.game_events = []    # (19f.3) games at signs: for gamesplay.py (the server's is games.py)
         self.trade_events = []   # (16e) trades: for the game (tradescreen.py; the server's is trades.py)
         world = overworld.world
         world.live = self.live
-        world.shared_look = self._shared_look
+        world.shared_look = self.look_shared
         self.server_shops = {}   # (16d) the server's own shops, checked (kept the same dict: the world shares it)
         world.server_shops = self.server_shops
         self.unconfirmed = 0  # saves sent that the server hasn't answered yet
@@ -361,7 +362,7 @@ class OnlineSession:
                     self.exchange.asked.add((LOOK, fingerprint))
                     self.client.send({"t": "fetch", "kind": LOOK, "fp": fingerprint})
 
-    def _shared_look(self, fingerprint):
+    def look_shared(self, fingerprint):
         """A shared look's .json (ours, or one the server passed on), or None."""
         if self.exchange is None:
             return None
@@ -372,7 +373,7 @@ class OnlineSession:
         ow, wanted = self.overworld, "~" + fingerprint
         for room_id, layer in self.live.items():
             if any(isinstance(t, dict) and t.get("sprite") == wanted for t in layer.get("things", [])):
-                ow.world._sheets.pop(wanted, None)
+                ow.world.forget_sheet(wanted)
                 ow.world.forget(room_id)
                 if ow.room is not None and ow.room.id == room_id:
                     ow.refresh_wanted = True
@@ -422,7 +423,7 @@ class OnlineSession:
     @property
     def key(self):
         """(16d) This server, for remembering things about it: its name and world."""
-        world = self.server_info.get("world") if isinstance(self.server_info.get("world"), dict) else {}
+        world: Any = self.server_info.get("world") if isinstance(self.server_info.get("world"), dict) else {}
         return f"{self.server_info.get('name', '?')}|{world.get('id', '?')}"
 
     def _learn(self, data):

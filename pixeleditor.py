@@ -20,15 +20,15 @@ Copy, Delete, a button for each facing) and the animation playing (for tiles: th
 repeated, to see its edges). Ctrl+Z and Ctrl+Y undo and redo; Ctrl+C, Ctrl+X and Ctrl+V
 copy, cut and paste (a selection, or the whole frame), and pasting works between frames.
 """
-import time
 from dataclasses import dataclass, field
+from typing import Any
 
 import pygame
 
-import pixellib as P
+import pixellib as pixels
 from editorkit import DARK, OK, RED, EditorParts, Hot, held_ctrl, held_shift
 from paths import FONTS_DIR
-from ui import GREY, HOVER_BG, WHITE, YELLOW, clip_key, fit_text
+from ui import GREY, WHITE, YELLOW, clip_key, fit_text
 
 TOP = pygame.Rect(0, 0, 1280, 50)
 TOOLBAR = pygame.Rect(0, 51, 172, 669)
@@ -57,19 +57,19 @@ SHOWN_THUMBS = 6
 TRACE_ALPHA = 90
 UNDER_ALPHA = 130            # (19g.2) the body beneath a vessel part
 ONION_ALPHA = 80
-CLIPBOARD = [None, (0, 0)]   # what Ctrl+C copied (a Canvas) and where from: kept between frames and openings
+CLIPBOARD: Any = [None, (0, 0)]   # what Ctrl+C copied (a Canvas) and where from: kept between frames and openings
 
 # The saved pens live in your settings: main.py sets this to (get(), put(pens)).
-pens_store = None
+pens_store: Any = None
 _pens_here = []
 
 
 def saved_pens():
-    return P.clean_pens(pens_store[0]() if pens_store else _pens_here)
+    return pixels.clean_pens(pens_store[0]() if pens_store else _pens_here)
 
 
 def put_pens(pens):
-    pens = P.clean_pens(pens)
+    pens = pixels.clean_pens(pens)
     if pens_store:
         pens_store[1](pens)
     else:
@@ -78,9 +78,9 @@ def put_pens(pens):
 
 @dataclass
 class Frame:
-    canvas: object
+    canvas: Any
     ref: object = None          # the host's: a cell on the sheet, a tile number; None: new
-    original: bytes = None      # its pixels when the editor opened (None: new)
+    original: bytes | None = None      # its pixels when the editor opened (None: new)
 
     @classmethod
     def of(cls, canvas, ref=None):
@@ -101,13 +101,54 @@ class Track:
 
 class PixelEditor(EditorParts):
     flash_area = VIEW
+    title: str
+    tracks: list
+    kind: str
+    w: int
+    h: int
+    on_done: Any
+    ask: Any
+    on_cancel: Any
+    pick_png: Any
+    fps: float
+    palette: list
+    palette_changed: bool
+    can_add: bool
+    can_delete: bool
+    max_frames: int
+    note: Any
+    track: Any
+    index: int
+    tool: str
+    mirror: Any
+    onion: bool
+    under: Any
+    under_on: bool
+    worn: Any
+    grid: bool
+    trace: Any
+    trace_on: bool
+    undo_steps: list
+    redo_steps: list
+    stroke: Any
+    drag: Any
+    selection: Any
+    floating: Any
+    typing: Any
+    space: bool
+    thumb_scroll: int
+    time: float
+    version: int
+    _cache: dict
+    zoom: int
+    origin: Any
 
     def __init__(self, font, small):
         self.font, self.small = font, small
         self.tiny = pygame.font.Font(str(FONTS_DIR / "8bitoperator_jve.ttf"), 16)
         self.visible = False
         self.hot = []
-        self.colour = (0, 0, 0, 255)
+        self.colour: Any = (0, 0, 0, 255)
         self.pen_size, self.pen_shape = 1, "square"
 
     # --- Opening and closing ---
@@ -123,21 +164,21 @@ class PixelEditor(EditorParts):
         tracks = [t for t in tracks if isinstance(t, Track)]
         if not tracks:
             return "Nothing to draw."
-        first = next((f.canvas for t in tracks for f in t.frames), None)
+        first: Any = next((f.canvas for t in tracks for f in t.frames), None)
         w, h = size or ((first.w, first.h) if first is not None else (0, 0))
-        if not (1 <= w <= P.MAX_SIDE and 1 <= h <= P.MAX_SIDE):
-            return (f"Frames of {w}x{h} are too big to draw on here (up to {P.MAX_SIDE}x{P.MAX_SIDE}).")
+        if not (1 <= w <= pixels.MAX_SIDE and 1 <= h <= pixels.MAX_SIDE):
+            return f"Frames of {w}x{h} are too big to draw on here (up to {pixels.MAX_SIDE}x{pixels.MAX_SIDE})."
         self.title, self.tracks, self.kind = title, tracks, kind
         self.w, self.h = w, h
         self.on_done, self.ask, self.on_cancel, self.pick_png = on_done, ask, on_cancel, pick_png
         self.fps = max(0.5, min(30.0, float(fps or 6)))
-        self.palette = P.clean_palette(palette)
+        self.palette = pixels.clean_palette(palette)
         self.palette_changed = False
         self.can_add, self.can_delete, self.max_frames = can_add, can_delete, max_frames
         self.note = note
         self.track = next((t for t in tracks if t.name == current), tracks[0])
         if not self.track.frames and can_add:
-            self.track.frames.append(Frame(P.Canvas(w, h)))
+            self.track.frames.append(Frame(pixels.Canvas(w, h)))
         self.index = max(0, min(index, len(self.track.frames) - 1))
         self.tool = "pencil"
         self.mirror = None
@@ -169,12 +210,12 @@ class PixelEditor(EditorParts):
         self._cache = {}
 
     @property
-    def frame(self):
+    def frame(self) -> Any:
         frames = self.track.frames
         return frames[self.index] if frames and 0 <= self.index < len(frames) else None
 
     @property
-    def canvas(self):
+    def canvas(self) -> Any:
         frame = self.frame
         return frame.canvas if frame is not None else None
 
@@ -211,7 +252,7 @@ class PixelEditor(EditorParts):
     def draft(self):
         return {"w": self.w, "h": self.h, "track": self.track.name, "index": self.index, "palette": self.palette,
                 "tracks": [{"name": t.name, "label": t.label, "removed": list(t.removed),
-                            "frames": [{"ref": f.ref, "new": f.original is None, "pixels": P.pack(f.canvas)}
+                            "frames": [{"ref": f.ref, "new": f.original is None, "pixels": pixels.pack(f.canvas)}
                                        for f in t.frames]} for t in self.tracks]}
 
     @staticmethod
@@ -219,16 +260,16 @@ class PixelEditor(EditorParts):
         """[Track] from draft() (refs_ok(ref): still one of the host's), or None if it can't be used."""
         try:
             w, h = int(raw["w"]), int(raw["h"])
-            if not (1 <= w <= P.MAX_SIDE and 1 <= h <= P.MAX_SIDE):
+            if not (1 <= w <= pixels.MAX_SIDE and 1 <= h <= pixels.MAX_SIDE):
                 return None
             out = []
             for t in raw["tracks"]:
-                frames = []
+                frames: list = []
                 for f in t["frames"]:
                     ref = tuple(f["ref"]) if isinstance(f["ref"], list) else f["ref"]
                     if ref is not None and not refs_ok(ref):
                         return None
-                    canvas = P.unpack(w, h, f["pixels"])
+                    canvas = pixels.unpack(w, h, f["pixels"])
                     frames.append(Frame(canvas, ref, None if f.get("new") or ref is None else b""))
                 removed = [tuple(r) if isinstance(r, list) else r for r in t.get("removed", [])]
                 out.append(Track(str(t["name"]), str(t["label"]), frames, removed))
@@ -264,17 +305,17 @@ class PixelEditor(EditorParts):
         y = min(max(y, VIEW.top + 40 - h), VIEW.bottom - 40)
         self.origin = (x, y)
 
-    def pixel_at(self, pos, clamp=False):
+    def pixel_at(self, pos, clamp=False) -> Any:
         """The picture's pixel under a screen point, or None outside it."""
         x = int((pos[0] - self.origin[0]) // self.zoom)
         y = int((pos[1] - self.origin[1]) // self.zoom)
         if clamp:
-            return (max(0, min(self.w - 1, x)), max(0, min(self.h - 1, y)))
+            return max(0, min(self.w - 1, x)), max(0, min(self.h - 1, y))
         return (x, y) if 0 <= x < self.w and 0 <= y < self.h else None
 
     def screen_of(self, x, y):
         """The middle of a pixel on screen (for tests)."""
-        return (int(self.origin[0] + (x + 0.5) * self.zoom), int(self.origin[1] + (y + 0.5) * self.zoom))
+        return int(self.origin[0] + (x + 0.5) * self.zoom), int(self.origin[1] + (y + 0.5) * self.zoom)
 
     # --- Changing pixels, with undo ---
 
@@ -339,9 +380,9 @@ class PixelEditor(EditorParts):
     # --- The tools on the picture ---
 
     def _ink(self):
-        return P.CLEAR if self.tool == "eraser" else self.colour
+        return pixels.CLEAR if self.tool == "eraser" else self.colour
 
-    def press(self, pos, button):
+    def press(self, pos, button: Any):
         """A mouse button down on the picture area."""
         if button == 2 or (button == 1 and self.space):
             self.drag = ("pan", pos, self.origin)
@@ -369,12 +410,12 @@ class PixelEditor(EditorParts):
             return
         before = bytes(canvas.data)
         if self.tool == "fill":
-            P.flood(canvas, spot[0], spot[1], self.colour, self.mirror)
+            pixels.flood(canvas, spot[0], spot[1], self.colour, self.mirror)
             self._record(self.frame, before)
             return
         self.stroke = {"start": spot, "last": spot, "before": before, "frame": self.frame}
         if self.tool in ("pencil", "eraser"):
-            P.stamp(canvas, spot[0], spot[1], self._ink(), self.pen_size, self.pen_shape, self.mirror)
+            pixels.stamp(canvas, spot[0], spot[1], self._ink(), self.pen_size, self.pen_shape, self.mirror)
             self._changed()
 
     def motion(self, pos):
@@ -396,8 +437,8 @@ class PixelEditor(EditorParts):
         spot = self.pixel_at(pos, clamp=True)
         if self.tool in ("pencil", "eraser"):
             if spot != stroke["last"]:
-                P.draw_line(stroke["frame"].canvas, stroke["last"], spot, self._ink(), self.pen_size,
-                            self.pen_shape, self.mirror)
+                pixels.draw_line(stroke["frame"].canvas, stroke["last"], spot, self._ink(), self.pen_size,
+                                 self.pen_shape, self.mirror)
                 stroke["last"] = spot
                 self._changed()
         else:
@@ -415,26 +456,26 @@ class PixelEditor(EditorParts):
             return
         canvas = stroke["frame"].canvas
         if self.tool == "line":
-            P.draw_line(canvas, stroke["start"], stroke["last"], self.colour, self.pen_size, self.pen_shape,
-                        self.mirror)
+            pixels.draw_line(canvas, stroke["start"], stroke["last"], self.colour, self.pen_size, self.pen_shape,
+                             self.mirror)
         elif self.tool == "rect":
-            P.draw_rect(canvas, stroke["start"], stroke["last"], self.colour, self.pen_size, self.pen_shape,
-                        filled=held_shift(), mirror=self.mirror)
+            pixels.draw_rect(canvas, stroke["start"], stroke["last"], self.colour, self.pen_size, self.pen_shape,
+                             filled=held_shift(), mirror=self.mirror)
         self._record(stroke["frame"], stroke["before"])
 
     def _shown_canvas(self):
         """What's on screen: the frame, with a line or rectangle being dragged, or what's
         being moved."""
-        canvas = self.canvas
+        canvas: Any = self.canvas
         stroke = self.stroke
         if stroke is not None and self.tool in ("line", "rect"):
             canvas = canvas.copy()
             if self.tool == "line":
-                P.draw_line(canvas, stroke["start"], stroke["last"], self.colour, self.pen_size, self.pen_shape,
-                            self.mirror)
+                pixels.draw_line(canvas, stroke["start"], stroke["last"], self.colour, self.pen_size, self.pen_shape,
+                                 self.mirror)
             else:
-                P.draw_rect(canvas, stroke["start"], stroke["last"], self.colour, self.pen_size, self.pen_shape,
-                            filled=held_shift(), mirror=self.mirror)
+                pixels.draw_rect(canvas, stroke["start"], stroke["last"], self.colour, self.pen_size, self.pen_shape,
+                                 filled=held_shift(), mirror=self.mirror)
         if self.floating is not None:
             canvas = canvas.copy()
             canvas.paste(self.floating["canvas"], self.floating["x"], self.floating["y"], over=True)
@@ -461,7 +502,11 @@ class PixelEditor(EditorParts):
             self.floating["x"] = other[0] + spot[0] - start[0]
             self.floating["y"] = other[1] + spot[1] - start[1]
         else:
+            x1: Any
+            x0: Any
             x0, x1 = sorted((start[0], spot[0]))
+            y1: Any
+            y0: Any
             y0, y1 = sorted((start[1], spot[1]))
             self.selection = (x0, y0, x1 - x0 + 1, y1 - y0 + 1)
             self.drag = ("select", "box", start, spot)
@@ -473,10 +518,10 @@ class PixelEditor(EditorParts):
             self.selection = None   # (a click: nothing picked)
         self._changed()
 
-    def floating_box(self):
+    def floating_box(self) -> Any:
         if self.floating is not None:
             f = self.floating
-            return (f["x"], f["y"], f["canvas"].w, f["canvas"].h)
+            return f["x"], f["y"], f["canvas"].w, f["canvas"].h
         return self.selection
 
     def _lift(self):
@@ -566,7 +611,7 @@ class PixelEditor(EditorParts):
     # --- Colours and pens ---
 
     def _take_colour(self, colour):
-        self.colour = tuple(colour) if colour[3] else P.CLEAR
+        self.colour = tuple(colour) if colour[3] else pixels.CLEAR
         if self.tool == "picker":
             self.tool = "pencil"
 
@@ -579,11 +624,11 @@ class PixelEditor(EditorParts):
         if self.colour[3] == 0:
             self._flash("See-through is always there (the checked box).", GREY)
             return
-        text = P.to_hex(self.colour)
+        text = pixels.to_hex(self.colour)
         if text in self.palette:
             return
-        if len(self.palette) >= P.MAX_PALETTE:
-            self._flash(f"The palette is full ({P.MAX_PALETTE} colours): right-click one to take it out.", RED)
+        if len(self.palette) >= pixels.MAX_PALETTE:
+            self._flash(f"The palette is full ({pixels.MAX_PALETTE} colours): right-click one to take it out.", RED)
             return
         self.palette.append(text)
         self.palette_changed = True
@@ -595,8 +640,8 @@ class PixelEditor(EditorParts):
 
     def set_pen(self, size=None, shape=None):
         if size is not None:
-            self.pen_size = max(1, min(P.MAX_PEN, int(size)))
-        if shape in P.SHAPES:
+            self.pen_size = max(1, min(pixels.MAX_PEN, int(size)))
+        if shape in pixels.SHAPES:
             self.pen_shape = shape
 
     def save_pen(self):
@@ -605,13 +650,14 @@ class PixelEditor(EditorParts):
         if pen in pens:
             self._flash("That pen is saved already.", GREY)
             return
-        if len(pens) >= P.MAX_PENS:
-            self._flash(f"You have {P.MAX_PENS} saved pens: right-click one to take it out first.", RED)
+        if len(pens) >= pixels.MAX_PENS:
+            self._flash(f"You have {pixels.MAX_PENS} saved pens: right-click one to take it out first.", RED)
             return
         put_pens(pens + [pen])
         self._flash(f"Saved the {self.pen_shape} pen of {self.pen_size}: it's there in every look and tile.", OK)
 
-    def remove_pen(self, pen):
+    @staticmethod
+    def remove_pen(pen):
         put_pens([p for p in saved_pens() if p != pen])
 
     # --- Frames ---
@@ -626,12 +672,12 @@ class PixelEditor(EditorParts):
         self._changed()
 
     def pick_track(self, name):
-        track = next((t for t in self.tracks if t.name == name), None)
+        track: Any = next((t for t in self.tracks if t.name == name), None)
         if track is None:
             return
         self._put_down()
         if not track.frames and self.can_add:
-            frame = Frame(P.Canvas(self.w, self.h))
+            frame = Frame(pixels.Canvas(self.w, self.h))
             track.frames.append(frame)
             self.undo_steps.append(("add", track, 0, frame))
             self.redo_steps.clear()
@@ -648,7 +694,7 @@ class PixelEditor(EditorParts):
             self._flash(f"That's the most frames this can have ({self.max_frames}).", RED)
             return
         self._put_down()
-        canvas = self.canvas.copy() if copy and self.canvas is not None else P.Canvas(self.w, self.h)
+        canvas = self.canvas.copy() if copy and self.canvas is not None else pixels.Canvas(self.w, self.h)
         frame = Frame(canvas)
         index = self.index + 1 if self.track.frames else 0
         self.track.frames.insert(index, frame)
@@ -713,7 +759,7 @@ class PixelEditor(EditorParts):
 
     # --- Each frame ---
 
-    def update(self, dt, keys):
+    def update(self, dt, _keys):
         if self.visible:
             self.time += dt
             self._hover(dt)
@@ -758,7 +804,10 @@ class PixelEditor(EditorParts):
         letter = chr(key) if 32 < key < 127 else ""
         if held_ctrl():
             if key == pygame.K_z:
-                self.redo() if held_shift() else self.undo()
+                if held_shift():
+                    self.redo()
+                else:
+                    self.undo()
             elif key == pygame.K_y:
                 self.redo()
             elif key == pygame.K_c:
@@ -801,7 +850,7 @@ class PixelEditor(EditorParts):
         elif letter in TOOL_KEYS:
             self._set_tool(TOOL_KEYS[letter])
         elif letter == "m":
-            self.mirror = P.MIRRORS[(P.MIRRORS.index(self.mirror) + 1) % len(P.MIRRORS)]
+            self.mirror = pixels.MIRRORS[(pixels.MIRRORS.index(self.mirror) + 1) % len(pixels.MIRRORS)]
         elif letter == "o" and self.kind == "look":
             self.onion = not self.onion
         elif letter == "o" and self.under is not None:
@@ -835,7 +884,7 @@ class PixelEditor(EditorParts):
         if typing is None or not commit or not typing["text"]:
             return
         if typing["what"] == "hex":
-            colour = P.from_hex(typing["text"])
+            colour = pixels.from_hex(typing["text"])
             if colour is None:
                 self._flash("A colour is written like #ff8800.", RED)
             else:
@@ -858,14 +907,15 @@ class PixelEditor(EditorParts):
 
     # --- The colour bars and the pen bar ---
 
-    def _bars(self):
+    @staticmethod
+    def _bars():
         x, y = PANEL.x + 8, PANEL.y + 44
         return {name: pygame.Rect(x + 22, y + i * 20, 256, 14) for i, name in enumerate("hsv")}
 
     def _bar_set(self, name, pos):
         rect = self._bars()[name]
         value = max(0.0, min(1.0, (pos[0] - rect.x) / (rect.width - 1)))
-        h, s, v = P.to_hsv(self.colour) if self.colour[3] else (0.0, 0.0, 0.0)
+        h, s, v = pixels.to_hsv(self.colour) if self.colour[3] else (0.0, 0.0, 0.0)
         h, s, v = (getattr(self, "_hue", h), s, v)
         if name == "h":
             h = self._hue = value
@@ -873,15 +923,16 @@ class PixelEditor(EditorParts):
             s = value
         else:
             v = value
-        self.set_colour(P.from_hsv(h, s, v))
+        self.set_colour(pixels.from_hsv(h, s, v))
 
-    def _pen_bar(self):
+    @staticmethod
+    def _pen_bar():
         return pygame.Rect(PANEL.x + 8, PANEL.y + 258, 250, 14)
 
     def _pen_bar_set(self, pos):
         rect = self._pen_bar()
         value = (pos[0] - rect.x) / (rect.width - 1)
-        self.set_pen(1 + round(max(0.0, min(1.0, value)) * (P.MAX_PEN - 1)))
+        self.set_pen(1 + round(max(0.0, min(1.0, value)) * (pixels.MAX_PEN - 1)))
 
     # --- Drawing the screen ---
 
@@ -907,7 +958,8 @@ class PixelEditor(EditorParts):
         self._draw_flash(surface)
         self._draw_help(surface)
 
-    def _surface_of(self, canvas):
+    @staticmethod
+    def _surface_of(canvas):
         return pygame.image.frombytes(bytes(canvas.data), (canvas.w, canvas.h), "RGBA")
 
     def _checker(self, w, h, size):
@@ -987,7 +1039,7 @@ class PixelEditor(EditorParts):
                                                w * self.zoom + 2, h * self.zoom + 2), width=1)
         spot = self.pixel_at(pygame.mouse.get_pos())
         if spot is not None and self.tool in ("pencil", "eraser", "line", "rect") and self.drag is None:
-            cells = P.pen_offsets(self.pen_size, self.pen_shape)
+            cells = pixels.pen_offsets(self.pen_size, self.pen_shape)
             for dx, dy in cells:
                 if len(cells) > 64 and abs(dx) < self.pen_size // 2 - 1 and abs(dy) < self.pen_size // 2 - 1:
                     continue
@@ -999,7 +1051,7 @@ class PixelEditor(EditorParts):
     def _draw_top(self, surface):
         self._text(surface, fit_text(self.font, self.title, 600), (12, 10), YELLOW, font=self.font)
         x = 1272
-        for label, action, help, enabled in (
+        for label, action, tip, enabled in (
                 ("Done", self.done, "Keep the drawing (Ctrl+S or Enter). " + {
                     "look": "It's saved when you save the look.", "face": "The face is saved now.",
                     "part": "The part is saved now."}.get(
@@ -1010,17 +1062,17 @@ class PixelEditor(EditorParts):
                 ("Undo", self.undo, "Undo (Ctrl+Z).", bool(self.undo_steps) or self.floating is not None)):
             width = self._width(label) + 24
             x -= width + 6
-            self._button(surface, (x, 9, width, 32), label, action, help, enabled)
+            self._button(surface, (x, 9, width, 32), label, action, tip, enabled)
 
     def _draw_tools(self, surface):
         x, y = 4, TOP.bottom + 8
-        for tool, label, key, help in TOOLS:
-            self._button(surface, (x, y, 164, 30), f"{label} ({key})", lambda t=tool: self._set_tool(t), help,
+        for tool, label, key, tip in TOOLS:
+            self._button(surface, (x, y, 164, 30), f"{label} ({key})", lambda t=tool: self._set_tool(t), tip,
                          active=self.tool == tool)
             y += 32
         y += 10
         self._button(surface, (x, y, 164, 30), MIRROR_NAMES[self.mirror],
-                     lambda: setattr(self, "mirror", P.MIRRORS[(P.MIRRORS.index(self.mirror) + 1) % len(P.MIRRORS)]),
+                     lambda: setattr(self, "mirror", pixels.MIRRORS[(pixels.MIRRORS.index(self.mirror) + 1) % len(pixels.MIRRORS)]),
                      "Draw on both sides at once (M): left and right, top and bottom, or both.",
                      active=self.mirror is not None, font=self.tiny)
         y += 32
@@ -1081,16 +1133,16 @@ class PixelEditor(EditorParts):
         x, y = PANEL.x + 8, PANEL.y
         self._text(surface, "Colour", (x, y), WHITE)
         self._swatch(surface, (x + 88, y - 2, 38, 30), self.colour, True)
-        typing = self.typing is not None and self.typing["what"] == "hex"
-        text = (self.typing["text"] + "_") if typing else ("see-through" if self.colour[3] == 0 else P.to_hex(self.colour))
+        typing: Any = self.typing if self.typing is not None and self.typing["what"] == "hex" else None
+        text = (typing["text"] + "_") if typing else ("see-through" if self.colour[3] == 0 else pixels.to_hex(self.colour))
         rect = pygame.Rect(x + 132, y - 2, 96, 30)
         pygame.draw.rect(surface, YELLOW if typing else DARK, rect, width=1)
         self._text(surface, text, (rect.x + 6, rect.y + 6), YELLOW if typing else WHITE, font=self.tiny)
         self.hot.append(Hot(rect, lambda: self._start_typing("hex"), "Type a colour, like #ff8800 (Enter)."))
-        self._button(surface, (x + 234, y - 2, 124, 30), "See-through", lambda: self.set_colour(P.CLEAR),
+        self._button(surface, (x + 234, y - 2, 124, 30), "See-through", lambda: self.set_colour(pixels.CLEAR),
                      "Draw see-through (like the eraser).", active=self.colour[3] == 0, font=self.tiny)
         bars = self._bars()
-        h, s, v = P.to_hsv(self.colour) if self.colour[3] else (getattr(self, "_hue", 0.0), 0.0, 0.0)
+        h, s, v = pixels.to_hsv(self.colour) if self.colour[3] else (getattr(self, "_hue", 0.0), 0.0, 0.0)
         if self.colour[3] and s > 0:
             self._hue = h
         h = getattr(self, "_hue", h)
@@ -1111,7 +1163,7 @@ class PixelEditor(EditorParts):
                      "to take it out.", font=self.tiny)
         y += 24
         for i, text in enumerate(self.palette):
-            colour = P.from_hex(text)
+            colour = pixels.from_hex(text)
             rect = pygame.Rect(x + (i % SWATCH_ROW) * (SWATCH + 3), y + (i // SWATCH_ROW) * (SWATCH + 3), SWATCH, SWATCH)
             self._swatch(surface, rect, colour, colour == self.colour)
             self.hot.append(Hot(rect, lambda c=colour: self.set_colour(c), f"{text} (right-click: take it out)",
@@ -1121,7 +1173,7 @@ class PixelEditor(EditorParts):
         self.drag = ("bar", name)
         self._bar_set(name, pygame.mouse.get_pos())
 
-    def _bar_image(self, name, h, s, v):
+    def _bar_image(self, name: Any, h, s, v):
         key = ("bar", name, round(h, 3) if name != "h" else 0, round(s, 3) if name == "v" else 0,
                round(v, 3) if name == "s" else 0)
         found = self._cache.get(key)
@@ -1129,7 +1181,7 @@ class PixelEditor(EditorParts):
             raw = bytearray()
             for i in range(256):
                 t = i / 255
-                colour = P.from_hsv(t, 1, 1) if name == "h" else P.from_hsv(h, t, v) if name == "s" else P.from_hsv(h, s, t)
+                colour = pixels.from_hsv(t, 1, 1) if name == "h" else pixels.from_hsv(h, t, v) if name == "s" else pixels.from_hsv(h, s, t)
                 raw += bytes(colour)
             found = pygame.transform.scale(pygame.image.frombytes(bytes(raw), (256, 1), "RGBA"), (256, 16))
             self._cache = {k: v2 for k, v2 in self._cache.items() if not (k[0] == "bar" and k[1] == name)}
@@ -1142,21 +1194,21 @@ class PixelEditor(EditorParts):
         bx = x + 50
         self._button(surface, (bx, y - 8, 26, 26), "-", lambda: self.set_pen(self.pen_size - 1),
                      "A smaller pen ([, or Ctrl+wheel).", self.pen_size > 1, font=self.tiny)
-        typing = self.typing is not None and self.typing["what"] == "pen"
+        typing: Any = self.typing if self.typing is not None and self.typing["what"] == "pen" else None
         rect = pygame.Rect(bx + 30, y - 8, 40, 26)
         pygame.draw.rect(surface, YELLOW if typing else DARK, rect, width=1)
-        self._text(surface, (self.typing["text"] + "_") if typing else str(self.pen_size), (rect.centerx, rect.y + 4),
+        self._text(surface, (typing["text"] + "_") if typing else str(self.pen_size), (rect.centerx, rect.y + 4),
                    YELLOW if typing else WHITE, font=self.tiny, center=True)
-        self.hot.append(Hot(rect, lambda: self._start_typing("pen"), f"Type a size from 1 to {P.MAX_PEN} (Enter)."))
+        self.hot.append(Hot(rect, lambda: self._start_typing("pen"), f"Type a size from 1 to {pixels.MAX_PEN} (Enter)."))
         self._button(surface, (bx + 74, y - 8, 26, 26), "+", lambda: self.set_pen(self.pen_size + 1),
-                     "A bigger pen (], or Ctrl+wheel).", self.pen_size < P.MAX_PEN, font=self.tiny)
-        for i, shape in enumerate(P.SHAPES):
+                     "A bigger pen (], or Ctrl+wheel).", self.pen_size < pixels.MAX_PEN, font=self.tiny)
+        for i, shape in enumerate(pixels.SHAPES):
             self._button(surface, (bx + 110 + i * 80, y - 8, 76, 26), shape.title(), lambda s=shape: self.set_pen(shape=s),
                          "A square pen (sharp corners) or a round one.", active=self.pen_shape == shape,
                          font=self.tiny)
         bar = self._pen_bar()
         pygame.draw.rect(surface, DARK, bar, width=1)
-        mx = bar.x + round((self.pen_size - 1) / (P.MAX_PEN - 1) * (bar.width - 1))
+        mx = bar.x + round((self.pen_size - 1) / (pixels.MAX_PEN - 1) * (bar.width - 1))
         surface.fill(GREY, (bar.x + 1, bar.y + 1, mx - bar.x, bar.height - 2))
         self.hot.append(Hot(bar.inflate(0, 8), self._press_pen_bar, "Drag for the pen's size."))
         self._button(surface, (bar.right + 8, bar.y - 6, 96, 26), "Save pen", self.save_pen,
@@ -1213,7 +1265,7 @@ class PixelEditor(EditorParts):
             image = pygame.transform.scale(self._surface_of(canvas), size)
             surface.blit(image, (rect.centerx - size[0] // 2, rect.centery - size[1] // 2))
             pygame.draw.rect(surface, YELLOW if i == self.index else DARK, rect, width=2 if i == self.index else 1)
-            self.hot.append(Hot(rect, lambda i=i: self.pick_frame(i), f"{'Tile' if self.kind == 'tile' else 'Frame'} "
+            self.hot.append(Hot(rect, lambda n=i: self.pick_frame(n), f"{'Tile' if self.kind == 'tile' else 'Frame'} "
                                 f"{frames[i].ref if self.kind == 'tile' and frames[i].ref is not None else i + 1}"
                                 " (Left and Right arrows)"))
         if self.thumb_scroll + SHOWN_THUMBS < len(frames):
@@ -1228,9 +1280,9 @@ class PixelEditor(EditorParts):
         self._small(surface, bx, y, "Delete", self.delete_frame,
                     f"Take this frame out of the animation (its pixels stay on the sheet).", self.can_delete)
 
-    def _small(self, surface, x, y, text, action, help, enabled=True):
+    def _small(self, surface, x, y, text, action, tip, enabled=True):
         width = self._width(text, self.tiny) + 20
-        self._button(surface, (x, y, width, 26), text, action, help, enabled, font=self.tiny)
+        self._button(surface, (x, y, width, 26), text, action, tip, enabled, font=self.tiny)
         return x + width + 6
 
     def _draw_preview(self, surface):
@@ -1240,7 +1292,7 @@ class PixelEditor(EditorParts):
         frames = self.track.frames
         if frames:
             if self.kind == "tile":
-                canvas = self._shown_canvas()
+                canvas: Any = self._shown_canvas()
                 tile = self._surface_of(canvas)
                 scale = max(1, min(PREVIEW // (canvas.w * 3), PREVIEW // (canvas.h * 3)))
                 tile = pygame.transform.scale(tile, (canvas.w * scale, canvas.h * scale))

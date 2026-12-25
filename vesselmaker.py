@@ -16,9 +16,9 @@ sets with a body of their own too. partseditor.py is the same screen for making 
 """
 import colorsys
 import copy
-import json
 import re
 import time
+from typing import Any
 
 import pygame
 
@@ -28,7 +28,7 @@ import vesselset
 from editorkit import DARK, OK, RED, History, Hot, held_ctrl, held_shift
 from formeditor import FormEditor
 from paths import FONTS_DIR
-from ui import GREY, WHITE, YELLOW, fit_text, play_sound
+from ui import GREY, WHITE, YELLOW, fit_text
 from vesselset import SetError
 
 TOP = pygame.Rect(0, 0, 1280, 50)
@@ -67,6 +67,26 @@ class VesselMaker(FormEditor):
     TABS, TAB_HELP, PANEL = TABS, TAB_HELP, PANEL
     NOUN = "vessel"
     ROW = 34
+    ask: Any
+    on_exit: Any
+    on_save: Any
+    save_word: str
+    where: str
+    parts: Any
+    others: list
+    history: Any
+    unsaved: bool
+    look: Any
+    scroll: dict
+    outfit: int
+    turn: int
+    pose: str
+    slot: dict
+    drag: Any
+    bars: Any
+    bar_rects: list
+    time: float
+    last_draft: float
 
     def __init__(self, font, small):
         self.font, self.small = font, small
@@ -246,7 +266,7 @@ class VesselMaker(FormEditor):
                 words = {n: ORDINAL[str(i + 1)] for i, n in enumerate(part.colours)}
         return [(n, words.get(n, n)) for n in names]
 
-    def _slot(self):
+    def _slot(self) -> Any:
         names = [n for n, _w in self._slots()]
         picked = self.slot.get(self.tab)
         return picked if picked in names else names[0] if names else None
@@ -269,7 +289,7 @@ class VesselMaker(FormEditor):
 
     def _drag_to(self, pos):
         bar = self.bar_rects[self.drag]
-        bars = list(self.bars)
+        bars: list = list(self.bars)
         bars[self.drag] = min(1.0, max(0.0, (pos[0] - bar.x) / bar.width))
         self.bars = tuple(bars)
         vessels.set_colour(self.wearing, self._slot(), self._hex(self.bars))
@@ -288,7 +308,7 @@ class VesselMaker(FormEditor):
             return
         super()._stop_typing(commit)
 
-    def _get(self, path, default=None):
+    def _get(self, path, default=None) -> Any:
         return self._colour() if path == ("hex",) else super()._get(path, default)
 
     # --- Each frame, input ---
@@ -296,8 +316,8 @@ class VesselMaker(FormEditor):
     def update(self, dt, keys):
         if not self.visible:
             return
-        self.time += dt
         now = time.time()
+        self.time = self.time + dt
         if self.dirty and now - self.last_draft >= DRAFT_EVERY:
             self.last_draft = now
             vessels.save_draft(self.vessel, self.model["name"], self.look)
@@ -345,7 +365,7 @@ class VesselMaker(FormEditor):
 
     # --- Pictures of it ---
 
-    def _picture(self, pose, facing, zoom, outfit=None, crop=None, key=None, race=None, tick=None):
+    def _picture(self, pose, facing: Any, zoom, outfit=None, crop=None, key=None, race=None, tick=None):
         """The vessel (or as it would be: outfit, race, with a key) in a pose, this big."""
         look = "left" if facing == "right" else facing
         row = self.parts.row(pose, look)
@@ -374,7 +394,7 @@ class VesselMaker(FormEditor):
         rows = []
         for start in range(0, len(choices), COLS):
             def draw(surface, x, y, some=choices[start:start + COLS]):
-                for i, (_key, name, picture, picked, click, help) in enumerate(some):
+                for i, (_key, name, picture, picked, click, tip) in enumerate(some):
                     rect = pygame.Rect(x + i * (TILE[0] + 4), y, *TILE)
                     hovered = rect.collidepoint(pygame.mouse.get_pos())
                     surface.fill(FLOOR if picked or hovered else (18, 18, 22), rect)
@@ -384,18 +404,18 @@ class VesselMaker(FormEditor):
                         surface.blit(image, image.get_rect(midbottom=(rect.centerx, rect.bottom - 24)))
                     self._text(surface, fit_text(self.small, name, rect.width - 6), (rect.centerx, rect.bottom - 26),
                                YELLOW if picked else WHITE, center=True)
-                    self.hot.append(Hot(rect, click, help))
+                    self.hot.append(Hot(rect, click, tip))
             rows.append((TILE[1] + 4, draw))
         return rows
 
     def _rows_race(self):
         choices = []
         for race in self.parts.races:
-            def picture(race=race):
+            def picture(its_race=race):
                 trial = {"race": self.vessel["race"], "outfits": [copy.deepcopy(self.wearing)]}
-                vessels.set_race(trial, race["id"], self.parts)
+                vessels.set_race(trial, its_race["id"], self.parts)
                 box, zoom = (HEAD, 3) if self.parts.pack is None else (BODY, 2)       # (19g.2: a body of its own is all shown)
-                return self._picture("idle", "down", zoom, trial["outfits"][0], box, ("race", race["id"]), race["id"])
+                return self._picture("idle", "down", zoom, trial["outfits"][0], box, ("race", its_race["id"]), its_race["id"])
             choices.append((race["id"], race["name"], picture, race["id"] == self.vessel["race"],
                             lambda r=race["id"]: self.set_race(r),
                             f"{race['name']}: {'human' if race.get('kind') == 'human' else 'a monster'}. "
@@ -426,20 +446,20 @@ class VesselMaker(FormEditor):
             return [self._note(str(err), RED)]
         choices = []
         for race in parts.races:
-            def picture(race=race):
-                spot = ("body", set_id, race["id"])
+            def picture(its_race=race):
+                spot = ("body", set_id, its_race["id"])
                 if spot not in self.bodies:
-                    trial = {"set": set_id, "race": race["id"], "outfits": [{"colors": {}}]}
-                    vessels.set_body(trial, set_id, race["id"])
+                    trial = {"set": set_id, "race": its_race["id"], "outfits": [{"colors": {}}]}
+                    vessels.set_body(trial, set_id, its_race["id"])
                     box, zoom = (HEAD, 3) if parts.pack is None else (BODY, 2)
-                    image = parts.frame(race["id"], trial["outfits"][0], parts.row("idle")).subsurface(box)
+                    image = parts.frame(its_race["id"], trial["outfits"][0], parts.row("idle")).subsurface(box)
                     self.bodies[spot] = pygame.transform.scale(image, (box.width * zoom, box.height * zoom))
                 return self.bodies[spot]
             choices.append((race["id"], race["name"], picture, False, lambda r=race["id"]: self.set_body(set_id, r),
                             f"{race['name']}, with a body, hair and clothes of its own." + _from(parts.pack)))
         return [self._header("The game's own" if set_id == "starter" else parts.name)] + self._tiles(choices)
 
-    def _rows_part(self, category):
+    def _rows_part(self, category: Any):
         choices = []
         if category in ("hair", "tail"):
             choices.append((None, "None", None, self.wearing[category] is None, lambda: self.wear(category, None),
@@ -448,15 +468,15 @@ class VesselMaker(FormEditor):
             extra = category == "extra"
             picked = part.id in self.wearing["extras"] if extra else self.wearing[category] == part.id
 
-            def picture(part=part):
+            def picture(its_part=part):
                 trial = copy.deepcopy(self.wearing)
                 if extra:
-                    trial["extras"] = [part.id]
+                    trial["extras"] = [its_part.id]
                 else:
-                    trial[category] = part.id
-                head = category == "hair" or category == "extra" and part.layer not in ("chest", "back")
+                    trial[category] = its_part.id
+                head = category == "hair" or category == "extra" and its_part.layer not in ("chest", "back")
                 facing = "left" if category == "tail" else "down"
-                return self._picture("idle", facing, 3 if head else 2, trial, HEAD if head else BODY, (category, part.id))
+                return self._picture("idle", facing, 3 if head else 2, trial, HEAD if head else BODY, (category, its_part.id))
             choices.append((part.id, part.name, picture, picked, lambda p=part.id: self.wear(category, p),
                             f"{part.name}." + (" Click again to take it off." if extra and picked else "") + _from(part.pack)))
         return self._tiles(choices) + self._rows_colours()
@@ -487,9 +507,9 @@ class VesselMaker(FormEditor):
         if made and self.TABS[self.tab] != "Race" and any(self.wearing["colors"].get(n) != c for n, c in made.items()):   # (19g.2)
             rows.append(self._buttons_row([("As it was drawn", lambda: self.as_made(made), "The colours its maker gave it.", True)]))
         for start in range(0, len(slots), 2):
-            def chips(surface, x, y, some=slots[start:start + 2]):
-                for i, (name, words) in enumerate(some):
-                    rect = pygame.Rect(x + i * 244, y + 1, 238, 28)
+            def chips(surface, x, y, first=start):
+                for nth, (name, words) in enumerate(slots[first:first + 2]):
+                    rect = pygame.Rect(x + nth * 244, y + 1, 238, 28)
                     on = name == picked
                     pygame.draw.rect(surface, YELLOW if on else WHITE if rect.collidepoint(pygame.mouse.get_pos()) else DARK,
                                      rect, width=2 if on else 1)
@@ -501,8 +521,8 @@ class VesselMaker(FormEditor):
         palette = vessels.HAIR_PALETTE if picked == "hair" else vessels.PALETTE
 
         def swatches(surface, x, y):
-            for i, colour in enumerate(palette):
-                rect = pygame.Rect(x + i * 27, y + 4, 24, 24)
+            for n, colour in enumerate(palette):
+                rect = pygame.Rect(x + n * 27, y + 4, 24, 24)
                 surface.fill(vesselset.rgb(colour), rect)
                 on = colour == self._colour()
                 if on or rect.collidepoint(pygame.mouse.get_pos()):
@@ -510,19 +530,19 @@ class VesselMaker(FormEditor):
                 self.hot.append(Hot(rect, lambda c=colour: self.set_colour(c), "This colour."))
         rows.append((36, swatches))
         for i, word in enumerate(("Hue", "Colour", "Light")):
-            def bar_row(surface, x, y, i=i, word=word):
-                self._text(surface, word, (x, y), GREY)
+            def bar_row(surface, x, y, n=i, its_word=word):
+                self._text(surface, its_word, (x, y), GREY)
                 bar = pygame.Rect(x + 78, y + 8, 300, 14)
-                if len(self.bar_rects) == i:
+                if len(self.bar_rects) == n:
                     self.bar_rects.append(bar)
                 for px in range(0, bar.width, 4):                 # (what each spot would give)
-                    values = list(self.bars)
-                    values[i] = px / bar.width
+                    values: list = list(self.bars)
+                    values[n] = px / bar.width
                     surface.fill(vesselset.rgb(self._hex(values)), (bar.x + px, bar.y, 4, bar.height))
-                at = bar.x + round(self.bars[i] * bar.width)
+                at = bar.x + round(self.bars[n] * bar.width)
                 surface.fill(WHITE, (at - 2, bar.y - 4, 4, bar.height + 8))
                 self.hot.append(Hot(bar.inflate(0, 14), None, "Drag to mix any colour."))
-                if i == 0:
+                if n == 0:
                     self._text_box(surface, pygame.Rect(bar.right + 14, y, 96, 30), ("hex",), "The colour as a code.", limit=7, kind="hex")
             rows.append((30, bar_row))
         return rows
@@ -552,9 +572,9 @@ class VesselMaker(FormEditor):
                    ("Random", self.randomize, True, "Somebody new, by chance. (Ctrl+Z takes you back.)"),
                    (self.save_word, self.save, True, "Keep it (Ctrl+S)."),
                    ("Back", self.leave, True, "Back (Escape).")]
-        for text, action, enabled, help in reversed(buttons):
+        for text, action, enabled, tip in reversed(buttons):
             width = self._width(text) + 16
-            self._button(surface, (right - width, y - 3, width, 36), text, action, help, enabled=enabled)
+            self._button(surface, (right - width, y - 3, width, 36), text, action, tip, enabled=enabled)
             right -= width + 2
         self._text_box(surface, pygame.Rect(8, y - 1, 300, 32), ("name",), "Its name. The look goes by it.", limit=vessels.MAX_NAME)
         where = self.where + (" (changed)" if self.dirty and self.saved is not None else "")

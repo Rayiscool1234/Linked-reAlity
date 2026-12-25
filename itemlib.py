@@ -22,6 +22,7 @@ import json
 import re
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 import worldfiles as wf
 from items import MAX_BONUS, MAX_DESCRIPTION, MAX_HEAL, MAX_ITEMS, MAX_NAME, MAX_WORTH, TYPES, read_item
@@ -32,7 +33,7 @@ DRAFTS = wf.Drafts("items", "item")
 TYPE_NAMES = {"item": "Item", "consumable": "Consumable", "weapon": "Weapon", "armor": "Armor", "key": "Key item"}
 KEYS = ("name", "type", "description", "use", "at", "df", "heal", "worth")   # what's saved, in this order
 NEW_ITEM = {"name": "New item", "type": "consumable", "description": "* A new item.", "heal": 10, "worth": 10}
-_ID = wf._ID
+_ID = wf.ID_SHAPE
 
 
 @dataclass
@@ -41,7 +42,7 @@ class Entry:
     id: str
     name: str
     path: Path                 # the world's items.json
-    data: dict = None          # its JSON
+    data: dict | None = None          # its JSON
     problem: str = ""
     usable: bool = True
     type: str = "item"
@@ -89,7 +90,7 @@ def list_items(place):
         data = read_all(place)
     except ValueError as err:
         return [Entry("items", "items.json", items_path(place), None, str(err), False)]
-    entries = []
+    entries: list = []
     for item_id, raw in list(data.items())[:MAX_ITEMS]:
         item, problems = read_item(item_id, raw)
         if item is None:
@@ -161,7 +162,7 @@ def clean(data):
     out; anything else that was in it (from another tool) is kept after them."""
     data = data if isinstance(data, dict) else {}
     kind = data.get("type") if data.get("type") in TYPES else "item"
-    out = {"name": " ".join(str(data.get("name") or "Item").split())[:MAX_NAME] or "Item"}
+    out: dict = {"name": " ".join(str(data.get("name") or "Item").split())[:MAX_NAME] or "Item"}
     if kind != "item":
         out["type"] = kind
     description = data.get("description")
@@ -182,14 +183,14 @@ def clean(data):
     return out
 
 
-def _write(place, data):
+def write_items(place, data):
     if place.read_only:
         raise OSError("built-in worlds are read-only")
     place.world_root.mkdir(parents=True, exist_ok=True)
     wf.write_json(items_path(place), data)
 
 
-def save_item(place, item_id, data, old_id=None):
+def save_item(place, item_id, data, **_old):
     """Replace (or add, at the end) one item in items.json, keeping the rest as it was.
     Returns the path; raises OSError (and ValueError when items.json is broken)."""
     try:
@@ -197,7 +198,7 @@ def save_item(place, item_id, data, old_id=None):
     except ValueError as err:
         raise OSError(str(err)) from None
     items[item_id] = clean(data)
-    _write(place, items)
+    write_items(place, items)
     drop_draft(place, item_id)
     return items_path(place)
 
@@ -206,7 +207,7 @@ def writable_places():
     return [p for p in places() if not p.read_only]
 
 
-def duplicate(place, entry, target=None):
+def duplicate(place, entry, target: Any = None):
     """A copy of an item with a free name, in the same world, or (from a built-in world)
     in `target`, one of yours. Returns (place, new id, note). Raises ValueError when there's
     nowhere to put it."""
@@ -219,6 +220,7 @@ def duplicate(place, entry, target=None):
         name = entry.name if not check_name(entry.name, target)[1] else free_name(f"{entry.name} copy", target)
         if entry.data and entry.data.get("use"):
             note = f" Its use script, {entry.data['use']}, isn't copied: {target.name} needs one of that name."
+        place_to: Any
         place_to, note = target, f"Copied into {target.name}." + note
     else:
         place_to, name = place, free_name(f"{entry.name} copy", place)
@@ -250,7 +252,7 @@ def delete(place, entry):
         raise OSError(str(err)) from None
     if entry.id in items:
         del items[entry.id]
-        _write(place, items)
+        write_items(place, items)
     drop_draft(place, entry.id)
 
 
@@ -259,11 +261,12 @@ def delete(place, entry):
 def users(place, item_id):
     """In words: the shops, placed things, enemies, scripts and stats.json that use an item."""
     root = place.world_root
-    out = []
+    out: list = []
     import shoplib   # (16d: shops sell and buy items)
     out += shoplib.item_users(root, item_id)
     import placelib
     out += placelib.placed_users(root, "item", item_id)
+    path: Path
     for path in sorted((root / "enemies").glob("*.json")):
         data = wf.read_json(path)
         if not isinstance(data, dict):
@@ -309,6 +312,7 @@ def _script_uses(value, item_id, mention, depth=0):
 def choices(place):
     """The world's script names (for "use"), sorted."""
     from dialogue import DialogueBook
+    # noinspection PyBroadException
     try:
         book = DialogueBook(place.world_root)
     except Exception:   # (a broken script file shouldn't stop the editor)

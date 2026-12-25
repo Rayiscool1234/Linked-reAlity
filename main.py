@@ -7,6 +7,7 @@ from types import SimpleNamespace
 import copy
 import time
 from pathlib import Path
+from typing import Any
 
 import crashlog   # (first: an error that ends the game is also written to UserData/crash.log)
 crashlog.install()
@@ -76,7 +77,7 @@ from rulesmenu import RulesScreen
 from paths import ASSETS_DIR, BUILTIN_WORLDS_DIR, FONTS_DIR, USER_DIR, USER_SPRITES_DIR, USER_VOICES_DIR, WORLDS_DIR
 from playersmenu import PlayersScreen
 from portraits import load_portraits
-from sharing import LIMITS as SHARE_LIMITS, ContentStore, Exchange, look_size, pack, size_text
+from sharing import LIMITS as SHARE_LIMITS, ContentStore, Exchange, look_size
 from saves import (Progress, SaveError, load_progress, play_time_text, progress_from_dict, read_json, time_ago,
                    write_progress)
 from server import Server
@@ -144,7 +145,7 @@ DEFAULT_DEV_WORLD = "sandbox"
 # thick its border is in pixels (edge to where the plain fill starts; that image's
 # border is 16-19 px). Set PANEL_SCALE to 2 or 3 for small art, or PANEL_SLICE to
 # None for a plain white-on-black border drawn in code.
-PANEL_SLICE = 20
+PANEL_SLICE: int = 20
 PANEL_SCALE = 1
 
 # --- Setup ---
@@ -184,9 +185,9 @@ else:
 
 toast = Toast(font)
 textbox = TextBox(font, panel, WINDOW_SIZE)  # dialogue; uses the same border as the menus
-words = WordFilter()   # Settings > Chat > Word filter (wordfilter.py)
+word_filter = WordFilter()   # Settings > Chat > Word filter (wordfilter.py)
 chat = Chat(font, small_font, panel, audio, settings, report=toast.show, textbox=textbox,
-            words=words, on_pose=lambda name: play_pose(name),
+            words=word_filter, on_pose=lambda name: play_pose(name),
             on_form=lambda name: form_command(name))  # chatui.py
 battle_screen = CoopBattleScreen(font, small_font, panel, audio, WINDOW_SIZE)   # battlescreen.py, coop.py
 duel_screen = DuelScreen(font, small_font, panel, audio, WINDOW_SIZE)   # battles between players: duel.py
@@ -197,118 +198,124 @@ dim.set_alpha(140)   # (19d fix 1: DIM_ALPHA; draw_menus fades it with the menus
 
 class Game:
     """What the game is doing right now. Callbacks change it without needing `global`."""
-    state = "menu"      # "menu" (title screen) or "overworld"; later "lobby", "battle"...
-    overworld = None    # the Overworld while in a world
+    state: Any = "menu"      # "menu" (title screen) or "overworld"; later "lobby", "battle"...
+    overworld: Any = None    # the Overworld while in a world
     time = 0.0          # seconds since launch
     dev_clicks = 0
     last_dev_click = -99.0
     world_entries = []  # what the Worlds menu lists, in order
     problem_cache = {}  # (folder, content hash) -> World.check() result
-    confirm_yes = None  # what the confirm dialog's Yes / No buttons do
-    confirm_no = None
-    confirm_third = None  # ...and its third button, when it has one (16b.5: Refuse)
-    confirm_back = None  # the menu the question returns to
+    confirm_yes: Any = None  # what the confirm dialog's Yes / No buttons do
+    confirm_no: Any = None
+    confirm_third: Any = None  # ...and its third button, when it has one (16b.5: Refuse)
+    confirm_back: Any = None  # the menu the question returns to
     menu_from_pause = False     # the character menu was opened from the pause menu
     settings_from_menu = False  # Settings was opened from the character menu's CONFIG
-    pending_world = None        # the world waiting for a character to be picked
+    pending_world: Any = None   # the world waiting for a character to be picked
     picker_from_worlds = False  # the picker was opened from the Worlds menu (Back returns)
     characters = []             # what the character picker lists, in order
-    editing = None              # the character being edited (None = making a new one)
-    character = None            # who's playing right now
-    soul_here = None            # (19a) the SOUL colour a server keeps for you (its rules lock it), or None
-    built_here = None           # (19f.2) ...and the ability built for it
-    kind_here = None            # (19f.1) (kind, elements) a server keeps for you (likewise), or None
+    editing: Any = None              # the character being edited (None = making a new one)
+    character: Any = None       # who's playing right now
+    soul_here: Any = None       # (19a) the SOUL colour a server keeps for you (its rules lock it), or None
+    built_here: Any = None      # (19f.2) ...and the ability built for it
+    kind_here: Any = None            # (19f.1) (kind, elements) a server keeps for you (likewise), or None
     edit_soul = "red"           # (19a) the SOUL colour, while editing a character
-    edit_built = None           # (19f.2) the ability built for it, likewise (None: the starter)
-    page_built = None           # ...and while its SOUL page is open
+    edit_built: Any = None      # (19f.2) the ability built for it, likewise (None: the starter)
+    page_built: Any = None      # ...and while its SOUL page is open
     play_time = 0.0             # seconds this character has spent in this world
     look_problems = set()       # look and voice problems already printed to the console
-    pick_checker = None         # the rules of the world the picker is for (assets.Checker)
+    pick_checker: Any = None    # the rules of the world the picker is for (assets.Checker)
     pending_world_name = ""
     edit_look = "player"        # the look and voice chosen in the editor
     edit_voice = "default"
     voices = []                 # what the voice list shows, in order
-    sample = None               # a voice sample playing: [path, blips left, seconds to next]
-    identity = None             # who you are online (identity.py), loaded when first needed
-    server = None               # the server.Server you're hosting, if any
-    online = None               # the picker is for a server: {host, port, info, hosting}
-    asking = None               # a NetClient asking a server about itself (Join screen)
-    asking_address = None
-    joining = None              # a NetClient joining a server (from the picker)
-    download = None             # 17a: a downloads.WorldDownload of a server's world
-    download_then = None        # 17a: what to do once it's done (go on joining)
-    joining_character = None
-    session = None              # online.OnlineSession while in a world on a server
-    finder = None               # netclient.LanFinder while the Join screen is open
+    sample: Any = None               # a voice sample playing: [path, blips left, seconds to next]
+    identity: Any = None        # who you are online (identity.py), loaded when first needed
+    server: Any = None          # the server.Server you're hosting, if any
+    online: Any = None               # the picker is for a server: {host, port, info, hosting}
+    asking: Any = None               # a NetClient asking a server about itself (Join screen)
+    asking_address: Any = None
+    joining: Any = None              # a NetClient joining a server (from the picker)
+    download: Any = None             # 17a: a downloads.WorldDownload of a server's world
+    download_then: Any = None   # 17a: what to do once it's done (go on joining)
+    joining_character: Any = None
+    session: Any = None              # online.OnlineSession while in a world on a server
+    finder: Any = None               # netclient.LanFinder while the Join screen is open
     lan_servers = []            # what the Join screen lists
-    lan_shown = None
+    lan_shown: Any = None
     lan_polled = 0.0
-    master_list = None          # a MasterQuery for the public list (Join screen)
+    master_list: Any = None          # a MasterQuery for the public list (Join screen)
     online_games = []           # what it last returned
-    master_problem = None
-    master_then = None          # (19e fix 2) (what, still wanted) waiting until the master server's address is found
-    code_master = None          # (19e fix 2) (host, port) of the master server the join code was found on
-    shown_code = None           # (19e fix 2) the join code on the pause menu's button
+    master_problem: Any = None
+    master_then: Any = None          # (19e fix 2) (what, still wanted) waiting until the master server's address is found
+    code_master: Any = None     # (19e fix 2) (host, port) of the master server the join code was found on
+    shown_code: Any = None      # (19e fix 2) the join code on the pause menu's button
     listed_at = -100.0
-    finding = None              # a MasterQuery looking up a join code
-    finding_code = None
-    joining_stage = None
-    pick_rules = None           # the picked server's rules (serverrules.ServerRules), once known
-    rules_query = None          # a NetClient asking a server for its rules (Join by address)
-    pending_join = None         # joined, waiting for "I agree"
-    pick_note = None
+    finding: Any = None              # a MasterQuery looking up a join code
+    finding_code: Any = None
+    joining_stage: Any = None
+    pick_rules: Any = None      # the picked server's rules (serverrules.ServerRules), once known
+    rules_query: Any = None          # a NetClient asking a server for its rules (Join by address)
+    pending_join: Any = None         # joined, waiting for "I agree"
+    pick_note: Any = None
     edit_portrait = ""          # the usual expression, while editing
-    edit_own_from = None        # (19f.1.5) a world's look picked as their own: its .json, copied on Save
-    edit_own_name = None        # (19f.1.5) ...and its name in the gallery
-    joining_faces = None        # (19f.1.5) the portraits you're joining a server with
-    music_before = None         # (19f.1.5) what played before a battle: (track or None,)
-    manage = None               # (18c) "looks" or "voices": the gallery or voice list opened from Create
-    library_from = None         # (18c) (state, back, world place) to go back to from the library
-    renaming = None             # (18c) what the rename box is renaming: (kind, thing)
-    face_set = None             # (18c) the portrait set a face is being drawn for
-    exchange = None             # sharing.Exchange for the server being joined
-    importing = None            # a characters.PendingCharacter waiting for Replace / Keep both
-    store = None                # what other players shared with us (sharing.ContentStore)
+    edit_own_from: Any = None   # (19f.1.5) a world's look picked as their own: its .json, copied on Save
+    edit_own_name: Any = None   # (19f.1.5) ...and its name in the gallery
+    joining_faces: Any = None   # (19f.1.5) the portraits you're joining a server with
+    music_before: Any = None         # (19f.1.5) what played before a battle: (track or None,)
+    manage: Any = None          # (18c) "looks" or "voices": the gallery or voice list opened from Create
+    library_from: Any = None         # (18c) (state, back, world place) to go back to from the library
+    renaming: Any = None             # (18c) what the rename box is renaming: (kind, thing)
+    face_set: Any = None        # (18c) the portrait set a face is being drawn for
+    exchange: Any = None        # sharing.Exchange for the server being joined
+    importing: Any = None       # a characters.PendingCharacter waiting for Replace / Keep both
+    store: Any = None           # what other players shared with us (sharing.ContentStore)
     look_cache = {}             # other players' looks, by fingerprint
-    battle_done = None          # a battle's script waits for this: done(outcome)
-    transition = None           # (19b) a transitions.Run over the whole screen: a battle starting or ending
+    battle_done: Any = None          # a battle's script waits for this: done(outcome)
+    transition: Any = None           # (19b) a transitions.Run over the whole screen: a battle starting or ending
     battle_starting = False     # (19b) a battle's intro is playing: it's on screen at its swap
-    last_saved = None           # the last save (saves.Progress), for Respawn after a Game Over
+    last_saved: Any = None      # the last save (saves.Progress), for Respawn after a Game Over
     edit_spells = []            # the spells chosen in the editor
     edit_kind = "human"         # (19f.1) human or monster, and a monster's elements
     edit_elements = DEFAULT_ELEMENTS
-    invite = None               # co-op: {"battle", "from"} someone near asked you to join
-    vessel_made = None          # (19g.1) (vessel, name) for a new character, on its way out of the maker
-    sign_music = None           # (19f.3) what was playing before a game at a sign: a track or None
-    challenge = None            # 14c: {"id", "from", "name", "at"} someone challenged you
+    invite: Any = None               # co-op: {"battle", "from"} someone near asked you to join
+    vessel_made: Any = None     # (19g.1) (vessel, name) for a new character, on its way out of the maker
+    sign_music: Any = None      # (19f.3) what was playing before a game at a sign: a track or None
+    challenge: Any = None       # 14c: {"id", "from", "name", "at"} someone challenged you
     challenge_shown = False
-    duel_with = None            # the player whose challenge you're in (their id)
-    view = battle_screen        # the battle on screen: battle_screen, or duel_screen
+    duel_with: Any = None       # the player whose challenge you're in (their id)
+    view: Any = battle_screen   # the battle on screen: battle_screen, or duel_screen
     edit_attacks = []           # the attacks chosen in the editor (battles between players)
-    duel_me = None              # 15b: your character as last sent for a battle between players
+    duel_me: Any = None         # 15b: your character as last sent for a battle between players
     duel_blocked = []           # ...your own attacks that couldn't go (greyed out in FIGHT)
-    duel_you = None             # ...yours as the server passed it on (fitted to its limits)
+    duel_you: Any = None        # ...yours as the server passed it on (fitted to its limits)
     duel_own = {}               # ...both players' own attacks once it starts: {pid: {"@id": Pattern}}
     attack_flow = False         # the pattern editor was opened by the character editor's New attack
-    enemy_flow = None           # 16a: ...or by the enemy editor: "edit" or "new"
-    test_back = None            # 16a/16b: a test battle ("testfight"): back to the editor it came from
+    enemy_flow: Any = None      # 16a: ...or by the enemy editor: "edit" or "new"
+    test_back: Any = None            # 16a/16b: a test battle ("testfight"): back to the editor it came from
     walk_test = False           # 16c: the room editor's Walk around (nothing is saved; Escape goes back)
-    walk_back = None            # 16c.5: (overworld, character) to go back to after a Walk around online
-    shop_done = None            # 16d: a shop's script waits for this: (done(), whether its music changed)
+    walk_back: Any = None            # 16c.5: (overworld, character) to go back to after a Walk around online
+    shop_done: Any = None       # 16d: a shop's script waits for this: (done(), whether its music changed)
     keeping = Keeping()         # 16d: your player shop, and what you hold for sales in progress
-    shop_view = None            # 16d: the player's shop you're in (a PlayerShopView)
-    trade_ask = None            # 16e: {"request", "name", "from", "at"} someone asked you to trade
+    shop_view: Any = None       # 16d: the player's shop you're in (a PlayerShopView)
+    trade_ask: Any = None            # 16e: {"request", "name", "from", "at"} someone asked you to trade
     trade_ask_shown = False
-    trade = None                # 16e: the trade you're in (its id), shown by trade_screen
-    import_back = None          # 17b: a character import from the one Import: where to go afterwards
-    duplicating = None          # 17b: the world Worlds > Duplicate is copying (its entry)
-    form_warned = None          # 17c: the session already told that its server doesn't pass forms on
+    trade: Any = None           # 16e: the trade you're in (its id), shown by trade_screen
+    import_back: Any = None          # 17b: a character import from the one Import: where to go afterwards
+    duplicating: Any = None     # 17b: the world Worlds > Duplicate is copying (its entry)
+    form_warned: Any = None     # 17c: the session already told that its server doesn't pass forms on
     look_from_gallery = False   # 17b fix 1: the look importer came from the gallery or the editor
-    look_back = None            # ...or where it goes back to otherwise
-    edit_select = None          # 16c.5: a world thing to pick when Edit this room opens (F on it)
-    carrying = None             # 16c.5: F > Move: (room id, thing id) being carried
-    test_ask = None             # ...and how that editor asks questions
+    look_back: Any = None       # ...or where it goes back to otherwise
+    edit_select: Any = None     # 16c.5: a world thing to pick when Edit this room opens (F on it)
+    carrying: Any = None        # 16c.5: F > Move: (room id, thing id) being carried
+    test_ask: Any = None        # ...and how that editor asks questions
     invite_shown = False        # ...and the question is on screen
+    kind_before: Any
+    attack_ids: Any
+    soul_tester: Any
+    download_asked: Any
+    face_pick: Any
+    portrait_sets: Any
 
 
 game = Game()
@@ -463,10 +470,10 @@ def open_menu(menu_to_open):
 DIM_ALPHA = 140
 SCREEN_FADE = 0.17            # (19d fix 1) seconds a screen fades into the next
 OWN_TRANSITIONS = ("overworld", "battle", "shop")   # these come and go with transitions of their own (19b)
-screen_change = {"key": None, "fade": None}   # the screen shown last frame; (when, a picture of it) while fading
+screen_change: dict = {"key": None, "fade": None}   # the screen shown last frame; (when, a picture of it) while fading
 
 
-def _screen_key():
+def _screen_key() -> Any:
     """Which screen this is: the game's state and, for the editors, whether the editor (or
     the list it's opened from) shows."""
     view = {"enemies": lambda: (enemy_editor.visible, enemy_editor.importer.visible),
@@ -487,7 +494,7 @@ def watch_screen_change():
     """(19d fix 1) Moving to another screen (the title to Create's lists, a list to its editor
     and back): keep a picture of the last frame, which fades out over the new one."""
     key = _screen_key()
-    old = screen_change["key"]
+    old: Any = screen_change["key"]
     screen_change["key"] = key
     if old is None or old == key or not ui.ANIMATIONS or game.transition is not None:
         return
@@ -659,7 +666,7 @@ def answer(yes):
     """yes: True, False, or "third" (the third button)."""
     action = game.confirm_third if yes == "third" else game.confirm_yes if yes else game.confirm_no
     game.confirm_yes = game.confirm_no = game.confirm_third = None
-    if game.confirm_back is False:
+    if game.confirm_back is not None and not game.confirm_back:   # (False, exactly: None is the Worlds menu)
         close_menu()
     else:
         open_menu(game.confirm_back or worlds_menu)
@@ -706,15 +713,15 @@ def begin_world(world_id, character, online=None):
                               if isinstance(kept, dict) else None)
             if game.kind_here and game.kind_here != (character.kind, tuple(character.elements)) \
                     and (character.kind, game.kind_here[0]) != ("human", "human"):
-                toast.show(f"This server keeps you as you first joined: {words_for(game.kind_here[0], 'red', game.kind_here[1])}.")
+                toast.show(f"This server keeps you as you first joined: {words_for(game.kind_here[0], game.kind_here[1])}.")
             stand_in_note = " ".join(str(r) for r in (wear.get("reasons") or [])[:4])[:300] or None
             if isinstance(wear.get("look"), dict):
-                asset = find_look(wear["look"], world)
+                asset: Any = find_look(wear["look"], world)
             else:
                 asset = character_look(character)
             look = asset.path if asset is not None else ""
         if online is not None:
-            progress = None
+            progress: Any = None
             if online.welcome.get("progress"):
                 try:
                     progress = progress_from_dict(dict(online.welcome["progress"], format=1))
@@ -820,7 +827,7 @@ def start_battle(args, done):
     """A script's {"do": "battle"}. The server's rules come first, then the world's."""
     overworld = game.overworld
     world, state = overworld.world, overworld.state
-    rules = game.session.rules if game.session is not None else None
+    rules: Any = game.session.rules if game.session is not None else None
     if rules is not None and rules.battles == "off":
         toast.show("Battles are turned off on this server.")
         done(None)
@@ -934,7 +941,7 @@ def battle_music(world, fight_def, enemies=()):
 # --- (19b) Transitions over the whole screen: a battle starting and ending (transitions.py) ---
 
 def transition_sound(name):
-    world = game.overworld.world if game.overworld is not None else None
+    world: Any = game.overworld.world if game.overworld is not None else None
     path = world.sound(name) if world is not None else None
     if path is not None:
         audio.play_sfx(path)
@@ -962,7 +969,7 @@ def battle_stage(view, overworld, walked_into=True):
     """Who and what a battle's transition moves (transitions.make_stage), and what to hide in
     the room meanwhile. walked_into: the enemy you walked into (if what you talked to is one)
     slides in from where it stood; False: they all fade in."""
-    actor = overworld.talked if walked_into else None
+    actor: Any = overworld.talked if walked_into else None
     if actor is not None and actor.obj.properties.get("enemy") is not True:
         actor = None   # (someone who starts a battle by talking isn't the enemy: it fades in)
     return make_stage(view, overworld, actor, ROOM_ZOOM, WINDOW_SIZE)
@@ -1131,7 +1138,7 @@ def my_fighter():
     me["soul"] = soulstates.clean(soul_now())   # (19f.1: it's their ability now)
     rules = game.session.rules
     me["attacks"], me["own"], game.duel_blocked = pack_own(game.character.attacks, Limits.of(rules),
-                                                       rules.own_attacks, USER_PATTERNS_DIR)
+                                                           rules.own_attacks, USER_PATTERNS_DIR)
     game.duel_me = me
     return me
 
@@ -1155,14 +1162,25 @@ def offer_player(other):
     shop = other.shop and session.server_has("shops")
     if not session.server_has("trades") and not shop:
         return offer_to_challenge(other.id, other.name)
+
+    def enter_shop():
+        close_menu()
+        session.send_shop("enter", seller=other.id)
+
+    def ask_trade():
+        close_menu()
+        session.send_trade("ask", to=other.id)
+
+    def challenge():
+        close_menu()
+        offer_to_challenge(other.id, other.name)
     buttons = []
     if shop:
-        buttons.append(("Shop", lambda: (close_menu(), session.send_shop("enter", seller=other.id)), True))
+        buttons.append(("Shop", enter_shop, True))
     if session.server_has("trades"):
         why = trade_why_not(other)
-        buttons.append((f"Trade ({why})" if why else "Trade",
-                        lambda: (close_menu(), session.send_trade("ask", to=other.id)), why is None))
-    buttons += [("Challenge", lambda: (close_menu(), offer_to_challenge(other.id, other.name)), True),
+        buttons.append((f"Trade ({why})" if why else "Trade", ask_trade, why is None))
+    buttons += [("Challenge", challenge, True),
                 ("Back", close_menu, True)]
     if shop:
         note = "Their shop is open." if not other.shopping else "Their shop is open (someone may be in it)."
@@ -1349,7 +1367,7 @@ def finish_battle(outcome, choice):
     play_transition(transition, swap, on_end=lambda: overworld.hidden.clear(), stage=stage)
 
 
-def end_battle(outcome, choice):
+def end_battle(outcome: Any, choice):
     """Back in the room: what the battle's end means (finish_battle() decides when)."""
     overworld = game.overworld
     game.state = "overworld"
@@ -1385,10 +1403,10 @@ def respawn():
     overworld = game.overworld
     world = overworld.world
     overworld.stop_scripts()
-    settings = world.battles().settings
-    if settings.respawn == "revive":
+    wanted = world.battles().settings
+    if wanted.respawn == "revive":
         overworld.state.heal()
-        steps = ScriptReader([]).steps([settings.revive_text], "revive")[0]
+        steps = ScriptReader([]).steps([wanted.revive_text], "revive")[0]
         overworld.run(steps)
         return
     progress = game.last_saved
@@ -1397,7 +1415,7 @@ def respawn():
     if game.session is not None:
         state.limit(game.session.rules.limits(world, lambda msg: toast.show(msg, ERROR_COLOR)))
     overworld.state = state
-    if progress is None or not overworld._resume(progress):
+    if progress is None or not overworld.resume(progress):
         overworld.enter(world.info.start_room, world.info.start_spawn)
     toast.show("Back to your last save.")
 
@@ -1424,7 +1442,7 @@ def handle_battle_event(evt):
         game.view.handle_event(evt)
 
 
-def find_look(look, world=None):
+def find_look(look, world: Any = None) -> Any:
     """The look (assets.Asset) with this {"name", "fp"}'s fingerprint, among yours, the
     built-in ones, the world's and those other players shared; None if you don't have it."""
     fingerprint = look.get("fp") if isinstance(look, dict) else None
@@ -1556,12 +1574,12 @@ def on_chat_logs_toggled(on):
 def on_word_filter_toggled(on):
     set_setting(settings, "word_filter", on)
     if on:
-        words.ensure_file()
+        word_filter.ensure_file()
         toast.show("Words on your list now show as ****. Edit list opens it.")
 
 
 def edit_word_list():
-    path = words.ensure_file()
+    path = word_filter.ensure_file()
     if not desktop.open_file(path):
         toast.show(f"Your word list is {path}")
 
@@ -1593,7 +1611,7 @@ def copy_join_code():
     code = join_code_now()
     if code is None:
         return
-    link = game.server.link if game.server is not None else None
+    link: Any = game.server.link if game.server is not None else None
     if not desktop.copy_text(code):
         toast.show(f"The join code is {code}", NOTE_COLOR)
     elif link is not None and link.status != "online":
@@ -1653,7 +1671,7 @@ def world_subtitle(entry):
     return "  -  ".join(p for p in parts if p)
 
 
-def selected_world():
+def selected_world() -> Any:
     index = world_list.selected
     return game.world_entries[index] if index is not None else None
 
@@ -1903,6 +1921,7 @@ confirm_menu.add(confirm_row, space_before=10)
 
 # --- Character picker and editor (who you play as; see characters.py) ---
 
+
 def open_picker(world_id, from_worlds=False, online=None):
     """online: {host, port, info, hosting} to play on a server instead of here."""
     try:
@@ -1991,6 +2010,7 @@ def show_pick_rules():
         def save(rules):
             game.server.update_rules(rules)
             game.pick_rules = rules
+
         def back():   # the badges follow the rules just saved
             use_pick_rules(game.pick_rules)
             open_menu(pick_menu)
@@ -2008,7 +2028,7 @@ def host_choice():
         unpin_worlds()
         return value
     _dl, short, world_id = value.split(":", 2)
-    entry = next((e for e in list_downloads(world_id) if e.hash[:16] == short), None)
+    entry: Any = next((e for e in list_downloads(world_id) if e.hash[:16] == short), None)
     if entry is None:
         unpin_worlds()
         return world_id
@@ -2035,8 +2055,8 @@ def edit_host_rules():
     def save(new_rules):
         try:
             save_rules(path, new_rules)
-        except OSError as err:
-            return f"Couldn't save the rules: {err}"
+        except OSError as why:
+            return f"Couldn't save the rules: {why}"
         return None
     try:
         seen = read_json(path.with_name("seen.json"), 1024 * 1024)
@@ -2119,7 +2139,7 @@ def verdict_for(character):
     return game.pick_checker.check(character)
 
 
-def selected_character():
+def selected_character() -> Any:
     index = character_list.selected
     return game.characters[index] if index is not None else None
 
@@ -2137,8 +2157,8 @@ def show_character(_index=None, note=None):
     else:
         lines.append((character.bio, WHITE) if character.bio else ("(No bio.)", GREY))
         try:
-            progress = (None if game.online is not None
-                        else load_progress(character.id, game.pending_world, repair=False))
+            progress: Any = (None if game.online is not None
+                             else load_progress(character.id, game.pending_world, repair=False))
         except SaveError:
             progress = None
         if progress is not None:
@@ -2177,7 +2197,7 @@ def start_joining(character):
     own_look = character_look(character)
     own_voice = character_voice(character)
     their_game = (online.get("info") or {}).get("game")
-    faces = character_portraits(character, None if versions_has(their_game, "look_faces") else 32)   # (19f.1.5)
+    faces: Any = character_portraits(character, None if versions_has(their_game, "look_faces") else 32)   # (19f.1.5)
     if faces is not None and not faces.shareable:
         faces = None   # too big to send: others see them without portraits
     if game.identity is None:
@@ -2200,7 +2220,7 @@ def start_joining(character):
                                  dialer=InternetDialer(master, online["code"]))
     else:
         game.joining = NetClient(online["host"], online["port"], "join", hello, game.identity)
-    own = {}
+    own: dict = {}
     for kind, asset in ((LOOK, own_look), (VOICE, own_voice)):
         if asset is not None and asset.usable and asset.source != "builtin":
             own[(kind, asset.fingerprint)] = asset.path
@@ -2307,7 +2327,7 @@ def open_editor(character=None):
     name_field.focus()
 
 
-def edit_look_asset():
+def edit_look_asset() -> Any:
     """The look being chosen in the editor (the character's own, or from the library)."""
     if game.edit_look == OWN:
         if game.edit_own_from is not None:   # (19f.1.5: a world's, theirs once saved)
@@ -2317,14 +2337,14 @@ def edit_look_asset():
     return find(list_looks(), game.edit_look)
 
 
-def edit_voice_asset():
+def edit_voice_asset() -> Any:
     if game.edit_voice == OWN:
         path = game.editing.own_voice_file() if game.editing is not None else None
         return voice_asset(path, "character", OWN) if path is not None else None
     return find(list_voices(), game.edit_voice)
 
 
-def edit_portraits():
+def edit_portraits() -> Any:
     """The character's own faces, else (19f.1.5) the ones the chosen look brings."""
     own = load_portraits(game.editing.portraits_dir) if game.editing is not None else None
     if own is not None:
@@ -2336,7 +2356,7 @@ def edit_portraits():
 def show_edit_choices():
     """The chosen look, voice and portraits, on the editor's buttons and preview."""
     look, voice, faces = edit_look_asset(), edit_voice_asset(), edit_portraits()
-    kind_button.set_text(words_for(game.edit_kind, game.edit_soul, game.edit_elements))   # (19f.1)
+    kind_button.set_text(words_for(game.edit_kind, game.edit_elements))   # (19f.1)
     attacks_button.set_text(f"Attacks: {len(game.edit_attacks)}" if game.edit_attacks else "Attacks: none")
     look_button.set_text(f"Look: {look.title if look else game.edit_look}")
     voice_button.set_text(f"Voice: {voice.title if voice else game.edit_voice}")
@@ -2420,6 +2440,11 @@ def open_kind():
     open_menu(kind_menu)
 
 
+def spells_done():
+    show_kind()
+    open_menu(kind_menu)
+
+
 def show_kind():
     monster = game.edit_kind == "monster"
     first, second = game.edit_elements
@@ -2428,9 +2453,11 @@ def show_kind():
         pick.set_options(list(ELEMENTS), value)
         pick.enabled = monster
     if monster:
-        lines = [("MAGIC has these, and an Action that opens the enemy's ACTs:", GREY)]
+        lines: list = [("MAGIC has these, and an Action that opens the enemy's ACTs:", GREY)]
     else:
-        lines = [("The ACT list has these, below the enemy's own ACTs:", GREY)]
+        lines: list = [("The ACT list has these, below the enemy's own ACTs:", GREY)]
+    last: Any = None
+    ability: Any = None
     if not monster and soulstates.is_custom(game.edit_soul):   # (19f.2: the one built for it)
         own = game.edit_built or builtabilities.clean(builtabilities.STARTER)
         last = (f"{own['name']} ({builtabilities.cost(own)}% TP): "
@@ -2487,7 +2514,8 @@ def toggle_spell(index):
     if spell_id in game.edit_spells:
         game.edit_spells.remove(spell_id)
     elif len(game.edit_spells) >= 4:
-        return open_spells("Up to 4 spells. Forget one first.")
+        open_spells("Up to 4 spells. Forget one first.")
+        return
     else:
         game.edit_spells.append(spell_id)
     open_spells()
@@ -2521,7 +2549,11 @@ def new_attack():
     """Attacks > New attack: make a pattern; once it's saved it's one of this character's attacks."""
     game.attack_flow = True
     close_menu()
-    pattern_screen.new_attack(on_cancel=lambda: (setattr(game, "attack_flow", False), open_attacks()))
+
+    def cancel():
+        game.attack_flow = False
+        open_attacks()
+    pattern_screen.new_attack(on_cancel=cancel)
 
 
 def toggle_attack(index):
@@ -2529,7 +2561,8 @@ def toggle_attack(index):
     if pattern_id in game.edit_attacks:
         game.edit_attacks.remove(pattern_id)
     elif len(game.edit_attacks) >= 4:
-        return open_attacks("Up to 4 attacks. Remove one first.")
+        open_attacks("Up to 4 attacks. Remove one first.")
+        return
     else:
         game.edit_attacks.append(pattern_id)
     open_attacks()
@@ -2653,8 +2686,8 @@ def show_gallery_look(note=None):
 
 def big_look_note(json_path):
     """(17c fix 1) What to say when a look is too big to send to other players online, or None."""
-    size = look_size(json_path) if json_path is not None else None
-    if size is None or size <= SHARE_LIMITS[LOOK]:
+    size: Any = look_size(json_path) if json_path is not None else None
+    if not size or size <= SHARE_LIMITS[LOOK]:
         return None
     return (f"This look is {size_text(size)}: other players can only be sent {size_text(SHARE_LIMITS[LOOK])}, "
             "so online they'd see you as the Default look.")
@@ -2673,10 +2706,10 @@ def choose_look():
             toast.show(big, NOTE_COLOR)
 
 
-def make_own(kind):
+def make_own(kind: Any):
     """Copy the selected library look or voice into the character's folder, as theirs."""
     character = game.editing
-    asset = look_grid.selected_asset if kind == LOOK else selected_voice()
+    asset: Any = look_grid.selected_asset if kind == LOOK else selected_voice()
     if character is None or asset is None or not asset.usable:
         return
     try:
@@ -2737,19 +2770,19 @@ def open_voice_list(note=None, select=None):
     open_menu(voice_menu)
 
 
-def selected_voice():
+def selected_voice() -> Any:
     index = voice_list.selected
     return game.voices[index] if index is not None and index < len(game.voices) else None
 
 
 def show_voice(index=None, note=None):
-    voice = selected_voice()
-    usable = voice is not None and voice.usable
+    voice: Any = selected_voice()
+    usable = bool(voice) and voice.usable
     choose_voice_button.enabled = play_voice_button.enabled = usable
     choose_voice_button.enabled = usable and game.manage is None   # (18c: from Create, nobody to choose for)
-    copy_voice_button.enabled = voice is not None and voice.fingerprint is not None
+    copy_voice_button.enabled = bool(voice) and voice.fingerprint is not None
     rename_voice_button.enabled = delete_voice_button.enabled = export_voice_button.enabled = \
-        voice is not None and voice.source == "yours"
+        bool(voice) and voice.source == "yours"
     own_voice_button.enabled = usable and voice.source != "character" and game.editing is not None
     lines = [note] if note else []
     if voice is None:
@@ -2765,7 +2798,7 @@ def show_voice(index=None, note=None):
     voice_details.set_lines(lines)
 
 
-def play_sample(voice=None):
+def play_sample(voice: Any = None):
     voice = voice or selected_voice()
     if voice is not None and voice.usable:
         game.sample = [voice.path, 6, 0.0]   # a few blips, like someone talking
@@ -2944,7 +2977,7 @@ spell_menu.add(Label("Only for worlds and servers that let players use them. The
                      color=GREY))
 spell_menu.add(spell_list)
 spell_menu.add(spell_note)
-spell_menu.add(Button("Done", font, (0, 0), lambda: (show_kind(), open_menu(kind_menu))))
+spell_menu.add(Button("Done", font, (0, 0), lambda: spells_done()))
 kind_pick = Cycle("They are", font, list(KINDS), "human", set_kind, {"human": "a Human", "monster": "a Monster"})   # (19f.1)
 _element_names = {**ELEMENT_NAMES, "light": "Light (Holy)"}
 first_pick = Cycle("First element", small_font, list(ELEMENTS), "dark", lambda value: set_element(0, value), _element_names)
@@ -3097,7 +3130,7 @@ def pick_my_soul():
 def save_to_my_souls():
     """This character's SOUL, as one of yours (to give to others, or share)."""
     colour, ability = soul_picker.value, soul_picker.ability
-    same = next((s for s in soullib.list_souls() if not s.problem and s.name.lower() == ability["name"].lower()), None)
+    same: Any = next((s for s in soullib.list_souls() if not s.problem and s.name.lower() == ability["name"].lower()), None)
 
     def go(soul_id=None):
         try:
@@ -3118,10 +3151,15 @@ def save_to_my_souls():
 
 # --- Vessels (19g.1): a character put together from parts (vessels.py) ---
 
+def new_with_look():
+    open_editor(None)
+    open_look_gallery()
+
+
 def ask_new_character():
     """The character picker's New: a vessel, or a look you have."""
     ask("Make a vessel, put together from parts? Or pick a look you already have?", start_vessel_steps,
-        lambda: (open_editor(None), open_look_gallery()), back_to=pick_menu, yes="Make a vessel", no="Pick a look",
+        new_with_look, back_to=pick_menu, yes="Make a vessel", no="Pick a look",
         third=("Cancel", None))
 
 
@@ -3233,9 +3271,13 @@ def edit_vessel(asset):
     if found is None:
         check()
         return
+
+    def start_again():
+        vessels.drop_draft()
+        check()
     ask(f"You were changing {asset.title} when the game closed ({time.strftime('%d %b, %H:%M', time.localtime(found[2]))}). "
         "Open that?", lambda: open_vessel_look(found[0], found[1], look_id, draft=True, saved=(vessel, asset.title)),
-        lambda: (vessels.drop_draft(), check()), back_to=gallery_menu, yes="Open it", no="Start again", third=("Cancel", None))
+        start_again, back_to=gallery_menu, yes="Open it", no="Start again", third=("Cancel", None))
 
 
 def open_vessel_look(vessel, name, look_id=None, draft=False, saved=None):
@@ -3261,14 +3303,14 @@ def open_parts(select=None, note=None):
     parts_screen.open(select=select, note=note)
 
 
-def open_parts_editor(pack, sheet=None):
+def open_parts_editor(this_pack, sheet=None):
     """sheet: a filled sheet to read into it at once."""
     def leave(pack_id):
         game.state = "menu"
         parts_screen.open(select=pack_id)
     close_menu()
     game.state = "parts"
-    parts_editor.open(pack, ask=parts_screen.ask, on_exit=leave, pick_png=pick_png if desktop.dialogs_available() else None,
+    parts_editor.open(this_pack, ask=parts_screen.ask, on_exit=leave, pick_png=pick_png if desktop.dialogs_available() else None,
                       show_folder=desktop.open_folder)
     if sheet is not None:
         parts_editor.read_sheet(sheet)
@@ -3350,12 +3392,12 @@ def try_soul(colour, ability):
     start_test_fight(world, fight, back_to_soul_editor, souls_screen.ask, False)
 
 
-def kind_now():
+def kind_now() -> Any:
     """(19f.1) (human or monster, a monster's elements) right now: what a server keeps for you,
     else your character's."""
     if game.kind_here:
         return game.kind_here
-    return (clean_kind(getattr(game.character, "kind", None)), clean_elements(getattr(game.character, "elements", None)))
+    return clean_kind(getattr(game.character, "kind", None)), clean_elements(getattr(game.character, "elements", None))
 
 
 def magic_here(rules, book):
@@ -3405,6 +3447,7 @@ clash_menu.add(Row([Button("Replace", font, (0, 0), lambda: finish_character_imp
                     Button("Cancel", font, (0, 0), cancel_character_import)], spacing=40))
 
 # --- Host and Join (see server.py, netclient.py and online.py) ---
+
 
 def open_host_menu(note=None):
     unpin_worlds()
@@ -3553,8 +3596,8 @@ def update_lan_list():
         return
     game.lan_shown = shown
     selected = lan_list.selected
-    old = ((game.lan_servers[selected]["address"], game.lan_servers[selected].get("code"))
-           if selected is not None and selected < len(game.lan_servers) else None)
+    old: Any = ((game.lan_servers[selected]["address"], game.lan_servers[selected].get("code"))
+                if selected is not None and selected < len(game.lan_servers) else None)
     game.lan_servers = servers
     rows = []
     for server in servers:
@@ -3584,7 +3627,8 @@ def pick_lan_server(index):
 def join_typed_address():
     code = normalize_code(join_address_field.text)
     if code is not None:
-        return join_by_code(code)
+        join_by_code(code)
+        return
     try:
         host, port = parse_address(join_address_field.text)
     except ValueError as err:
@@ -3689,7 +3733,9 @@ def server_answered(info, host=None, port=None, code=None, rules=None):
         open_picker(world["id"], online={"host": host, "port": port, "code": code, "info": info,
                                          "rules": rules, "hosting": False})
     if found is None:   # (17a: download the server's world first)
-        then = lambda: start_world_download(info, world, host, port, code, go_in)
+
+        def then():
+            start_world_download(info, world, host, port, code, go_in)
     else:
         then = go_in
     if version_differs(theirs):   # (16b.5) asked every time
@@ -3803,7 +3849,7 @@ download_text = TextBlock(small_font, 740, lines=5, align="center")
 download_yes = Button("Download", font, (0, 0), download_yes_pressed)
 download_back = Button("Back", font, (0, 0), lambda: leave_download())
 download_cancel = Button("Cancel", font, (0, 0), lambda: leave_download(("Download cancelled. What "
-                                                                          "arrived is kept for next time.", GREY)))
+                                                                         "arrived is kept for next time.", GREY)))
 download_buttons = Row([download_yes, download_back], spacing=60)
 download_menu.add(Label("Downloading the server's world", small_font, color=GREY))
 download_menu.add(download_title)
@@ -4328,36 +4374,39 @@ def library_got(path, item, server):
             whose = item.get("made_by") or f"{author['name']} #{author['code']}"   # (19f.3: whoever made it)
             one = soullib.install_soul(path, credit="" if item.get("mine") and not item.get("made_by") else whose)
             got_done("soul", one.id, item, server, f"the SOUL {one.name}: it's in Create > SOULs, and any character's "
-                                                   "SOUL page can use it.")
+                     "SOUL page can use it.")
         elif kind == "parts":   # (19g.2) in place of an older version of the same pack
             author = item["author"]
             pending = vesselpacks.prepare_import(path, theirs=not item.get("mine") or bool(item.get("made_by")),
                                                  credit=item.get("made_by") or author["name"])
 
-            def got(one):
-                got_done("parts", one.folder, item, server, f"the vessel parts {one.name}: they're in the vessel maker, and in "
-                                                            "Create > Vessel parts.")
+            def got(each):
+                got_done("parts", each.folder, item, server, f"the vessel parts {each.name}: they're in the vessel maker, and in "
+                         "Create > Vessel parts.")
             parts_screen.bring_in(pending, got)
         elif kind == "stamp":
             stamp = stamplib.import_stamp(path)
             got_done("stamp", stamp.folder, item, server, f"the stamp {name}: it's on the Stamps tab of any room's Tiles.")
             if game.library_from and game.library_from[0] == "rooms":
-                room_editor._load_stamps()
+                room_editor.load_stamps()
         elif kind in ("tileset", "room", "pattern", "transition"):
-            place = game.library_from[2] if game.library_from else None
+            place: Any = game.library_from[2] if game.library_from else None
             if place is not None and not place.read_only and kind != "pattern":
                 library_into(kind, path, item, server, place)
                 return
             places = [p for p in patternlib.places() if not p.read_only and (p.is_world or kind == "pattern")]
             if not places:
-                library_screen._flash("Make a world of your own first (Worlds > Duplicate makes one).", ERROR_COLOR)
+                library_screen.tell("Make a world of your own first (Worlds > Duplicate makes one).", ERROR_COLOR)
                 return
-            import_where.ask(importer_found(kind, name), places, settings["last_import_world"],
-                             on_pick=lambda place: (close_menu(), library_into(kind, path, item, server, place)),
+
+            def picked_place(chosen):
+                close_menu()
+                library_into(kind, path, item, server, chosen)
+            import_where.ask(importer_found(kind, name), places, settings["last_import_world"], on_pick=picked_place,
                              on_cancel=close_menu)
     except (LookShareError, maplib.MapError, shared_library.LibraryError, portraitsets.PortraitError, soullib.SoulError,
             vesselpacks.PackError, OSError, zipfile.BadZipFile) as err:
-        library_screen._flash(f"Couldn't bring it in: {err}", ERROR_COLOR)
+        library_screen.tell(f"Couldn't bring it in: {err}", ERROR_COLOR)
 
 
 def importer_found(kind, name):
@@ -4386,18 +4435,18 @@ def library_into(kind, path, item, server, place):
             key = maplib.import_tileset(place.world_root, path)
             got_done("tileset", (place.key, key), item, server, f"the tileset {item['name']} into {place.name}.")
             if game.library_from and game.library_from[0] == "rooms":
-                room_editor._tileset_added(key, "Got")
+                room_editor.tileset_added(key, "Got")
         else:
             room_id, note = maplib.import_room(place, path)
             got_done("room", (place.key, room_id), item, server,
                      f"the room {item['name']} into {place.name} as {room_id}." + (f" {note}" if note else ""))
     except (maplib.MapError, patternlib.PatternImportError, transitionlib.TransitionImportError, OSError) as err:
-        library_screen._flash(f"Couldn't bring it in: {err}", ERROR_COLOR)
+        library_screen.tell(f"Couldn't bring it in: {err}", ERROR_COLOR)
 
 
 def got_done(kind, ref, item, server, words):
     libitems.remember(libitems.thing_for(kind, ref), item, server)
-    library_screen._flash(f"Got {words}", OK_COLOR)
+    library_screen.tell(f"Got {words}", OK_COLOR)
     print(f"[library] Got {item['kind']} {item['name']} ({item['id']}) from {server}")
 
 
@@ -4464,7 +4513,7 @@ def finish_rename():
                     moved += 1
             game.renaming = None
             open_voice_list(note=(f"Renamed it {new}." + (f" {moved} character(s) using it use it by its new name."
-                                                         if moved else ""), OK_COLOR), select=new)
+                                                          if moved else ""), OK_COLOR), select=new)
             return
         if kind == "set":
             portraitsets.rename_set(thing, text)
@@ -4494,9 +4543,9 @@ def characters_using(kind, name):
     return [c for c in list_characters()[0] if getattr(c, field) == name]
 
 
-def delete_selected(kind):
+def delete_selected(kind: Any):
     """(18c) Delete one of your looks or voices, asking first (and saying who uses it)."""
-    thing = selected_own_look() if kind == "look" else selected_voice()
+    thing: Any = selected_own_look() if kind == "look" else selected_voice()
     if thing is None or thing.source != "yours":
         return
     users = characters_using(kind, thing.name)
@@ -4616,14 +4665,14 @@ def open_portrait_sets(note=None, select=None):
     open_menu(portrait_sets_menu)
 
 
-def selected_set():
+def selected_set() -> Any:
     i = sets_list.selected
     return game.portrait_sets[i] if i is not None and i < len(game.portrait_sets) else None
 
 
 def show_portrait_set(note=None):
     one = selected_set()
-    faces = load_portraits(one.folder) if one is not None else None
+    faces: Any = load_portraits(one.folder) if one is not None else None
     if faces is not None and game.face_pick not in faces.names:
         game.face_pick = faces.names[0]
     sets_strip.set_faces(faces, game.face_pick)
@@ -4668,7 +4717,7 @@ def new_set_from(path):
     try:
         if path.suffix.lower() == ".zip" and zipfile.is_zipfile(path):
             try:
-                found = recognise(path)
+                found: Any = recognise(path)
             except ImportKindError:
                 found = None
             if found is not None and found.kind == "portraits":
@@ -4765,10 +4814,14 @@ def draw_face():
     tracks = [Track("face", face or "New face", frames)]
     game.face_set = one
     close_menu()
+
+    def cancel():
+        game.state = "menu"
+        open_portrait_sets()
     error = face_editor.open(f"Drawing a face: {face or 'a new one'} ({one.name})", tracks, on_done=face_drawn,
                              ask=screen_ask, kind="face", can_add=False, can_delete=False,
                              pick_png=pick_png if desktop.dialogs_available() else None,
-                             on_cancel=lambda: (setattr(game, "state", "menu"), open_portrait_sets()))
+                             on_cancel=cancel)
     if error:
         open_portrait_sets((error, ERROR_COLOR))
         return
@@ -4790,7 +4843,7 @@ def face_drawn(editor):
     game.face_pick = name
     game.state = "menu"
     open_portrait_sets((f"Saved the face {name}." + (" Rename face gives it its expression's name." if frame.ref is None
-                                                    else ""), OK_COLOR), select=one.id)
+                                                     else ""), OK_COLOR), select=one.id)
     return None
 
 
@@ -4823,8 +4876,9 @@ def open_set_pick():
 def faces_into_look():
     """(19f.1.5) Portraits > Put in the look: the character's own faces become the look's, so whoever
     wears it has them."""
+    character: Any
     character, look = game.editing, edit_look_asset()
-    faces = load_portraits(character.portraits_dir) if character is not None else None
+    faces: Any = load_portraits(character.portraits_dir) if character else None
     if faces is None or look is None or not look.usable:
         return
     if look.source not in ("yours", "character") or game.edit_own_from is not None:
@@ -4915,7 +4969,7 @@ def import_anything(path, back=None):
     there and imports it the way its own Import does. back: where Cancel goes (default:
     the menu that was open, or the title screen)."""
     if back is None:
-        was = next((m for m in submenus if m.visible), None)
+        was: Any = next((m for m in submenus if m.visible), None)
         back = (lambda: open_menu(was)) if was is not None else close_menu
     try:
         found = recognise(path)
@@ -5073,8 +5127,8 @@ def import_look_file(path, back=None):
     def go(replace):
         try:
             look_id = install_look(pending, replace)
-        except OSError as err:
-            toast.show(f"Couldn't import it: {err}", ERROR_COLOR)
+        except OSError as why:
+            toast.show(f"Couldn't import it: {why}", ERROR_COLOR)
             return
         print(f"[looks] Imported the look {look_id} into {USER_SPRITES_DIR}")
         note = f"Imported the look {pending.title}." + \
@@ -5094,7 +5148,7 @@ def import_look_file(path, back=None):
     go(False)
 
 
-def selected_own_look():
+def selected_own_look() -> Any:
     """(17c) The gallery's look when it's one of yours (in UserData/sprites), else None."""
     asset = look_grid.selected_asset
     return asset if asset is not None and asset.source == "yours" else None
@@ -5115,10 +5169,13 @@ def draw_on_look(asset):
     found = find_look_draft(asset.path.stem, asset.path)   # (18b: a drawing not saved)
     if found is not None:
         draft, when = found
+
+        def start_again():
+            drop_look_draft(asset.path.stem)
+            begin_drawing(asset)
         ask(f"You were drawing {asset.path.stem} when the game closed ({time.strftime('%d %b, %H:%M', time.localtime(when))}"
             "). Open that drawing?", lambda: open_look_importer(draft, edit=True, editing=asset.path.stem),
-            lambda: (drop_look_draft(asset.path.stem), begin_drawing(asset)),
-            back_to=gallery_menu, yes="Open it", no="Start again", third=("Cancel", None))
+            start_again, back_to=gallery_menu, yes="Open it", no="Start again", third=("Cancel", None))
         return
     begin_drawing(asset)
 
@@ -5141,9 +5198,13 @@ def draw_new_look():
     found = find_look_draft("new")
     if found is not None:
         draft, when = found
+
+        def start_again():
+            drop_look_draft("new")
+            ask_new_look_size()
         ask(f"You were drawing a look when the game closed ({time.strftime('%d %b, %H:%M', time.localtime(when))}). "
             "Open that drawing?", lambda: open_look_importer(draft, edit=True, editing="new"),
-            lambda: (drop_look_draft("new"), ask_new_look_size()), back_to=gallery_menu, yes="Open it",
+            start_again, back_to=gallery_menu, yes="Open it",
             no="Start again", third=("Cancel", None))
         return
     ask_new_look_size()
@@ -5195,14 +5256,14 @@ def look_import_done(made):
     big = big_look_note(USER_SPRITES_DIR / f"{made}.json") if made is not None else None   # (17c fix 1)
     if game.look_from_gallery:
         if made is not None and look_importer.editing:   # (17c: Edit)
-            note = (f"Saved {made}. A character who has it as their own (Make Own) keeps the old one until "
-                    "you press Make Own again.", OK_COLOR)
+            note: Any = (f"Saved {made}. A character who has it as their own (Make Own) keeps the old one until "
+                         "you press Make Own again.", OK_COLOR)
         elif made is not None:
             note = (f"Made the look {made}. Choose it to wear it, or Make Own to keep it with this character.",
                     OK_COLOR)
         else:
             note = None
-        if big:
+        if big and note:
             note = (f"{note[0]} {big}", NOTE_COLOR)
         open_look_gallery(note=note, select=made or (look_importer.editing if look_importer.editing else None))
         return
@@ -5244,12 +5305,12 @@ def import_into(kind, path, place):
         open_maps(select=place.key, note=(f"Imported the tileset into {place.name}: {key}. Its rooms' Tiles tab "
                                           "has it.", OK_COLOR))
         return
-    screen = {"pattern": pattern_screen, "enemy": enemy_screen, "battle": battle_list, "shop": shop_list,
-              "room": room_list, "transition": transition_list}[kind]
+    surface = {"pattern": pattern_screen, "enemy": enemy_screen, "battle": battle_list, "shop": shop_list,
+               "room": room_list, "transition": transition_list}[kind]
     unpin_worlds()
     close_menu()
-    screen.open(place_key=place.key)
-    screen.import_from(path)
+    surface.open(place_key=place.key)
+    surface.import_from(path)
 
 
 def open_enemies(select=None, place_key=None):
@@ -5294,7 +5355,7 @@ def enemy_pattern(action, pattern_id):
     place = enemylib.pattern_place(enemy_editor.place)
     game.state = "enemies"   # (the editor is away; menus show over it)
     if action == "edit":
-        entry = next((e for e in list_patterns(place) if e.id == pattern_id), None)
+        entry: Any = next((e for e in list_patterns(place) if e.id == pattern_id), None)
         if entry is None or entry.data is None:
             back_to_enemy_editor()
             toast.show(f"The pattern {pattern_id} isn't in this world's patterns/ folder.", ERROR_COLOR)
@@ -5303,8 +5364,11 @@ def enemy_pattern(action, pattern_id):
         open_pattern_editor(place, pattern_id, entry.data)
         return
     game.enemy_flow = "new"
-    pattern_screen.new_attack(on_cancel=lambda: (setattr(game, "enemy_flow", None), back_to_enemy_editor()),
-                              place_key=place.key)
+
+    def cancel():
+        game.enemy_flow = None
+        back_to_enemy_editor()
+    pattern_screen.new_attack(on_cancel=cancel, place_key=place.key)
 
 
 def handle_enemies_event(evt):
@@ -5334,7 +5398,7 @@ def test_parties(place):
     characters, _problems = list_characters()
     for character in characters:
         try:
-            progress = load_progress(character.id, world_id, repair=False)
+            progress: Any = load_progress(character.id, world_id, repair=False)
         except SaveError:
             progress = None
         lv = (progress.state.get("stats") or {}).get("lv", 1) if progress is not None else None
@@ -5345,13 +5409,13 @@ def test_parties(place):
 def test_member(world, key):
     """(GameState, Member) for Fight it now: a copy, so nothing that happens is kept."""
     characters, _problems = list_characters()
-    character = next((c for c in characters if c.id == key), None)
+    character: Any = next((c for c in characters if c.id == key), None)
     state = world.new_state()
     name, spells, sheet = "Kris", ["heal_prayer", "rude_buster", "pacify"], load_look("player")[0]
     kind, elements, soul, built = "human", DEFAULT_ELEMENTS, "red", None   # (19f.1; built: 19f.2)
     if character is not None:
         try:
-            progress = load_progress(character.id, world.info.id, repair=False)
+            progress: Any = load_progress(character.id, world.info.id, repair=False)
         except SaveError:
             progress = None
         if progress is not None:
@@ -5389,18 +5453,18 @@ def fight_enemy(model, party, invincible):
     start_test_fight(world, fight, back_to_enemy_editor, enemy_screen.ask, invincible)
 
 
-def start_test_fight(world, fight, back, ask, invincible, game_over=False, background=None):
+def start_test_fight(world, fight, back, asked, invincible, game_over=False, background=None):
     """Fight it now (16a, 16b): a real battle outside a world; back(): to the editor afterwards."""
     close_menu()
     game.state = "testfight"
     game.view = battle_screen
-    game.test_back, game.test_ask = back, ask
+    game.test_back, game.test_ask = back, asked
     battle_screen.soul_fill = fight.party[0].soul or soul_now()   # (19a) your SOUL's colour (19f.1: whoever fights)
     battle_screen.start(fight, world, on_end=end_test_fight, game_over=game_over, rewards=True, background=background)
     toast.show("Test battle: nothing is kept" + (", and you're invincible" if invincible else "") + ". Escape stops it.")
 
 
-def end_test_fight(outcome, choice=None):
+def end_test_fight(outcome, _choice=None):
     battle_screen.active = False
     game.music_before = None
     audio.play_music("menu")
@@ -5514,8 +5578,8 @@ def open_transition_editor(place, transition_id, data, saved=None):
     close_menu()
     game.state = "transitions"
     characters, _problems = list_characters()
-    character = next((c for c in characters if c.id == settings["last_character"]), None)
-    look = character_look(character) if character is not None else None
+    character: Any = next((c for c in characters if c.id == settings["last_character"]), None)
+    look: Any = character_look(character) if character is not None else None
     transition_previewer.look = look.path if look is not None else None
     transition_previewer.name = character.name if character is not None else "Kris"
     transition_previewer.soul = character.soul if character is not None else "red"
@@ -5573,8 +5637,7 @@ def open_room_editor(place, room_id, data, saved=None):
         open_rooms(select=room_id, place_key=place.key, note=(f"Can't open the room: {err}", ERROR_COLOR))
         return
     if room_list.new_room == room_id:   # (18a: a room just made: its Tiles tab first, all of it in view)
-        room_editor._switch(room_editor.TABS.index("Tiles"))
-        room_editor._fit(whole=True)
+        room_editor.show_tiles()
     room_list.new_room = None
 
 
@@ -5610,7 +5673,7 @@ def walk_look(key):
     """The look to walk around as: the character's (by key; its file's path), or the default one."""
     characters, _problems = list_characters()
     character = next((c for c in characters if c.id == key), None)
-    look = character_look(character) if character is not None else None
+    look: Any = character_look(character) if character is not None else None
     return look.path if look is not None else "player"
 
 
@@ -5634,7 +5697,7 @@ def walk_room(layer, party, start):
         toast.show(f"Can't walk around: {err}", ERROR_COLOR)
         return
     if start is None:
-        spawn = room.spawns.get(world.info.start_spawn) or next(iter(room.spawns.values()), None)
+        spawn: Any = room.spawns.get(world.info.start_spawn) or next(iter(room.spawns.values()), None)
         if spawn is None:
             back_to_room_editor()
             toast.show("This room has no spawn point to start at. Add one (or pick one) first.", ERROR_COLOR)
@@ -5825,7 +5888,7 @@ def start_shop(args, done):
                    ERROR_COLOR)
         done()
         return
-    rules = game.session.rules if game.session is not None else None
+    rules: Any = game.session.rules if game.session is not None else None
     money_off = rules is not None and rules.stat("money").off
     view = WorldShopView(args["shop"], shop, world, state, audio, money_off=money_off, server=server)
     music = shop.get("music")
@@ -5870,9 +5933,9 @@ def travel_entries():
             return state.check(compile_condition(condition))
         except ConditionError:
             return False
-    online = game.session is not None and not game.walk_test
+    session: Any = game.session if not game.walk_test else None
     return areas.entries(world.atlas(), state, overworld.room.id, world.info.travel,
-                         [p.get("room") for p in game.session.roster] if online else None, check)
+                         [p.get("room") for p in session.roster] if session is not None else None, check)
 
 
 def start_travel(done):
@@ -5885,7 +5948,7 @@ def start_travel(done):
 
     def arrived():
         p = overworld.player
-        if overworld._stuck(p.x, p.y):   # (something was built right in front of that door)
+        if overworld.is_stuck(p.x, p.y):   # (something was built right in front of that door)
             overworld.unstick()
         done()
     close_menu()
@@ -6178,7 +6241,7 @@ def handle_shop_event(evt):
 
 def live_text(text):
     """What live things say, through your word filter (when it's on)."""
-    return words.clean(text) if settings.get("word_filter") else text
+    return word_filter.clean(text) if settings.get("word_filter") else text
 
 
 def live_on():
@@ -6200,7 +6263,7 @@ def live_place():
 
 def own_look_name():
     """Your character's look, as a live thing can wear it: its name, or "~" and its fingerprint."""
-    look = character_look(game.character) if game.character is not None else None
+    look: Any = character_look(game.character) if game.character is not None else None
     if look is None:
         return "player"
     if look.source == "yours" and look.fingerprint:
@@ -6222,7 +6285,7 @@ def live_link(room_id, only=None, new=False):
         return "~" + fingerprint
     return SimpleNamespace(
         room_id=room_id, staff=session.role is not None, restorer=session.role in ("owner", "admin"),
-        only=only, new=new, own_look=own_look_name(), shared_look=session._shared_look, share=share,
+        only=only, new=new, own_look=own_look_name(), shared_look=session.look_shared, share=share,
         save=lambda layer: session.send_live("save", room=room_id, layer=layer),
         place=lambda thing: session.send_live("place", room=room_id, thing=thing),
         change=lambda thing_id, thing: session.send_live("change", room=room_id, id=thing_id, thing=thing),
@@ -6231,7 +6294,7 @@ def live_link(room_id, only=None, new=False):
         server_shops=session.server_shops, edit_shop=edit_server_shop)   # (16d)
 
 
-def edit_server_shop(shop_id, done=None, from_world=False):
+def edit_server_shop(shop_id, done=None):
     """(16d) The shop editor on one of the server's own shops (None: a new one). Saving sends
     it to the server; nothing is written to the world. done(shop id) afterwards."""
     session = game.session
@@ -6282,9 +6345,9 @@ def open_live_editor(room_id, only=None, new_thing=None, select=None):
         toast.show(f"Can't edit the room: {err}", ERROR_COLOR)
         return
     if select is not None:
-        obj = next((o for o in room_editor.tiled if o.id == select), None)
+        obj: Any = next((o for o in room_editor.tiled if o.id == select), None)
         if obj is not None:
-            room_editor._pick(("tiled", obj.id))
+            room_editor.pick(("tiled", obj.id))
     game.state = "liveedit"
 
 
@@ -6362,9 +6425,11 @@ def live_edit_answer(message):
         game.edit_select = None
         return
     if message.get("busy"):
+        def take_over():
+            game.session.send_live("edit", room=room_id, take=True)
+            close_menu()
         ask(f"{message['busy']} is editing this room. Take it over? What they haven't saved won't be sent.",
-            lambda: (game.session.send_live("edit", room=room_id, take=True), close_menu()),
-            back_to=None, yes="Take it over", no="Leave it")
+            take_over, back_to=None, yes="Take it over", no="Leave it")
         return
     toast.show(str(message.get("error") or "You can't edit this room.")[:200], ERROR_COLOR)
 
@@ -6399,7 +6464,7 @@ def open_place_menu(message):
     if room_id != game.overworld.room.id:
         return
     kinds = [k for k in message.get("kinds") or [] if k in placelib.KINDS]
-    buttons = [(placelib.KIND_NAMES[k], lambda k=k: place_new(k), True) for k in kinds]
+    buttons: list = [(placelib.KIND_NAMES[k], lambda k=k: place_new(k), True) for k in kinds]
     if message.get("staff") and "shop" not in kinds:   # (16d: a server older than 16d has no shops)
         buttons.append(("Shop (the server needs 16d)", None, False))
     buttons.append(("Back", close_menu, True))
@@ -6457,7 +6522,9 @@ def live_f():
     who = thing.get("by_name", "?")
     when = time.strftime("%d %b %H:%M", time.localtime(thing["at"])) if thing.get("at") else ""
     may = (mine or staff) and live_on()
-    edit = lambda: open_live_editor(room_id, only=thing["id"])
+
+    def edit():
+        open_live_editor(room_id, only=thing["id"])
     if thing["kind"] == "shop":   # (16d) the shopkeeper, or the shop they open
         def edit():
             server = thing.get("server") and thing.get("shop") in game.session.server_shops
@@ -6466,11 +6533,14 @@ def live_f():
                            [("Edit the shopkeeper", lambda: open_live_editor(room_id, only=thing["id"]), True),
                             ("Edit the shop", lambda: edit_server_shop(thing["shop"]), bool(server and staff)),
                             ("Back", close_menu, True)])
+
+    def who_placed():
+        close_menu()
+        toast.show(f"{label} was placed by {who}" + (f" on {when}." if when else "."))
     buttons = [("Edit", edit, may),
                ("Move", lambda: start_carrying(room_id, thing), may),
                ("Remove", lambda: ask_remove(room_id, thing), mine or staff),
-               ("Who placed it", lambda: (close_menu(), toast.show(f"{label} was placed by {who}"
-                                                                     + (f" on {when}." if when else "."))), True)]
+               ("Who placed it", who_placed, True)]
     if not mine:
         buttons.append(("Report", lambda: report_thing(room_id, thing), True))
     buttons.append(("Back", close_menu, True))
@@ -6479,8 +6549,11 @@ def live_f():
 
 def ask_remove(room_id, thing):
     label = thing.get("name") or placelib.KIND_NAMES[thing["kind"]]
-    ask(f"Remove {label}? Everyone sees it go.", lambda: (close_menu(), game.session.send_live(
-        "remove", room=room_id, id=thing["id"])), back_to=None, yes="Remove", no="Keep it")
+
+    def remove():
+        close_menu()
+        game.session.send_live("remove", room=room_id, id=thing["id"])
+    ask(f"Remove {label}? Everyone sees it go.", remove, back_to=None, yes="Remove", no="Keep it")
 
 
 def report_thing(room_id, thing):
@@ -6504,7 +6577,7 @@ def start_carrying(room_id, thing):
     close_menu()
     ow = game.overworld
     sprite = thing.get("sprite") or {"person": "player", "chest": placelib.CHEST_LOOK, "travel": placelib.TRAVEL_LOOK}.get(thing["kind"])
-    sheet = ow.world.sheet(sprite)[0] if sprite else None
+    sheet: Any = ow.world.sheet(sprite)[0] if sprite else None
     if thing["kind"] in placelib.RECT_KINDS:
         size = (thing["w"], thing["h"])
     else:
@@ -6724,7 +6797,7 @@ def reload_settings():
     settings.update(loaded)
     for widget, key in settings_widgets:
         if isinstance(widget, Slider):
-            widget.value = widget._snap(float(settings[key]))
+            widget.value = widget.snap(float(settings[key]))
         elif hasattr(widget, "set_value"):
             widget.set_value(settings[key])
     refresh_master()
@@ -6754,6 +6827,7 @@ char_menu.on_settings = lambda: open_settings(True)
 
 class NoKeys:
     """pygame.key.get_pressed() with nothing held: what walking sees while you type in chat."""
+
     def __getitem__(self, key):
         return False
 
@@ -6825,20 +6899,55 @@ if upnp.record_file().exists():
 # (18a fix 1) Your data in one place: an older version's to bring in, the first time; a newer one's warning
 offer_older_data()
 
+
+def update_session():
+    """Each frame on a server: what came from it, and whether we're still on it."""
+    session: Any = game.session
+    session.update(dt)   # online: the server doesn't pause (16c.5: nor while editing a room; 16d: shopping)
+    handle_live_events()
+    if game.session is not None:
+        handle_shop_events()   # (16d)
+        handle_trade_events()  # (16e)
+        handle_games()         # (19f.3)
+    if game.session is None:
+        return
+    for incoming in session.take_chat():
+        chat.receive(incoming)
+    for incoming in session.take_coop():
+        handle_coop(incoming)
+    battle_screen.expire_asks()   # (16b.5: asking to join times out even while paused)
+    offer_invite()
+    offer_challenge()
+    offer_trade_ask()   # (16e)
+    if session.lost:
+        return_to_title(save=False)
+        toast.show(f"Disconnected: {session.lost}", ERROR_COLOR)
+    elif (session.needs_agree and not rules_screen.visible and not confirm_menu.visible
+          and not game.overworld.busy and game.state == "overworld"
+          and game.transition is None):   # new rules: once you're free
+        show_changed_rules()
+
+
+def form_now():
+    """The form you're in, in a world, or None."""
+    world: Any = game.overworld
+    return world.player.form if world is not None else None
+
+
 # --- Main loop ---
 key_repeat = KeyRepeat()   # (17b fix 1: holding Backspace keeps deleting, wherever you type)
 while running:
-    mouse_pos = pygame.mouse.get_pos()
+    mouse_at = pygame.mouse.get_pos()
     game.time += dt
     audio.update(dt)
 
     if game.sample:   # a voice sample: a few blips in a row
-        path, left, wait = game.sample
+        sample_path, blips, wait = game.sample
         wait -= dt
         if wait <= 0:
-            audio.play_sfx(path)
-            left, wait = left - 1, 0.07
-        game.sample = [path, left, wait] if left > 0 else None
+            audio.play_sfx(sample_path)
+            blips, wait = blips - 1, 0.07
+        game.sample = [sample_path, blips, wait] if blips > 0 else None
 
     for event in with_paste(key_repeat.feed(pygame.event.get(), dt)):   # (19e fix 2: Ctrl+V)
         if event.type == pygame.QUIT:
@@ -6897,28 +7006,7 @@ while running:
     pause_edit_button.enabled = live_can_edit()
     players_screen.tick()
     if game.state in ("overworld", "battle", "liveedit", "shop", "liveshop") and game.session is not None:
-        game.session.update(dt)   # online: the server doesn't pause (16c.5: nor while editing a room; 16d: shopping)
-        handle_live_events()
-        if game.session is not None:
-            handle_shop_events()   # (16d)
-            handle_trade_events()  # (16e)
-            handle_games()         # (19f.3)
-        for message in game.session.take_chat():
-            chat.receive(message)
-        for message in game.session.take_coop():
-            handle_coop(message)
-        battle_screen.expire_asks()   # (16b.5: asking to join times out even while paused)
-        offer_invite()
-        offer_challenge()
-        offer_trade_ask()   # (16e)
-        if game.session.lost:
-            reason = game.session.lost
-            return_to_title(save=False)
-            toast.show(f"Disconnected: {reason}", ERROR_COLOR)
-        elif (game.session.needs_agree and not rules_screen.visible and not confirm_menu.visible
-              and not game.overworld.busy and game.state == "overworld"
-              and game.transition is None):   # new rules: once you're free
-            show_changed_rules()
+        update_session()
     elif game.state == "menu":
         if game.asking is not None:
             if join_menu.visible:
@@ -6952,7 +7040,7 @@ while running:
 
     if chat.typing and (rules_screen.visible or TextField.focused is not None):
         chat.input.close()   # no chat on the rules screen; a text field was clicked
-    chat.form = game.overworld.player.form if game.overworld is not None else None   # (19f.1.5: its faces)
+    chat.form = form_now()   # (19f.1.5: its faces)
     chat.update(dt)
     watch_screen_change()   # (19d fix 1: a quick fade from the screen before)
     if game.state == "overworld" and games_play.contest is not None:   # (19f.3)
@@ -6961,7 +7049,7 @@ while running:
         games_play.contest_update(dt, NoKeys() if chat.typing or any_submenu_open() else pygame.key.get_pressed())
         if games_play.contest is not None:
             games_play.contest_draw(screen)
-        draw_menus(mouse_pos)
+        draw_menus(mouse_at)
         chat.draw_ui(screen)
     elif game.state == "overworld":
         paused = any_submenu_open()
@@ -6983,7 +7071,7 @@ while running:
         if trade_screen.visible:   # (16e: a trade, likewise)
             trade_screen.update(dt)
             trade_screen.draw(screen)
-        draw_menus(mouse_pos)   # (19d fix 1: the dimming and menus, fading out too)
+        draw_menus(mouse_at)   # (19d fix 1: the dimming and menus, fading out too)
         chat.draw_ui(screen)   # the chat log and the box you type in, over everything
 
     elif game.state == "battle":
@@ -6999,7 +7087,7 @@ while running:
             game.overworld.animate_others(dt)
         game.view.draw(screen)
         chat.draw_battle(screen)   # bubbles, and chat boxes in place of the flavor line
-        draw_menus(mouse_pos)   # (19d fix 1: the dimming and menus, fading out too)
+        draw_menus(mouse_at)   # (19d fix 1: the dimming and menus, fading out too)
         chat.draw_ui(screen)
         if not paused and game.view is battle_screen:
             battle_screen.draw_ask(screen)   # (16b.5: someone asking to join, over the chat's hint)
@@ -7012,43 +7100,43 @@ while running:
         if game.session is not None:
             game.overworld.animate_others(dt)
         shop_screen.draw(screen)
-        draw_menus(mouse_pos)   # (19d fix 1: the dimming and menus, fading out too)
+        draw_menus(mouse_at)   # (19d fix 1: the dimming and menus, fading out too)
         chat.draw_ui(screen)
 
     elif game.state in ("patterns", "enemies", "battles", "testfight", "rooms", "liveedit", "items", "shops",
                         "shoptest", "liveshop", "lookimport", "library", "drawface", "transitions", "souls",
                         "vessel", "vesselsteps", "parts"):
         asking = any_submenu_open()
-        view = {"patterns": pattern_editor, "enemies": enemy_editor, "battles": battle_editor,
-                "testfight": battle_screen, "rooms": room_editor, "liveedit": room_editor,
-                "items": item_editor, "shops": shop_editor, "shoptest": shop_screen,
-                "liveshop": shop_editor, "lookimport": look_importer, "library": library_screen,
-                "drawface": face_editor, "transitions": transition_editor, "souls": soul_editor,
-                "vessel": vessel_maker, "vesselsteps": vessel_steps, "parts": parts_editor}[game.state]
+        editor_view = {"patterns": pattern_editor, "enemies": enemy_editor, "battles": battle_editor,
+                       "testfight": battle_screen, "rooms": room_editor, "liveedit": room_editor,
+                       "items": item_editor, "shops": shop_editor, "shoptest": shop_screen,
+                       "liveshop": shop_editor, "lookimport": look_importer, "library": library_screen,
+                       "drawface": face_editor, "transitions": transition_editor, "souls": soul_editor,
+                       "vessel": vessel_maker, "vesselsteps": vessel_steps, "parts": parts_editor}[game.state]
         if not asking:
-            view.update(dt, pygame.key.get_pressed())
+            editor_view.update(dt, pygame.key.get_pressed())
         if game.state == "enemies" and not (enemy_editor.visible or enemy_editor.importer.visible):
             screen.fill("black")   # (the editor is away: a pattern's "Start from" shows over nothing)
-        view.draw(screen)
-        draw_menus(mouse_pos)   # (19d fix 1: the dimming and menus, fading out too)
+        editor_view.draw(screen)
+        draw_menus(mouse_at)   # (19d fix 1: the dimming and menus, fading out too)
 
     elif game.state == "menu":
         if any_submenu_open():
-            for submenu in submenus:
-                submenu.update(mouse_pos)
+            for one_menu in submenus:
+                one_menu.update(mouse_at)
         else:  # main buttons are hidden behind a submenu, so they can't be hovered
-            for button in main_buttons:
-                button.update(mouse_pos)
+            for main_button in main_buttons:
+                main_button.update(mouse_at)
 
         screen.blit(main_menu_surface, (0, 0))
         screen.blit(version_label, version_label.get_rect(bottomright=(WINDOW_SIZE[0] - 14, WINDOW_SIZE[1] - 10)))
 
         if not any_submenu_open():
-            for button in main_buttons:
-                button.draw(screen)
+            for main_button in main_buttons:
+                main_button.draw(screen)
 
-        for submenu in submenus:
-            submenu.draw(screen)
+        for one_menu in submenus:
+            one_menu.draw(screen)
 
     draw_screen_fade()   # (19d fix 1)
     if game.transition is not None:

@@ -32,6 +32,7 @@ changing, and capped stats and flags stay at or under their cap.
 """
 import random
 import re
+from typing import Any
 
 MAX_FLAGS = 2000
 MAX_ITEMS = 500
@@ -49,7 +50,7 @@ DEFAULT_START = {"lv": 1, "max_hp": 20, "at": 10, "df": 10, "exp": 0, "money": 0
 _ID = re.compile(r"[A-Za-z0-9_-]{1,64}")
 _CONDITION = re.compile(
     r"\s*(!)?\s*(item:|stat:)?([A-Za-z0-9_-]{1,64})\s*(?:(==|!=|>=|<=|>|<)\s*(\S(?:.*\S)?))?\s*")
-_FILL = re.compile(r"\{\{|\{(item:|stat:)?([A-Za-z0-9_-]{1,64})\}")
+_FILL = re.compile(r"\{\{|\{(item:|stat:)?([A-Za-z0-9_-]{1,64})}")
 
 
 class _NoRules:
@@ -63,7 +64,7 @@ class _NoRules:
         return 0
 
     @staticmethod
-    def slot(_item):
+    def slot(_item) -> Any:
         return None
 
     @staticmethod
@@ -84,12 +85,12 @@ class GameState:
         self.items = {}       # item id -> count, in the order they were first picked up
         self.once = set()     # triggers that have already run ("room:object")
         start = self.rules.start
-        self.stats = {name: start.get(name, DEFAULT_START[name])
-                      for name in NUMBER_STATS if name != "hp"}
+        self.stats: Any = {name: start.get(name, DEFAULT_START[name])
+                           for name in NUMBER_STATS if name != "hp"}
         self.stats["hp"] = self.stats["max_hp"]
-        self.equipped = {slot: None for slot in SLOTS}
+        self.equipped: dict = {slot: None for slot in SLOTS}
         for slot in SLOTS:
-            item = start.get(slot)
+            item: Any = start.get(slot)
             if item and self.rules.slot(item) == slot:
                 self.equipped[slot] = item
 
@@ -98,7 +99,7 @@ class GameState:
     def get(self, flag):
         return self.flags.get(flag, 0)
 
-    def set(self, flag, value=True):
+    def set(self, flag, value: Any = True):
         if not _ID.fullmatch(str(flag)):
             return
         if flag not in self.flags and len(self.flags) >= MAX_FLAGS:
@@ -186,12 +187,13 @@ class GameState:
 
     def heal(self, amount=None):
         """Restore HP (all of it if amount is None). Returns how much was restored."""
-        before = self.stats["hp"]
+        before: Any = self.stats["hp"]
         self.change("hp", set_to=self.stats["max_hp"] if amount is None else before + amount)
         return self.stats["hp"] - before
 
     def next_level(self):
         """EXP still needed for the next LV, or None at the top level (or with no levels)."""
+        lv: Any
         levels, lv = self.rules.levels, self.stats["lv"]
         if lv - 1 < len(levels):
             return max(0, levels[lv - 1] - self.stats["exp"])
@@ -199,7 +201,7 @@ class GameState:
 
     def _level_up(self):
         levels, growth = self.rules.levels, self.rules.growth
-        top = MAX_LV
+        top: Any = MAX_LV
         if self.limits is not None:
             off, cap = self.limits.stat_limit("lv")
             top = self.stats["lv"] if off else min(MAX_LV, cap if cap is not None else MAX_LV)
@@ -287,26 +289,28 @@ class GameState:
         """Rebuild from to_dict() output. Anything invalid is skipped, never trusted."""
         state = cls(rules)
         data = data if isinstance(data, dict) else {}
-        flags = data.get("flags") if isinstance(data.get("flags"), dict) else {}
+        flags: Any = data.get("flags") if isinstance(data.get("flags"), dict) else {}
+        value: Any
         for name, value in list(flags.items())[:MAX_FLAGS]:
             if isinstance(value, (bool, int, float, str)):
                 state.set(name, value)
-        items = data.get("items") if isinstance(data.get("items"), dict) else {}
+        items: Any = data.get("items") if isinstance(data.get("items"), dict) else {}
         for name, count in list(items.items())[:MAX_ITEMS]:
             if type(count) is int:
                 state.give(name, count)
-        once = data.get("once") if isinstance(data.get("once"), list) else []
+        once: Any = data.get("once") if isinstance(data.get("once"), list) else []
         state.once = {x for x in once[:10000] if isinstance(x, str) and len(x) <= 200}
-        stats = data.get("stats") if isinstance(data.get("stats"), dict) else {}
+        stats: Any = data.get("stats") if isinstance(data.get("stats"), dict) else {}
         for name in ("lv", "max_hp", "at", "df", "money", "hp"):  # hp after max_hp
             if type(stats.get(name)) is int:
                 state.change(name, set_to=stats[name])
         if type(stats.get("exp")) is int:  # set directly: LV was saved as it was
             state.stats["exp"] = max(0, min(STAT_LIMIT, stats["exp"]))
-        equipped = data.get("equipped") if isinstance(data.get("equipped"), dict) else {}
+        equipped: Any = data.get("equipped") if isinstance(data.get("equipped"), dict) else {}
+        slot: Any
         for slot in SLOTS:
             if slot in equipped:
-                item = equipped[slot]
+                item: Any = equipped[slot]
                 ok = item is None or (isinstance(item, str) and _ID.fullmatch(item)
                                       and state.rules.slot(item) == slot)
                 if ok:
@@ -318,7 +322,7 @@ def compile_condition(raw):
     """Turn a condition (string or JSON object) into a function of GameState.
     Raises ConditionError with a readable reason if it can't be understood."""
     if isinstance(raw, bool):
-        return lambda state, value=raw: value
+        return lambda state, v=raw: v
     if isinstance(raw, str):
         return _compile_text(raw)
     if isinstance(raw, dict) and len(raw) == 1:
@@ -346,6 +350,7 @@ def _compile_text(text):
     if not match:
         raise ConditionError(f"{text!r} isn't a condition (try \"flag\", \"!flag\", "
                              "\"flag >= 3\" or \"item:name\")")
+    raw_value: Any
     negate, prefix, name, op, raw_value = match.groups()
     if prefix == "stat:" and name not in NUMBER_STATS + SLOTS:
         raise ConditionError(f"{text!r}: there's no stat '{name}' (stats: "
@@ -374,7 +379,7 @@ def _compile_text(text):
     return test
 
 
-def _parse_value(text):
+def _parse_value(text: Any):
     lowered = text.lower()
     if lowered in ("true", "false"):
         return lowered == "true"

@@ -16,6 +16,7 @@ fourth, each from dark to light (vesselset.py). Nobody has to know: drawings are
 changeable() finds up to four of them with their shades.
 """
 import colorsys
+from typing import Any
 
 import pygame
 
@@ -36,11 +37,11 @@ FILL, LINE = (198, 214, 228), (150, 172, 192)       # the faint body
 DOTS = {"extra": ((250, 60, 60), (60, 250, 60), (60, 60, 250), (250, 250, 60)),
         "set": ((250, 60, 60), (60, 60, 250), (60, 250, 60), (250, 60, 250))}
 NEAR = 10                                  # how much an art program may change a colour by saving it
-DARK = 60                                  # anything darker is an outline, and stays
-_LAYOUTS = {"extra": ((("hair", 0, 0), ("top", 1, 0), ("face", 0, 1), ("bottom", 1, 1), ("ears", 0, 2), ("tail", 1, 2),
-                       ("extra", 0, 3), ("extra2", 1, 3)), 2, 4),
-            "set": ((("body", 0, 0), ("top", 0, 1), ("bottom", 0, 2), ("face", 0, 3), ("ears", 1, 3), ("hair", 2, 3),
-                     ("tail", 0, 4), ("extra", 1, 4), ("extra2", 2, 4)), 3, 5)}
+DARK: Any = 60                                  # anything darker is an outline, and stays
+_LAYOUTS: Any = {"extra": ((("hair", 0, 0), ("top", 1, 0), ("face", 0, 1), ("bottom", 1, 1), ("ears", 0, 2), ("tail", 1, 2),
+                            ("extra", 0, 3), ("extra2", 1, 3)), 2, 4),
+                 "set": ((("body", 0, 0), ("top", 0, 1), ("bottom", 0, 2), ("face", 0, 3), ("ears", 1, 3), ("hair", 2, 3),
+                          ("tail", 0, 4), ("extra", 1, 4), ("extra2", 2, 4)), 3, 5)}
 _BLOCK = (3 * (CELL[0] + GAP) + 10, CELL[1] + 26)
 _TOP, _LEFT, _KEY = 48, 10, 44
 
@@ -88,7 +89,7 @@ def _ghost(body, facing, step):
     return _ghosts[key]
 
 
-def guide(kind, drawings=None, colours=None, body=None):
+def guide(kind: Any, drawings=None, colours=None, body=None):
     """The sheet as a Surface. drawings: {slot: {(row, col): Canvas}} already on it, in the parts' own greys;
     colours: {slot: [four]}. body: the PartSet it's for, when that isn't the starter set."""
     from paths import FONTS_DIR
@@ -97,8 +98,8 @@ def guide(kind, drawings=None, colours=None, body=None):
     surface = pygame.Surface(size_of(kind), pygame.SRCALPHA)
     ink, faint = (70, 70, 90), (140, 140, 160)
 
-    def write(text, x, y, colour=ink):
-        surface.blit(small.render(text, False, colour), (x, y))
+    def write(text, left, top, its_colour=ink):
+        surface.blit(small.render(text, False, its_colour), (left, top))
     for i, dot in enumerate(DOTS[kind]):
         surface.fill((*dot, 255), (i, 0, 1, 1))
     write("Linked Reality: vessel parts" if kind == "extra" else "Linked Reality: a whole set of vessel parts", _LEFT, 4)
@@ -186,7 +187,7 @@ def _pixels(canvases):
     return count
 
 
-def _repaint(canvases, change):
+def repaint(canvases, change):
     """The same drawings with every colour changed: change(colour) -> colour."""
     known, out = {}, {}
     for key, canvas in canvases.items():
@@ -201,7 +202,7 @@ def _repaint(canvases, change):
     return out
 
 
-def _paint(channel, level):
+def paint(channel, level):
     """How a sheet says "this colour, this dark"."""
     return [(level, level, level), (level, 0, 0), (0, 0, level), (0, level, 0)][channel]
 
@@ -213,7 +214,7 @@ def _light(colour):
 def _keep(colour):
     """A colour that stays as it's drawn: a hair's breadth away when it means one of the part's own."""
     r, g, b = colour
-    if len(vesselset._meaning(r, g, b)) == 3:
+    if len(vesselset.meaning_of(r, g, b)) == 3:
         return colour
     if r == g == b:
         return (r, g, b - 1) if r else (1, 1, 0)
@@ -237,17 +238,18 @@ def changeable(canvases, order=(0, 1, 2, 3)):
     count = _pixels(canvases.values())
     inked = {c: n for c, n in count.items() if max(c) >= DARK}
     if sum(inked.values()) * 4 < sum(count.values()):              # (nearly all dark: that's its colour, then)
-        inked = {c: n for c, n in count.items() if max(c) >= DARK // 3}
+        inked = {c: n for c, n in count.items() if any(v >= DARK // 3 for v in c)}
     families = []                                                  # [[hue, {colour: how many}]]
     for colour in sorted(inked, key=lambda c: (-inked[c], c)):
         hue, _strong = _family(colour)
         for one in families:
-            if (hue is None) == (one[0] is None) and (hue is None or min(abs(hue - one[0]), 1 - abs(hue - one[0])) <= .055):
+            apart: float = 0.0 if hue is None or one[0] is None else abs(hue - one[0])
+            if (hue is None) == (one[0] is None) and (apart <= .055 or 1 - apart <= .055):
                 one[1][colour] = inked[colour]
                 break
         else:
             families.append([hue, {colour: inked[colour]}])
-    families.sort(key=lambda one: -sum(one[1].values()))
+    families.sort(key=lambda each: -sum(each[1].values()))
     colours, change = [None] * 4, {}
     for channel, (_hue, members) in zip(order, families):
         middle = max(members, key=lambda c: (members[c], c))
@@ -256,17 +258,17 @@ def changeable(canvases, order=(0, 1, 2, 3)):
         for colour in members:
             level = MIDDLE if colour == middle else min(
                 shades, key=lambda s: sum((a - b) ** 2 for a, b in zip(s[1], colour)) + 2 * (_light(s[1]) - _light(colour)) ** 2)[0]
-            change[colour] = _paint(channel, level)
-    return _repaint(canvases, lambda c: change.get(c) or _keep(c)), colours
+            change[colour] = paint(channel, level)
+    return repaint(canvases, lambda c: change.get(c) or _keep(c)), colours
 
 
 def as_drawn(canvases, colours):
     """The drawings in the colours they have now, for good."""
-    return _repaint(canvases, lambda c: _keep(_shown(c, colours)))
+    return repaint(canvases, lambda c: _keep(_shown(c, colours)))
 
 
 def _shown(colour, colours):
-    about = vesselset._meaning(*colour)
+    about = vesselset.meaning_of(*colour)
     if len(about) == 3:
         return colour
     base = (colours or [None] * 4)[about[0]]
@@ -275,7 +277,7 @@ def _shown(colour, colours):
 
 def in_colour(canvas, colours):
     """A sheet's frame in real colours."""
-    return _repaint({0: canvas}, lambda c: _shown(c, colours))[0]
+    return repaint({0: canvas}, lambda c: _shown(c, colours))[0]
 
 
 def palette(colours):
@@ -293,12 +295,11 @@ def from_colour(canvases, colours, before=()):
     known = {}
     levels = [set(SHADES) for _ in range(4)]
     for r, g, b in _pixels(before):
-        about = vesselset._meaning(r, g, b)
+        about = vesselset.meaning_of(r, g, b)
         if len(about) == 2:
             levels[about[0]].add(about[1])
     for channel in (3, 2, 1, 0):                      # (the first colour wins when two are the same)
         if colours[channel]:
             for level in sorted(levels[channel], key=lambda v: v in SHADES):
-                known[shade(rgb(colours[channel]), level)] = _paint(channel, level)
-    return _repaint(canvases, lambda c: known.get(c) or _keep(c))
-
+                known[shade(rgb(colours[channel]), level)] = paint(channel, level)
+    return repaint(canvases, lambda c: known.get(c) or _keep(c))

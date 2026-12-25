@@ -44,6 +44,7 @@ To games:
 """
 import math
 import time
+from typing import Any
 
 import versions
 from chat import Command
@@ -107,7 +108,7 @@ class Trades:
             return "Only staff can ask for trades on this server."
         return None
 
-    def _busy(self, player, you=False):
+    def is_busy(self, player, you=False):
         """Why this player can't trade right now, or None. you: said to them ("You're...")."""
         who, are = ("You", "'re") if you else (player.name, " is")
         if player in getattr(self.server.coop, "of", {}) or player.battle:
@@ -125,12 +126,12 @@ class Trades:
         return None
 
     def _near(self, a, b):
-        room = self.server.rooms.get(a.room) if a.room else None
+        room: Any = self.server.rooms.get(a.room) if a.room else None
         if room is None or b.room != a.room:
             return False
         return math.hypot(a.x - b.x, a.y - b.y) <= NEAR_TILES * room.tile + 1
 
-    def _player(self, pid):
+    def _player(self, pid) -> Any:
         return next((p for p in self.server.players.values() if p.id == pid and p.status == "joined"), None)
 
     def _items(self):
@@ -148,10 +149,11 @@ class Trades:
     def _trade_command(self, player, rest, _face):
         if not rest:
             return self.server.chat.reply(player, "Type /trade and the name of someone in the room.")
-        target, _left = self.server.chat._named(player, rest, self.server.chat._in_room(player))
+        target, _left = self.server.chat.named(player, rest, self.server.chat.in_room(player))
         if target is None:
             return self.server.chat.reply(player, "No one in this room goes by that name.")
         self._ask(player, target)
+        return None
 
     def on_message(self, player, message):
         action = message.get("do")
@@ -159,13 +161,15 @@ class Trades:
         if handler is not None:
             handler(player, message)
 
-    def _refuse(self, player, why):
+    @staticmethod
+    def _refuse(player, why):
         player.conn.send({"t": "trade", "do": "refused", "why": why})
 
     def _on_ask(self, player, message):
         target = self._player(message.get("to"))
         if target is None:
-            return self._refuse(player, "They've left.")
+            self._refuse(player, "They've left.")
+            return
         self._ask(player, target)
 
     def _ask(self, player, target):
@@ -180,9 +184,9 @@ class Trades:
             why = (f"{target.name}'s game can't trade: trades need "
                    f"{versions.shown(versions.FEATURES['trades'])} or newer.")
         if why is None:
-            why = self._busy(player, you=True)
+            why = self.is_busy(player, you=True)
         if why is None:
-            why = self._busy(target)
+            why = self.is_busy(target)
         if why is None and not self._near(player, target):
             why = f"Get closer to {target.name} first."
         if why is None and any(r.asker is player for r in self.requests.values()):
@@ -190,20 +194,22 @@ class Trades:
         if why is None and any(r.asked is target or r.asker is target for r in self.requests.values()):
             why = f"{target.name} is answering someone else. Try again soon."
         if why is None:
-            at = self.declined.get((player.player_id, target.player_id))
+            at: Any = self.declined.get((player.player_id, target.player_id))
             if at is not None and time.monotonic() - at < ASK_AGAIN:
                 why = f"Wait a little before asking {target.name} again."
         if why is not None:
-            return self._refuse(player, why)
+            self._refuse(player, why)
+            return None
         request = Request(self.next_id, player, target)
         self.next_id += 1
         self.requests[request.id] = request
         target.conn.send({"t": "trade", "do": "asked", "request": request.id,
                           "from": {"id": player.id, "name": player.name}})
         player.conn.send({"t": "trade", "do": "sent", "name": target.name})
+        return None
 
     def _on_answer(self, player, message):
-        request = self.requests.get(message.get("request"))
+        request: Any = self.requests.get(message.get("request"))
         if request is None or request.asked is not player:
             return
         del self.requests[request.id]
@@ -214,7 +220,7 @@ class Trades:
             asker.conn.send({"t": "trade", "do": "declined", "name": player.name,
                              "why": why if why in ("nobody", "busy") else ""})
             return
-        why = self._busy(asker) or self._busy(player)
+        why = self.is_busy(asker) or self.is_busy(player)
         if why is None and asker.status != "joined":
             why = f"{asker.name} has left."
         if why is None and not self._near(asker, player):
@@ -271,11 +277,13 @@ class Trades:
             return
         if trade.swapping:
             self._note(player, trade, "Wait: the trade is going through.")
-            return self._send_table(trade, only=player)
+            self._send_table(trade, only=player)
+            return
         offer, why = self._check_offer(message)
         if why is not None:
             self._note(player, trade, why)
-            return self._send_table(trade, only=player)
+            self._send_table(trade, only=player)
+            return
         if offer == trade.offers[player]:
             return
         trade.offers[player] = offer
@@ -289,15 +297,18 @@ class Trades:
             return
         if message.get("on") is not True:
             trade.confirmed.discard(player)
-            return self._send_table(trade)
+            self._send_table(trade)
+            return
         if time.monotonic() < trade.wait_until:
-            return self._send_table(trade, only=player)   # (its "wait" greys Confirm again)
+            self._send_table(trade, only=player)   # (its "wait" greys Confirm again)
+            return
         trade.confirmed.add(player)
         self._send_table(trade)
         if len(trade.confirmed) == 2:
             self._start_swap(trade)
 
-    def _send_table(self, trade, only=None):
+    @staticmethod
+    def _send_table(trade, only=None):
         wait = max(0.0, round(trade.wait_until - time.monotonic(), 2))
         for p in trade.sides if only is None else (only,):
             other = trade.other(p)
@@ -305,12 +316,14 @@ class Trades:
                          "them": trade.offers[other], "you_ok": p in trade.confirmed,
                          "them_ok": other in trade.confirmed, "wait": wait, "swapping": trade.swapping})
 
-    def _note(self, player, trade, text):
+    @staticmethod
+    def _note(player, trade, text):
         player.conn.send({"t": "trade", "do": "note", "trade": trade.id, "text": text})
 
     # --- The swap ---
 
-    def _start_swap(self, trade):
+    @staticmethod
+    def _start_swap(trade):
         trade.swapping, trade.held, trade.started = True, set(), time.monotonic()
         for p in trade.sides:
             p.conn.send({"t": "trade", "do": "hold", "trade": trade.id, "give": trade.offers[p],
@@ -324,7 +337,8 @@ class Trades:
             why = {"money": f"{player.name} doesn't have that much money any more.",
                    "full": f"{player.name} can't carry all of that."}.get(
                 message.get("why"), f"{player.name} doesn't have all of that any more.")
-            return self._release(trade, why)
+            self._release(trade, why)
+            return
         trade.held.add(player)
         if len(trade.held) == 2:
             self._finish(trade)
@@ -358,7 +372,7 @@ class Trades:
             p.conn.send({"t": "trade", "do": "done", "trade": trade.id,
                          "text": f"You gave {gave}. You got {got}."})
         self.server.mod.note_trade(a, b, f"{a.name} gave {self._what(trade.offers[a])}; "
-                                         f"{b.name} gave {self._what(trade.offers[b])}.")
+                                   f"{b.name} gave {self._what(trade.offers[b])}.")
         self._end(trade)
 
     def _end(self, trade):

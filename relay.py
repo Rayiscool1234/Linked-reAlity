@@ -124,7 +124,7 @@ def write_json(path, data):
 class Usage:
     """Bytes sent this calendar month (UTC), kept in a file across restarts."""
 
-    def __init__(self, path, cap_bytes, stop_new_fraction):
+    def __init__(self, path, cap_bytes: float, stop_new_fraction):
         self.path = Path(path)
         self.cap = cap_bytes
         self.stop_new = cap_bytes * stop_new_fraction   # (cap 0: never)
@@ -377,21 +377,26 @@ class Relay:
         checked = check_token(self.secret, message.get("token")) if message.get("t") == "pair" else None
         role = message.get("role")
         if checked is None or role not in ("host", "player"):
-            return self._refuse(entry, "The relay didn't accept this connection (a bad or old token).")
+            self._refuse(entry, "The relay didn't accept this connection (a bad or old token).")
+            return
         session, host = checked
         if self.usage.full:
             if not self.warned_full:
                 self.warned_full = True
                 self.log(f"[relay] refusing new sessions: {self.usage.text()}")
-            return self._refuse(entry, "The relay has used its traffic for this month, so it can't "
-                                       "take new games until the 1st. Ask the host to open a port.")
+            self._refuse(entry, "The relay has used its traffic for this month, so it can't "
+                                "take new games until the 1st. Ask the host to open a port.")
+            return
         if self.sessions >= self.max_sessions:
-            return self._refuse(entry, "The relay is full right now. Try again in a while.")
+            self._refuse(entry, "The relay is full right now. Try again in a while.")
+            return
         if sum(1 for pipe, _s in self.pipes.values() if pipe.host == host) // 2 >= self.per_host:
-            return self._refuse(entry, "This game already has as many relayed players as allowed.")
+            self._refuse(entry, "This game already has as many relayed players as allowed.")
+            return
         slot = self.pending.setdefault(session, {})
         if role in slot:
-            return self._refuse(entry, "Someone already used this token.")
+            self._refuse(entry, "Someone already used this token.")
+            return
         entry.session, entry.host, entry.role = session, host, role
         entry.arrived = time.monotonic()
         slot[role] = entry
@@ -469,9 +474,9 @@ class Relay:
                 self._close_sock(side.sock)
         if not any(p is not pipe and p.host == pipe.host for p, _s in self.pipes.values()):
             self.host_buckets.pop(pipe.host, None)
-        seconds = time.monotonic() - pipe.started
+        seconds: float = time.monotonic() - pipe.started
         self.log(f"[relay] a session with {pipe.host} ended ({why}) after {seconds:.0f} s, "
-                 f"{pipe.bytes / 1024:.0f} KB")
+                 f"{float(pipe.bytes) / 1024:.0f} KB")
 
     def _refuse(self, entry, reason):
         entry.conn.send({"t": "refuse", "reason": reason})

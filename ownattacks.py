@@ -32,6 +32,7 @@ import copy
 import json
 import math
 from dataclasses import dataclass
+from typing import Any
 
 from bullets import CENTER, MAX_BULLETS, STEP, Wave
 from patterns import BLUE, COLORS, MAX_FILE_BYTES, MAX_SPAWNERS, ORANGE, parse_pattern
@@ -128,13 +129,13 @@ def over(data, limits):
     return reasons
 
 
-def fit(data, limits):
+def fit(data: Any, limits):
     """(the attack scaled down to fit the limits, what changed), or (None, why) when it can't
     be used at all. The same data and limits always give the same result, and fitting a
     fitted attack changes nothing."""
     if not isinstance(data, dict) or len(json.dumps(data, default=str)) > MAX_FILE_BYTES:
         return None, ["not a pattern"]
-    data = copy.deepcopy(data)
+    data: Any = copy.deepcopy(data)
     changed = []
     spawners = [copy.deepcopy(s) for s in data.get("spawners") or [] if isinstance(s, dict)][:MAX_SPAWNERS]
     data["spawners"] = spawners   # (each its own copy, even if the same one was listed twice)
@@ -247,10 +248,11 @@ def fit_me(me, limits, allowed):
     if not isinstance(me, dict):
         return me
     me = dict(me)
-    raw = me.get("own") if isinstance(me.get("own"), dict) else {}
+    raw: Any = me.get("own") if isinstance(me.get("own"), dict) else {}
     attacks = [a for a in me.get("attacks") or [] if isinstance(a, str)] if isinstance(me.get("attacks"), list) else []
     fitted = {}
     if allowed:
+        pattern_id: Any
         for pattern_id in own_ids(attacks):
             if pattern_id in raw and pattern_id not in fitted and len(fitted) < MAX_OWN:
                 data, _changed = fit(raw[pattern_id], limits)

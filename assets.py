@@ -44,6 +44,7 @@ import json
 import re
 import wave
 from dataclasses import dataclass, field
+from typing import Any
 
 import pygame
 
@@ -53,6 +54,7 @@ from paths import SPRITES_DIR, USER_SPRITES_DIR, USER_VOICES_DIR, VOICES_DIR
 from portraits import load_portraits
 from sprites import SpriteError, load_sheet
 
+LOOK: Any
 LOOK, VOICE, PORTRAITS = "look", "voice", "portraits"
 VOICE_EXTENSIONS = (".wav", ".ogg")
 MAX_VOICE_BYTES = 2 * 1024 * 1024
@@ -75,10 +77,10 @@ class Asset:
     title: str                # what's shown
     source: str               # "builtin", "yours" or "world"
     path: object              # the .json (looks) or the sound file (voices)
-    fingerprint: str = None
-    problem: str = None       # why it can't be used, if it can't
+    fingerprint: str | None = None
+    problem: str | None = None       # why it can't be used, if it can't
     warnings: list = field(default_factory=list)   # small problems that don't stop it
-    world: str = None         # (19f.1.5) a world's look: which world it's from (worldlooks.py)
+    world: str | None = None         # (19f.1.5) a world's look: which world it's from (worldlooks.py)
 
     @property
     def usable(self):
@@ -332,8 +334,8 @@ def parse_rule(raw, where="characters"):
 @dataclass
 class Verdict:
     status: str                  # "ok", "stand_in" or "blocked"
-    look: Asset = None           # what to wear here (None: the character's own, as named)
-    voice: Asset = None
+    look: Asset | None = None           # what to wear here (None: the character's own, as named)
+    voice: Asset | None = None
     reasons: list = field(default_factory=list)
     portraits: object = None     # the portraits shown here (None: none)
 
@@ -384,13 +386,13 @@ class Checker:
         own = self.world_looks if looks else self.world_voices
         return any(a.fingerprint == fingerprint and a.usable for a in own)
 
-    def stand_in(self, kind):
+    def stand_in(self, kind: Any):
         """The asset worn instead: the world's own first, then a built-in one."""
         name = self.rule.stand_in_look if kind == LOOK else self.rule.stand_in_voice
         own = self.world_looks if kind == LOOK else self.world_voices
         builtin = [a for a in (list_looks() if kind == LOOK else list_voices())
                    if a.source == "builtin"]
-        asset = find(own, name) or find(builtin, name)
+        asset: Any = find(own, name) or find(builtin, name)
         return asset if asset is not None and asset.usable else None
 
     def problems(self):
@@ -398,7 +400,7 @@ class Checker:
         problems = []
         for kind, label in ((LOOK, "look"), (VOICE, "voice")):
             mode = self.rule.looks if kind == LOOK else self.rule.voices
-            own = self.world_looks if kind == LOOK else self.world_voices
+            own: Any = self.world_looks if kind == LOOK else self.world_voices
             folder = "looks" if kind == LOOK else "voices"
             if mode == "world" and not any(a.usable for a in own):
                 problems.append(f"characters: \"{label}s\" is \"world\" but {folder}/ has no "
@@ -413,9 +415,9 @@ class Checker:
 
     def check(self, character):
         """Verdict for a character (characters.Character)."""
-        look = character_look(character)
-        voice = character_voice(character)
-        portraits = character_portraits(character) if hasattr(character, "portraits_dir") else None
+        look: Any = character_look(character)
+        voice: Any = character_voice(character)
+        portraits: Any = character_portraits(character) if hasattr(character, "portraits_dir") else None
         if self.open:
             return Verdict("ok", look, voice, portraits=portraits)
         reasons = []

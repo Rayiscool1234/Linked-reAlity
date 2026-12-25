@@ -12,6 +12,7 @@ spellings meant to slip past it (sh1t, s h i t) is for later.
 """
 import os
 import re
+from typing import Any
 
 from paths import USER_DIR
 
@@ -86,7 +87,7 @@ class WordFilter:
         except OSError:
             self.pattern = None
             return
-        words = []
+        words: Any = []
         for line in lines:
             word = " ".join(line.strip().lower().split())
             if word and not word.startswith("#") and len(word) <= 60:
@@ -96,5 +97,5 @@ class WordFilter:
             self.pattern = None
             return
         parts = [r"\s+".join(re.escape(w) for w in word.split(" ")) for word in words]
-        self.pattern = re.compile(r"(?<![^\W_])(?:" + "|".join(parts) + ")" + ENDINGS + r"(?![^\W_])",
-                                  re.IGNORECASE)
+        whole = r"(?<![^\W_])(?:" + "|".join(parts) + ")" + ENDINGS + r"(?![^\W_])"
+        self.pattern = re.compile(whole, re.IGNORECASE)

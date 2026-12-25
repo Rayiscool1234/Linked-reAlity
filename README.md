@@ -493,7 +493,7 @@ Draw looks and tiles pixel by pixel, without another program.
   right, top and bottom, or both), **O** shows the last frame faintly, **H** and **V** flip,
   and **Choose...** under *Trace a picture* (or a `.png` dropped on the window) puts a
   picture faintly underneath to draw over.
-- **Pens:** any size from 1 to 32 (**[** and **]**, **Ctrl+wheel**, the bar, or type it),
+- **Pens:** any size from 1 to 32 (`[` and `]`, **Ctrl+wheel**, the bar, or type it),
   square or round. **Save pen** keeps up to 8 to pick again, in every look and tile;
   right-click one to forget it.
 - **Colours:** hue, saturation and brightness bars, or type one like `#ff8800`. **+ Add**

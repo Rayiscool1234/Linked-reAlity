@@ -32,13 +32,14 @@ soul (where your heart is, so the attacker can watch).
 """
 import math
 import random
+from typing import Any
 
 import pygame
 
 from abilities import ABILITIES, CHARGE_POWER, DEFAULT_ELEMENTS, WEAKENED, Buffed, abilities_of, clean_buffs
 import builtabilities as ba   # (19f.2)
 from battle import DEFEND_TP, GRAZE_TP, SPELLS, TP_MAX, BattleDef, EnemyDef, Fight, Member
-from battlescreen import (BACK, BOX_SHAKE, LAG_COLOUR, PARRY_COLOUR, BattleScreen, _fire, _heart, _move,
+from battlescreen import (BACK, BOX_SHAKE, LAG_COLOUR, PARRY_COLOUR, BattleScreen, _fire, _move,
                           plan_look)
 import effects   # (19d)
 import souldraw   # (19a)
@@ -87,16 +88,16 @@ class Side(Buffed):
                 **({"built": self.built, "built_used": self.built_used} if self.built else {})}
 
 
-def side_from(pid, me, patterns=None, allowed=None, own=None):
+def side_from(pid, me: Any, patterns=None, allowed=None, own=None):
     """A Side from what a player's game sent ("me": coop.joiner_stats plus "attacks"), or None.
     own: their own attacks, {"@id": Pattern} (ownattacks.unpack)."""
     if not isinstance(me, dict):
         return None
     try:
         name = str(me.get("name") or "?")[:20]
-        hp, max_hp = int(me.get("hp")), int(me.get("max_hp"))
-        at, df, lv = int(me.get("at")), int(me.get("df")), int(me.get("lv", 1))
-    except (TypeError, ValueError):
+        hp, max_hp = int(me["hp"]), int(me["max_hp"])
+        at, df, lv = int(me["at"]), int(me["df"]), int(me.get("lv", 1))
+    except (KeyError, TypeError, ValueError):
         return None
     if not 0 < max_hp <= 999_999:
         return None
@@ -186,7 +187,7 @@ class Duel:
         ids = abilities_of(side.kind, side.soul, side.elements, self.built_of(side) is not None)
         return [a for a in ids if a not in self.off and (a == ba.BUILT_ID or ABILITIES[a].element not in self.off)]
 
-    def built_of(self, side):
+    def built_of(self, side) -> Any:
         """(19f.2) The ability built for a side's SOUL, as it is between players here, or None."""
         if side.built is None or side.kind != "human" or not soulstates.is_custom(side.soul):
             return None
@@ -218,7 +219,7 @@ class Duel:
         for part in built.parts:
             what, i, turns = ba.PARTS[part["part"]], part["step"] - 1, part.get("turns", 1)
             if not what.foe:
-                said += Fight._help(what, i, turns, [side], side.name)
+                said += Fight.help_from(what, i, turns, [side], side.name)
             elif what.id == "damage":
                 damage = other.taken(max(1, round(side.power * ba.DAMAGE[i] + 4 - other.df)))
                 other.hp -= damage
@@ -245,8 +246,9 @@ class Duel:
                     f"* {name}'s SOUL shone its power on {other.name}!", f"* {other.name} took {damage} damage."]
         if kind == "heal":
             before = side.hp
-            side.hp = min(side.max_hp, side.hp + max(1, side.max_hp // 2))
-            return [f"* {name} cast {ability.name.upper()}!", f"* {name} recovered {side.hp - before} HP."]
+            healed: int = min(side.max_hp, side.hp + max(1, side.max_hp // 2))
+            side.hp = healed
+            return [f"* {name} cast {ability.name.upper()}!", f"* {name} recovered {healed - before} HP."]
         if kind in ("sleep", "ramble"):
             other.give("weakened")
             return [f"* {name} cast PACIFY! {other.name} feels drowsy." if kind == "sleep" else
@@ -286,8 +288,9 @@ class Duel:
         lines = [f"* {side.name} cast {spell.name.upper()}!"]
         if spell.kind == "heal":
             before = side.hp
-            side.hp = min(side.max_hp, side.hp + max(1, side.max_hp // 2))
-            lines.append(f"* {side.name} recovered {side.hp - before} HP.")
+            healed: int = min(side.max_hp, side.hp + max(1, side.max_hp // 2))
+            side.hp = healed
+            lines.append(f"* {side.name} recovered {healed - before} HP.")
         else:
             other = self.other(side.pid)
             power = 2.6 if spell_id == "rude_buster" else 1.3
@@ -342,8 +345,8 @@ class Duel:
         if not down:
             return None
         if len(down) == 2:
-            return ("draw", None)
-        return ("won", self.other(down[0].pid).pid)
+            return "draw", None
+        return "won", self.other(down[0].pid).pid
 
     def new_turn(self):
         self.turn += 1
@@ -362,6 +365,46 @@ class DuelScreen(BattleScreen):
     """A battle between players, on your screen: you on the left, them on the right."""
     MERCY_BARS = False
     states = True   # (19a) attacks may set the SOUL's state (a server's rule can turn it off)
+    you: Any
+    opponent_id: Any
+    own: dict
+    blocked: list
+    net: Any
+    lead: bool
+    duel: Any
+    choose_time: int
+    patterns: Any
+    sheet_for: Any
+    foe_form: Any
+    foe_pose: Any
+    plans_in: dict
+    ready: set
+    accuracy: dict
+    queue_attacks: list
+    deadline: Any
+    waiting_ids: list
+    clock_until: Any
+    ghost: Any
+    watching: bool
+    defender_done: bool
+    soul_timer: float
+    attack_until: float
+    ended: bool
+    wait_text: str
+    result: Any
+    attacker: Any
+    started: bool
+    choosing: bool
+    ready_since: Any
+    last_hp: dict
+    bars: dict
+    queue: list
+    after: Any
+    phase: str
+    outcome: Any
+    plans: dict
+    mode: str
+    cursor: int
 
     def start_duel(self, you, opponent, state, world=None, on_end=None, net=None, lead=False, duel=None,
                    choose_time=30, patterns=None, sheet_for=None, alert=None, lock=None, spells=None,
@@ -471,7 +514,7 @@ class DuelScreen(BattleScreen):
 
     def _start_turn(self):
         if not self.lead:
-            return None
+            return
         if self.started:
             self.duel.new_turn()
         self.started = True
@@ -536,20 +579,22 @@ class DuelScreen(BattleScreen):
         if self.mode == "enemy":
             self._sound("click")
             self.mode, self.cursor = "attack", 0
-            return
+            return None
         if self.mode == "attack":
             if self.cursor < len(self.my_attacks):
                 self._sound("click")
-                return self._plan(["fight", self.my_attacks[self.cursor]])
+                self._plan(["fight", self.my_attacks[self.cursor]])
+                return None
             self._sound("hover")   # (greyed out: over this server's limits, or own attacks are off)
-            return
+            return None
         if self.mode == "mercy":
             self._sound("click")
-            return self._plan(["spare"] if self.cursor == 0 else ["giveup"])
+            self._plan(["spare"] if self.cursor == 0 else ["giveup"])
+            return None
         if self.mode == "commands" and self.commands[self.cursor][0] == "SPARE":
             self._sound("click")
             self.mode, self.cursor = "mercy", 0
-            return
+            return None
         return super()._confirm()
 
     def _draw_menu(self, surface):
@@ -669,7 +714,10 @@ class DuelScreen(BattleScreen):
                 self.accuracy[self.you] = accuracy
             self._maybe_attack()
         else:
-            self._tell("bar", accuracy=accuracy) if bar else self._tell("ready")
+            if bar:
+                self._tell("bar", accuracy=accuracy)
+            else:
+                self._tell("ready")
 
     def _maybe_attack(self):
         if self.lead and self.phase == "wait" and set(self.duel.order) <= self.ready and not self.watching \
@@ -734,7 +782,8 @@ class DuelScreen(BattleScreen):
     def _update_bullets(self, dt, keys):
         wave = self.wave
         if wave is None:
-            return self._attack_over()
+            self._attack_over()
+            return
         if self.watching:
             if self.ghost is not None:
                 wave.soul.x, wave.soul.y = self.ghost[0], self.ghost[1]
@@ -795,7 +844,8 @@ class DuelScreen(BattleScreen):
             self._send("shield", pid=pid)
             return
         if self.duel.parried is None:
-            return self._hurt(pid, damage)
+            self._hurt(pid, damage)
+            return
         back, damage = self.duel.parried
         self._sync()
         self._parried(back, damage)
@@ -873,7 +923,7 @@ class DuelScreen(BattleScreen):
         if not self.active:
             return
         action = message.get("do")
-        data = message.get("data") if isinstance(message.get("data"), dict) else {}
+        data: Any = message.get("data") if isinstance(message.get("data"), dict) else {}
         if action == "data" and message.get("shared"):
             if data.get("k") == "soul" and _number(data.get("x")) is not None and _number(data.get("y")) is not None:
                 self.ghost = (data["x"], data["y"], self.time, soulstates.clean(data.get("c")), data.get("f") == 1)
@@ -927,7 +977,7 @@ class DuelScreen(BattleScreen):
             self._show_end(data.get("how"), data.get("winner"),
                            [line for line in _list(data.get("lines")) if isinstance(line, str)])
 
-    def _from_opponent(self, pid, kind, data):
+    def _from_opponent(self, pid, kind: Any, data):
         if pid != self.opponent_id:
             return
         if kind == "plan":
@@ -1015,7 +1065,7 @@ class DuelScreen(BattleScreen):
         width = 300
         start = (self.size[0] - (width * 2 + 16)) // 2
         for i, (key, name, hp, max_hp, active) in enumerate(((id(me), me.name, me.hp, me.max_hp, self.phase == "choose"),
-                                                              ("foe", foe.name, foe.hp, foe.max_hp, False))):
+                                                             ("foe", foe.name, foe.hp, foe.max_hp, False))):
             rect = pygame.Rect(start + i * (width + 16), 386, width, 46)
             if key in self.box_shakes:
                 if self.time - self.box_shakes[key] >= BOX_SHAKE[0]:
@@ -1029,16 +1079,18 @@ class DuelScreen(BattleScreen):
             bar = pygame.Rect(rect.x + 130, rect.y + 12, 90, 20)
             surface.fill((120, 20, 20), bar)
             shown, lag, _wait = self.bars.get(key) or (max(0, hp), max(0, hp), 0)
-            width_of = lambda value: round(bar.width * max(0, min(max_hp, value)) / max(1, max_hp))
+
+            def width_of(value: float):
+                return round(bar.width * max(0.0, min(float(max_hp), value)) / max(1, max_hp))
             if lag > shown:
                 surface.fill(LAG_COLOUR, (bar.x, bar.y, width_of(lag), bar.height))
             surface.fill((255, 255, 0), (bar.x, bar.y, width_of(shown), bar.height))
             surface.blit(self.small.render(f"{max(0, round(shown))}/{max_hp}", True, WHITE), (bar.right + 8, rect.y + 8))
             self._draw_buffs(surface, rect, me if i == 0 else foe)   # (19f.1)
 
-    def _draw_bullets(self, surface):
+    def _draw_bullets(self, surface, soul=True):
         if self.wave is None:
-            return
+            return None
         if not self.watching:
             return super()._draw_bullets(surface)
         left, top, width, height = self.wave.box
@@ -1054,6 +1106,7 @@ class DuelScreen(BattleScreen):
                                flip=souldraw.soul_flip(self.wave, len(self.ghost) > 4 and self.ghost[4]))
         label = self.small.render(f"{self.fight.foes[0].name} is dodging your attack!", True, GREY)
         surface.blit(label, label.get_rect(midtop=(left + width // 2, top + height + 14)))
+        return None
 
 
 def _list(value):

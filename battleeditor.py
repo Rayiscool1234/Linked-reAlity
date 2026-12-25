@@ -24,6 +24,7 @@ battlelib.clean() tidies it for saving. The form itself is formeditor.FormEditor
 """
 import copy
 import time
+from typing import Any
 
 import pygame
 
@@ -63,8 +64,8 @@ NUMBER_START = {"ally_hp": 30, "ally_at": 8, "ally_df": 2}
 
 class _Files:
     check_name, save, save_draft, drop_draft, clean = (staticmethod(lib.check_name), staticmethod(lib.save_battle),
-                                                      staticmethod(lib.save_draft), staticmethod(lib.drop_draft),
-                                                      staticmethod(lib.clean))
+                                                       staticmethod(lib.save_draft), staticmethod(lib.drop_draft),
+                                                       staticmethod(lib.clean))
 
 
 FILES = _Files()
@@ -75,7 +76,25 @@ class BattleEditor(FormEditor):
     NUMBERS, NUMBER_START, TABS, TAB_HELP, PANEL = NUMBERS, NUMBER_START, TABS, TAB_HELP, PANEL
     TEXT_LIMIT = MAX_TEXT
     NOUN = "battle"
-    battle_id = property(lambda self: self.item_id, lambda self, value: setattr(self, "item_id", value))
+    ask: Any
+    on_exit: Any
+    on_fight: Any
+    parties: list
+    party: str
+    invincible: bool
+    history: Any
+    scroll: dict
+    time: float
+    last_draft: float
+    world: Any
+
+    @property
+    def battle_id(self):
+        return self.item_id
+
+    @battle_id.setter
+    def battle_id(self, value):
+        self.item_id = value
 
     def __init__(self, font, small):
         self.font, self.small = font, small
@@ -86,7 +105,7 @@ class BattleEditor(FormEditor):
         self.pick_png = None
         self.library = SpriteLibrary(font, small)   # (16c: an ally's Library...)
 
-    def _files(self):
+    def _files(self) -> Any:
         return FILES
 
     # --- Opening and closing ---
@@ -124,7 +143,7 @@ class BattleEditor(FormEditor):
             self.world = None
         self.book = BattleBook(root)
         self.offer = lib.choices(self.place, self.book)
-        state = self.world.new_state() if self.world is not None else None
+        state: Any = self.world.new_state() if self.world is not None else None
         self.you = ({"name": "You", "hp": state.stats["max_hp"], "at": state.stat("at"), "df": state.stat("df")}
                     if state is not None else {"name": "You", "hp": 20, "at": 10, "df": 10})
         self.world_game_over = self.book.settings.game_over
@@ -216,12 +235,11 @@ class BattleEditor(FormEditor):
         else:
             go()
 
-    def _background(self, name):
+    def _background(self, name) -> Any:
         """A background, drawn the battle screen's size (None: the grid)."""
         if not name or self.world is None:
             return None
         if name not in self.backgrounds:
-            image = None
             path = self.world.root / "backgrounds" / f"{name}.png"
             try:
                 image = pygame.transform.scale(pygame.image.load(str(path)), SCENE)
@@ -238,8 +256,8 @@ class BattleEditor(FormEditor):
             return
         if not self.visible:
             return
-        self.time += dt
         now = time.time()
+        self.time = self.time + dt
         if self.dirty and now - self.last_draft >= DRAFT_EVERY:
             self.last_draft = now
             lib.save_draft(self.place, self.battle_id, self.model)
@@ -261,7 +279,10 @@ class BattleEditor(FormEditor):
             elif ctrl and evt.key == pygame.K_s:
                 self.save()
             elif ctrl and evt.key == pygame.K_z:
-                self.redo() if shift else self.undo()
+                if shift:
+                    self.redo()
+                else:
+                    self.undo()
             elif ctrl and evt.key == pygame.K_y:
                 self.redo()
         elif evt.type == pygame.MOUSEBUTTONDOWN and evt.button in (1, 3):
@@ -300,9 +321,9 @@ class BattleEditor(FormEditor):
                    ("Save", self.save, not self.place.read_only, "Save it (Ctrl+S)."),
                    ("Back", self.leave, True, "Back to the battle list (Escape).")]
         right = 1274
-        for text, action, enabled, help in reversed(buttons):
+        for text, action, enabled, tip in reversed(buttons):
             width = self._width(text) + 16
-            self._button(surface, (right - width, y - 3, width, 36), text, action, help, enabled=enabled)
+            self._button(surface, (right - width, y - 3, width, 36), text, action, tip, enabled=enabled)
             right -= width + 2
         self._text_box(surface, pygame.Rect(8, y - 1, 300, 32), ("name",),
                        "The battle's name, for you (players never see it); its file name comes from it.",
@@ -345,7 +366,7 @@ class BattleEditor(FormEditor):
         self._text(surface, label, (STAGE.x + 10, STAGE.y + 8), GREY, font=self.tiny)
         names = ", ".join(e.name for e in self.enemies) or "no enemies yet"
         self._text(surface, fit_text(self.tiny, f"You{', ' + ', '.join(a.name for a in self.battle.party) if self.battle and self.battle.party else ''}"
-                                                f"  vs  {names}", STAGE.width - 20),
+                                     f"  vs  {names}", STAGE.width - 20),
                    (STAGE.x + 10, top + height + 8), GREY, font=self.tiny)
 
     def _sheet(self, name):
@@ -375,17 +396,17 @@ class BattleEditor(FormEditor):
     def _draw_strip(self, surface):
         y = STRIP_Y
         w = self._text(surface, "You", (14, y + 2), GREY)
-        help = "Who you are in Fight it now: a default LV 1 character, or one of yours with their stats in this world."
-        self.hot.append(Hot((14, y, w, 30), None, help))
+        tip = "Who you are in Fight it now: a default LV 1 character, or one of yours with their stats in this world."
+        self.hot.append(Hot((14, y, w, 30), None, tip))
         keys = [k for k, _l in self.parties]
         self._cycle(surface, pygame.Rect(14 + w + 10, y, 300, 30), self.party, dict(self.parties),
-                    lambda d: setattr(self, "party", keys[(keys.index(self.party) + d) % len(keys)]), help)
+                    lambda d: setattr(self, "party", keys[(keys.index(self.party) + d) % len(keys)]), tip)
         x = 14 + w + 10 + 300 + 18
         w = self._text(surface, "Invincible", (x, y + 2), GREY)
-        help = "On: bullets do no damage in Fight it now, so you can see every attack."
-        self.hot.append(Hot((x, y, w, 30), None, help))
+        tip = "On: bullets do no damage in Fight it now, so you can see every attack."
+        self.hot.append(Hot((x, y, w, 30), None, tip))
         self._button(surface, (x + w + 8, y, 60, 30), "On" if self.invincible else "Off",
-                     lambda: setattr(self, "invincible", not self.invincible), help, active=self.invincible)
+                     lambda: setattr(self, "invincible", not self.invincible), tip, active=self.invincible)
         self._button(surface, (NOTES.right - 168, y - 2, 168, 34), "Fight it now", self.fight,
                      "A real battle, as it is now, with its allies (nothing is saved). Back here afterwards.",
                      enabled=self.on_fight is not None)
@@ -409,16 +430,16 @@ class BattleEditor(FormEditor):
         options = self.offer.enemies
         names = dict(options)
         for i, enemy_id in enumerate(enemies):
-            def draw(surface, x, y, i=i):
-                self._choice(surface, pygame.Rect(x, y, 300, 30), ("enemies", i), options,
+            def draw(surface, x, y, n=i):
+                self._choice(surface, pygame.Rect(x, y, 300, 30), ("enemies", n), options,
                              "Which of the world's enemies (Create > Enemies makes them).")
                 bx = x + 310
-                for text, action, help, enabled in (
-                        ("Up", lambda: self._move_item(("enemies",), i, -1), "Move it up (it stands higher).", i > 0),
-                        ("Down", lambda: self._move_item(("enemies",), i, 1), "Move it down.", i < len(enemies) - 1),
-                        ("x", lambda: self._remove(("enemies",), i), "Take it out of the battle.", True)):
+                for text, action, tip, enabled in (
+                        ("Up", lambda: self._move_item(("enemies",), n, -1), "Move it up (it stands higher).", n > 0),
+                        ("Down", lambda: self._move_item(("enemies",), n, 1), "Move it down.", n < len(enemies) - 1),
+                        ("x", lambda: self._remove(("enemies",), n), "Take it out of the battle.", True)):
                     width = self._width(text) + 12
-                    self._button(surface, (bx, y, width, 30), text, action, help, enabled=enabled)
+                    self._button(surface, (bx, y, width, 30), text, action, tip, enabled=enabled)
                     bx += width + 2
             rows.append((self.ROW, draw))
         missing = [e for e in enemies if e not in names]
@@ -439,14 +460,14 @@ class BattleEditor(FormEditor):
         path = ("party", i, "sprite")
 
         def draw(surface, x, y):
-            help = "How they look: one of the world's sprites."
-            self._label(surface, x, y, "Look", help)
+            tip = "How they look: one of the world's sprites."
+            self._label(surface, x, y, "Look", tip)
             self._choice(surface, pygame.Rect(x + self.LABEL_W, y, self.PANEL.width - self.LABEL_W - 108, 30), path,
-                         looks, help)
+                         looks, tip)
             self._button(surface, (self.PANEL.right - 96, y, 90, 30), "Library...", lambda: self._open_library(path),
                          "Pick their look with moving previews: the world's, the game's, or one of yours (copied "
                          "into the world).", enabled=not self.place.read_only)
-        return (self.ROW, draw)
+        return self.ROW, draw
 
     def _open_library(self, path):
         self._stop_typing()
@@ -465,15 +486,15 @@ class BattleEditor(FormEditor):
         allies = self.model["party"]
         looks = [(None, "None (a placeholder)")] + [(s, s) for s in self.offer.sprites]
         for i, _ally in enumerate(allies):
-            def head(surface, x, y, i=i):
-                self._text(surface, f"Ally {i + 1}", (x, y + 6), YELLOW)
+            def head(surface, x, y, n=i):
+                self._text(surface, f"Ally {n + 1}", (x, y + 6), YELLOW)
                 bx = x + PANEL.width - 156
-                for text, action, help, enabled in (
-                        ("Up", lambda: self._move_item(("party",), i, -1), "Move them up.", i > 0),
-                        ("Down", lambda: self._move_item(("party",), i, 1), "Move them down.", i < len(allies) - 1),
-                        ("x", lambda: self._remove(("party",), i), "Take this ally out.", True)):
+                for text, action, tip, enabled in (
+                        ("Up", lambda: self._move_item(("party",), n, -1), "Move them up.", n > 0),
+                        ("Down", lambda: self._move_item(("party",), n, 1), "Move them down.", n < len(allies) - 1),
+                        ("x", lambda: self._remove(("party",), n), "Take this ally out.", True)):
                     width = self._width(text) + 12
-                    self._button(surface, (bx, y + 4, width, 30), text, action, help, enabled=enabled)
+                    self._button(surface, (bx, y + 4, width, 30), text, action, tip, enabled=enabled)
                     bx += width + 2
             rows.append((self.ROW + 4, head))
             rows.append(self._text_row("Name", ("party", i, "name"), "The ally's name in the battle.", preview=None))
@@ -481,16 +502,16 @@ class BattleEditor(FormEditor):
             for key in ("hp", "at", "df"):
                 rows.append(self._number_row(("party", i, key), f"ally_{key}"))
 
-            def spells(surface, x, y, i=i):
+            def spells(surface, x, y, n=i):
                 self._label(surface, x, y, "Spells", "The spells they can cast with MAGIC (TP comes from everyone's "
                                                      "grazes and DEFEND).")
                 bx = x + self.LABEL_W
-                chosen = self._get(("party", i, "spells")) or []
+                chosen = self._get(("party", n, "spells")) or []
                 for spell_id, spell in SPELLS.items():
                     width = self._width(spell.name) + 12
                     if bx + width > PANEL.right - 4:
                         bx, y = x + self.LABEL_W, y + 32
-                    self._button(surface, (bx, y, width, 30), spell.name, lambda s=spell_id: self._toggle_spell(i, s),
+                    self._button(surface, (bx, y, width, 30), spell.name, lambda s=spell_id: self._toggle_spell(n, s),
                                  f"{spell.name}: {spell.description} ({spell.tp}% TP)", active=spell_id in chosen)
                     bx += width + 4
             rows.append((self.ROW + 32, spells))
@@ -513,9 +534,9 @@ class BattleEditor(FormEditor):
         self._set(("party", i, "spells"), spells or None)
 
     def _rows_settings(self):
-        rows = [self._header("Settings")]
-        rows.append(self._text_row("Intro", ("intro",), "What it says when the battle starts. Left empty, it's the "
-                                                        "first enemy's intro."))
+        rows = [self._header("Settings"),
+                self._text_row("Intro", ("intro",), "What it says when the battle starts. Left empty, it's the "
+                                                    "first enemy's intro.")]
         music = [(None, "Its enemies' own")] + [(n, n + ("" if w else " (game)")) for n, w in self.offer.music]
         rows.append(self._choice_row("Music", ("music",), music, "The battle's music (the world's music/, or the "
                                                                  "game's). None: an enemy's own, else the game's battle music."))
@@ -526,14 +547,14 @@ class BattleEditor(FormEditor):
                                         "Add a PNG to the world's backgrounds/ and use it here. (You can also drag a "
                                         "PNG onto the window.)", not self.place.read_only)]))
         rows.append(self._toggle_row("Can run away", ("flee",), "Off: SPARE has no Flee in this battle.", default=True))
-        for key, label, moment, help in (
+        for key, label, moment, tip in (
                 ("start_transition", "Starts with", "battle_start", "How the screen changes as it starts (19b): the party "
                                                                     "jumping in, the heart flashing, or any transition."),
                 ("end_transition", "Ends with", "battle_end", "How the screen changes back to the room when it's over.")):
             world = self.world.transition_default(moment) if self.world is not None else DEFAULT_TRANSITIONS[moment]
             titles = dict(self.offer.transitions)
             options = [(None, f"The world's ({titles.get(world, world)})")] + list(self.offer.transitions)
-            rows.append(self._choice_row(label, (key,), options, help + " The world's: its manifest's \"transitions\"."))
+            rows.append(self._choice_row(label, (key,), options, tip + " The world's: its manifest's \"transitions\"."))
         world = "Yes" if self.world_game_over else "No"
         options = [(None, f"The world's ({world})"), (True, "Yes: Game Over"), (False, "No: 'You lose'")]
         rows.append(self._choice_row("Game Over", ("game_over",), options,
@@ -545,7 +566,7 @@ class BattleEditor(FormEditor):
 def _normal(data, battle_id=None):
     """A battle's JSON ready to edit: a copy, with its name (from the file's, if it has
     none) and its lists there."""
-    model = copy.deepcopy(data) if isinstance(data, dict) else {}
+    model: Any = copy.deepcopy(data) if isinstance(data, dict) else {}
     if not (isinstance(model.get("name"), str) and model["name"].strip()):
         model["name"] = battle_id.replace("_", " ").title() if battle_id else "New battle"
     model["enemies"] = [e for e in model.get("enemies") or [] if isinstance(e, str)]

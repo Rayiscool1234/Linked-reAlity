@@ -26,6 +26,7 @@ import stat
 import zipfile
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
+from typing import Any
 
 import importer
 from characters import EXPORTS_DIR
@@ -65,7 +66,7 @@ class WorldEntry:
     """One folder in a world location, usable or not."""
     root: Path
     builtin: bool
-    info: WorldInfo = None        # None when the manifest is broken
+    info: WorldInfo | None = None        # None when the manifest is broken
     error: str = ""               # why it can't be used, when info is None
     replaces_builtin: bool = False
 
@@ -84,6 +85,7 @@ def list_worlds():
     for base, builtin in ((BUILTIN_WORLDS_DIR, True), (WORLDS_DIR, False)):
         if not base.is_dir():
             continue
+        folder: Path
         for folder in sorted(base.iterdir()):
             if not folder.is_dir() or folder.name.startswith(".") \
                     or not (folder / "manifest.json").is_file():
@@ -103,8 +105,8 @@ def list_worlds():
             entries.append(WorldEntry(info.root, builtin, info))
 
     # A built-in world replaced by an imported one isn't playable, so it isn't listed
-    entries = [e for e in entries
-               if not (e.builtin and e.info and e.info.id in user_ids)]
+    entries: list = [e for e in entries
+                     if not (e.builtin and e.info and e.info.id in user_ids)]
     for e in entries:
         if not e.builtin and e.info and e.info.id in builtin_ids:
             e.replaces_builtin = True
@@ -126,8 +128,8 @@ def content_hash(root):
     """
     root = Path(root).resolve()
     listed = file_list(root)
-    cached = _hash_cache.get(root)
-    if cached is not None and len(cached) == 3 and cached[1] is listed:
+    cached: Any = _hash_cache[root]
+    if len(cached) == 3 and cached[1] is listed:   # (file_list kept what it saw of it just now)
         return cached[2]
     result = list_hash(listed)
     _hash_cache[root] = (cached[0], listed, result)
@@ -138,9 +140,9 @@ def file_list(root):
     """(17a) [(relative path, size, SHA-256 of its bytes as hex)] of every file that counts,
     sorted: what content_hash is made from, and what a server offers joiners file by file."""
     root = Path(root).resolve()
-    files = sorted(_walk_folder(root, strict=False), key=lambda f: f[0])
+    files = sorted(_walk_folder(root, strict=False), key=lambda each: each[0])
     signature = tuple((rel, size, path.stat().st_mtime_ns) for rel, path, size in files)
-    cached = _hash_cache.get(root)
+    cached: Any = _hash_cache.get(root)
     if cached and cached[0] == signature:
         return cached[1]
     listed = []   # (17a: content_hash keeps the whole world's hash beside it)
@@ -189,7 +191,7 @@ class PendingImport:
     """A world that has been checked and copied aside, waiting for commit() or cancel()."""
     info: WorldInfo
     staging: Path
-    existing: WorldEntry = None        # an imported world with the same id
+    existing: Any = None        # an imported world with the same id
     replaces_builtin: bool = False     # a built-in world with the same id
     problems: list = field(default_factory=list)   # from World.check(); not fatal
     skipped: int = 0                   # clutter files left out
@@ -203,16 +205,17 @@ class PendingImport:
         """Move the world into UserData/worlds, replacing an existing copy. Returns its info."""
         if not self.staging.is_dir():
             raise WorldImportError("This import was already finished or cancelled.")
-        retired = None
-        if self.existing is not None:
+        retired: Any = None
+        old: Any = self.existing
+        if old:
             retired = WORLDS_DIR / f"{RETIRED_PREFIX}{secrets.token_hex(4)}"
-            os.replace(self.existing.root, retired)
+            os.replace(old.root, retired)
         target = _free_folder_name(self.info.id)
         try:
             os.replace(self.staging, target)
         except OSError as err:
             if retired is not None:  # put the old copy back
-                os.replace(retired, self.existing.root)
+                os.replace(retired, old.root)
             raise WorldImportError(f"Couldn't move the world into place ({err}).") from None
         if retired is not None:
             _remove_tree(retired)
@@ -239,7 +242,7 @@ def prepare_import(source):
     archive = None
     if source.is_dir():
         files, skipped = _list_folder(source)
-        opener = _folder_opener(source)
+        opener = _folder_opener()
     elif source.suffix.lower() == ".zip" and zipfile.is_zipfile(source):
         files, skipped, archive = _list_zip(source)
         opener = _zip_opener(archive)
@@ -270,8 +273,8 @@ def prepare_import(source):
             archive.close()
 
     entries = list_worlds()
-    existing = next((e for e in entries if not e.builtin and e.info and e.info.id == info.id),
-                    None)
+    existing: Any = next((e for e in entries if not e.builtin and e.info and e.info.id == info.id),
+                         None)
     replaces_builtin = any(f.is_dir() and (f / "manifest.json").is_file()
                            and _manifest_id(f) == info.id
                            for f in (BUILTIN_WORLDS_DIR.iterdir()
@@ -374,7 +377,7 @@ def _list_zip(path):
     return files, skipped, archive
 
 
-def _folder_opener(root):
+def _folder_opener():
     return lambda src: open(src, "rb")
 
 

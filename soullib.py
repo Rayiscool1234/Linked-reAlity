@@ -26,6 +26,7 @@ import time
 import zipfile
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 import builtabilities as ba
 import soulstates
@@ -51,8 +52,8 @@ class SoulError(Exception):
 class Soul:
     id: str
     colour: str = START_COLOUR
-    ability: dict = None
-    path: Path = None
+    ability: dict | None = None
+    path: Path | None = None
     problem: str = ""
 
     @property
@@ -65,7 +66,7 @@ class Soul:
         return (self.ability or {}).get("credit", "")
 
 
-def own_colour(value):
+def own_colour(value) -> Any:
     """A colour of someone's own ("#rrggbb"), or None (one of the seven, or not a colour)."""
     colour = soulstates.clean(value)
     return colour if soulstates.is_custom(colour) else None
@@ -101,6 +102,7 @@ def list_souls():
     if not SOULS_DIR.is_dir():
         return []
     out = []
+    path: Path
     for path in sorted(SOULS_DIR.glob("*.json"))[:MAX_SOULS]:
         if not _ID.fullmatch(path.stem):
             continue
@@ -133,14 +135,14 @@ def _free_id(name):
     return found
 
 
-def _write(path, data):
+def _write(path: Any, data):
     path.parent.mkdir(parents=True, exist_ok=True)
     temp = path.with_name(path.name + ".tmp")
     temp.write_text(json.dumps(data, indent=1, ensure_ascii=False) + "\n", encoding="utf-8")
     temp.replace(path)
 
 
-def save_soul(colour, ability, soul_id=None):
+def save_soul(colour: Any, ability: Any, soul_id=None):
     """Save it (its file keeps its name when the SOUL's changes). Returns the Soul."""
     ability, colour = ba.clean(ability), own_colour(colour)
     if ability is None or colour is None:
@@ -214,7 +216,7 @@ def install_soul(path, credit=""):
         raise SoulError("It can't be read.") from None
     except OSError as err:
         raise SoulError(f"It can't be read ({err}).") from None
-    one = read_soul(data)
+    one: Any = read_soul(data)
     return save_soul(one.colour, dict(one.ability, name=free_name(one.name), credit=one.credit or credit))
 
 

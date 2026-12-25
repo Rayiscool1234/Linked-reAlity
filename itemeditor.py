@@ -20,11 +20,12 @@ they were. The form itself is formeditor.FormEditor.
 """
 import copy
 import time
+from typing import Any
 
 import pygame
 
 import itemlib as lib
-from editorkit import DARK, RED, WARN, History, Hot, held_ctrl, held_shift
+from editorkit import DARK, RED, History, Hot, held_ctrl, held_shift
 from formeditor import FormEditor
 from items import MAX_BONUS, MAX_DESCRIPTION, MAX_HEAL, MAX_NAME, MAX_WORTH, TYPES, read_item
 from paths import FONTS_DIR
@@ -54,8 +55,8 @@ KIND_HELP = {"item": "Using it runs its script (the script decides whether it's 
 
 class _Files:
     check_name, save, save_draft, drop_draft, clean = (staticmethod(lib.check_name), staticmethod(lib.save_item),
-                                                      staticmethod(lib.save_draft), staticmethod(lib.drop_draft),
-                                                      staticmethod(lib.clean))
+                                                       staticmethod(lib.save_draft), staticmethod(lib.drop_draft),
+                                                       staticmethod(lib.clean))
 
 
 FILES = _Files()
@@ -68,6 +69,13 @@ class ItemEditor(FormEditor):
     TEXT_LIMIT = MAX_DESCRIPTION
     NOUN = "item"
     SAVED_AS = "Saved as {id} in items.json."
+    ask: Any
+    on_exit: Any
+    history: Any
+    scroll: dict
+    time: float
+    last_draft: float
+    scripts: list
 
     def __init__(self, font, small):
         self.font, self.small = font, small
@@ -80,9 +88,9 @@ class ItemEditor(FormEditor):
     @property
     def dirty(self):
         """(A built-in world's is only looked at: leaving never asks about saving it.)"""
-        return not self.place.read_only and FormEditor.dirty.fget(self)
+        return not self.place.read_only and super().dirty
 
-    def _files(self):
+    def _files(self) -> Any:
         return FILES
 
     # --- Opening and closing ---
@@ -117,7 +125,7 @@ class ItemEditor(FormEditor):
         if self.model.get("use") and self.model["use"] not in self.scripts:
             self.problems.append(f"Its script, {self.model['use']}, isn't in this world.")
 
-    def _set_kind(self, kind):
+    def _set_kind(self, kind: Any):
         """A new kind keeps what still makes sense (worth, description) and starts the rest."""
         self.model["type"] = kind
         if kind in ("weapon", "armor") and not (self.model.get("at") or self.model.get("df")):
@@ -128,11 +136,11 @@ class ItemEditor(FormEditor):
 
     # --- Each frame, input ---
 
-    def update(self, dt, keys):
+    def update(self, dt, _keys):
         if not self.visible:
             return
-        self.time += dt
         now = time.time()
+        self.time = self.time + dt
         if self.dirty and now - self.last_draft >= DRAFT_EVERY and not self.place.read_only:
             self.last_draft = now
             lib.save_draft(self.place, self.item_id, self.model)
@@ -184,9 +192,9 @@ class ItemEditor(FormEditor):
                    ("Save", self.save, writable, "Save it into the world's items.json (Ctrl+S)."),
                    ("Back", self.leave, True, "Back to the item list (Escape).")]
         right = 1274
-        for text, action, enabled, help in reversed(buttons):
+        for text, action, enabled, tip in reversed(buttons):
             width = self._width(text) + 16
-            self._button(surface, (right - width, y - 3, width, 36), text, action, help, enabled=enabled)
+            self._button(surface, (right - width, y - 3, width, 36), text, action, tip, enabled=enabled)
             right -= width + 2
         self._text_box(surface, pygame.Rect(8, y - 1, 300, 32), ("name",),
                        "The item's name, as players see it (up to 30 letters).", limit=MAX_NAME)
@@ -262,18 +270,18 @@ class ItemEditor(FormEditor):
     # --- The tab ---
 
     def _rows_item(self):
-        kind = self.model.get("type") if self.model.get("type") in TYPES else "item"
-        rows = [self._header("Item", self.item_id or "new")]
+        kind: Any = self.model.get("type") if self.model.get("type") in TYPES else "item"
+        rows: list = [self._header("Item", self.item_id or "new")]
 
         def draw_kind(surface, x, y):
-            help = "What kind of item it is. " + KIND_HELP[kind]
-            self._label(surface, x, y, "Kind", help)
+            tip = "What kind of item it is. " + KIND_HELP[kind]
+            self._label(surface, x, y, "Kind", tip)
             names = dict(lib.TYPE_NAMES)
 
             def step(direction):
                 self._set_kind(TYPES[(TYPES.index(kind) + direction) % len(TYPES)])
             self._cycle(surface, pygame.Rect(x + self.LABEL_W, y, PANEL.width - self.LABEL_W - 12, 30), kind, names,
-                        step, help, enabled=not self.place.read_only)
+                        step, tip, enabled=not self.place.read_only)
         rows.append((self.ROW, draw_kind))
         rows.append(self._text_row("Says", ("description",), "Its description in the character menu (markup works; "
                                    "start with * as the game's do)."))
@@ -314,6 +322,7 @@ def _normal(data):
 def _money_name(root):
     from stats import StatRules
     from items import ItemBook
+    # noinspection PyBroadException
     try:
         return StatRules.load(root, ItemBook(root)).money_name
     except Exception:

@@ -13,6 +13,7 @@ in every other pose; Draw this pose does one by hand. Everything is saved as you
 import copy
 import re
 from pathlib import Path
+from typing import Any
 
 import pygame
 
@@ -41,6 +42,24 @@ class PartsEditor(VesselMaker):
     TAB_HELP = {**TAB_HELP, "Body": "The body everything of this set goes on: standing, and two steps.",
                 "Race": "Heads: a face over the bald head, and ears or horns over the hair."}
     NOUN = "pack"
+    pack: Any
+    ask: Any
+    on_exit: Any
+    pick_png: Any
+    show_folder: Any
+    scroll: dict
+    picked: dict
+    face: str
+    mannequin: Any
+    outfit: int
+    turn: int
+    pose: str
+    slot: dict
+    drag: Any
+    bars: Any
+    bar_rects: list
+    time: float
+    worn_cache: dict
 
     def __init__(self, font, small):
         super().__init__(font, small)
@@ -48,6 +67,7 @@ class PartsEditor(VesselMaker):
 
     # --- Opening and closing ---
 
+    # noinspection PyMethodOverriding
     def open(self, pack, ask, on_exit, pick_png=None, show_folder=None):
         self.pack = pack
         self.ask, self.on_exit, self.pick_png, self.show_folder = ask, on_exit, pick_png, show_folder
@@ -102,7 +122,7 @@ class PartsEditor(VesselMaker):
             self.pack.races if category == "race" else self.pack.of(category)
 
     @property
-    def part(self):
+    def part(self) -> Any:
         """The picked part's dict, or None."""
         if self.tab_name == "Body":
             return self.pack.find("body", "body") or {"id": "body", "name": "Body", "colors": [None] * 4}
@@ -114,7 +134,7 @@ class PartsEditor(VesselMaker):
         category = self._category()
         return self.face if category == "race" else category
 
-    def _colours4(self, part=None, key=None):
+    def _colours4(self, part: Any = None, key=None):
         """The colours a part is drawn in, all four."""
         key, part = key or self.key, part or self.part
         own = list((part[key] if key in ("face", "ears") else part["colors"]) or [None] * 4)
@@ -141,8 +161,9 @@ class PartsEditor(VesselMaker):
             parts = vesselset.starter()
         self.parts = parts
         self.others = [] if self.pack.kind == "set" or self.pack.count else vesselpacks.whole_sets()   # (bodies it could be for)
-        raw = copy.deepcopy(self.mannequin) if self.mannequin and self.mannequin["set"] == parts.id else \
+        raw: Any = copy.deepcopy(self.mannequin) if self.mannequin and self.mannequin["set"] == parts.id else \
             {"set": parts.id, "race": parts.start["race"], "outfits": [{**parts.start, "colors": {}}]}
+        outfit: Any
         outfit, category, part = raw["outfits"][0], self._category(), self.part
         if part is not None and category == "race":
             raw["race"] = f"{self.pack.id}/{part['id']}"
@@ -248,7 +269,7 @@ class PartsEditor(VesselMaker):
         elif source.how == "skirt":
             made["skirt"] = True
         for key in (("face", "ears") if race else (category,)):
-            part = starter._race_parts.get((part_id, key)) if race else source
+            part = starter.race_parts.get((part_id, key)) if race else source
             if part is None:
                 continue
             frames = {}
@@ -289,15 +310,16 @@ class PartsEditor(VesselMaker):
     def _reordered(frames, names, wanted):
         """Frames whose colours are `names`, painted so that they mean the same in the order of `wanted`."""
         def change(colour):
-            about = vesselset._meaning(*colour)
+            about = vesselset.meaning_of(*colour)
             if len(about) == 3:
                 return colour
-            return vesseldraw._paint(wanted.index(names[min(about[0], len(names) - 1)]), about[1])
-        return vesseldraw._repaint(frames, change)
+            return vesseldraw.paint(wanted.index(names[min(about[0], len(names) - 1)]), about[1])
+        return vesseldraw.repaint(frames, change)
 
     # --- Drawing ---
 
-    def _rows_of(self, pose):
+    @staticmethod
+    def _rows_of(pose):
         """The rows of the sheets with this pose: [(row, facing, frames)]."""
         return [(i, r.facing, r.frames) for i, r in enumerate(vesselset.starter().rows) if r.pose == pose]
 
@@ -320,13 +342,13 @@ class PartsEditor(VesselMaker):
         """Is it drawn in steps? (Only what's on a body of its own.)"""
         return self.pack.kind == "set" and self.key in vesseldraw.WALKS
 
-    def _made(self):
+    def _made(self) -> Any:
         """The picked drawing as a Part, or None."""
         category, part = self._category(), self.part
         if category == "body":
             return self.parts.body
         if category == "race":
-            return self.parts._race_parts.get((f"{self.pack.id}/{part['id']}", self.face))
+            return self.parts.race_parts.get((f"{self.pack.id}/{part['id']}", self.face))
         return self.parts.parts[category].get(f"{self.pack.id}/{part['id']}")
 
     def _set_row(self, row):
@@ -387,14 +409,15 @@ class PartsEditor(VesselMaker):
             parts, mine = self.parts, self._set_row(row)
             if self.key == "body" or mine is None:        # (nothing yet: the game's body shows how big)
                 parts, mine = vesselset.starter(), row
-                outfit = {"extras": [], "colors": {"skin": "#8a90a8"}}
+                outfit: dict = {"extras": [], "colors": {"skin": "#8a90a8"}}
                 race = parts.start["race"]
             else:
-                race, outfit = self.vessel["race"], dict(self.wearing)
+                race = self.vessel["race"]
+                outfit = dict(self.wearing)
                 if self._category() == "extra":
                     outfit["extras"] = []
                 else:
-                    outfit.update(hair=None, top=None, bottom=None, tail=None, extras=[])
+                    outfit = {**outfit, "hair": None, "top": None, "bottom": None, "tail": None, "extras": []}
                 if self._category() == "race":
                     race = parts.start["race"]
             self.worn_cache[key] = parts.frame(race, outfit, mine, col)
@@ -417,11 +440,11 @@ class PartsEditor(VesselMaker):
                                        for i in range(canvas.w * canvas.h) if data[i * 4 + 3]} or {(-1, 0): (1, 1, 0)}}
             part.pixels = {(row, col): {}} if canvas.is_empty() else {}
             parts = copy.copy(self.parts)
-            parts.parts, parts._race_parts = {c: dict(v) for c, v in parts.parts.items()}, dict(parts._race_parts)
+            parts.parts, parts.race_parts = {c: dict(v) for c, v in parts.parts.items()}, dict(parts.race_parts)
             if self._category() == "body":
                 parts.body = part
             elif self._category() == "race":
-                parts._race_parts[self.vessel["race"], self.face] = part
+                parts.race_parts[self.vessel["race"], self.face] = part
             else:
                 parts.parts[self._category()][part.id] = part
             self.worn_cache[key] = data, parts.frame(self.vessel["race"], self.wearing, row, col)
@@ -485,7 +508,7 @@ class PartsEditor(VesselMaker):
             return
         made = self._made()
         index = made.colours.index(name)
-        some = self.pack.body if self.tab_name == "Body" else part["colors"]
+        some: Any = self.pack.body if self.tab_name == "Body" else part["colors"]
         some[index] = colour
 
     def set_colour(self, colour, merge=None):
@@ -495,7 +518,7 @@ class PartsEditor(VesselMaker):
 
     def _drag_to(self, pos):
         bar = self.bar_rects[self.drag]
-        bars = list(self.bars)
+        bars: list = list(self.bars)
         bars[self.drag] = min(1.0, max(0.0, (pos[0] - bar.x) / bar.width))
         self.bars = tuple(bars)
         self._write_colour(self._hex(self.bars))
@@ -509,8 +532,8 @@ class PartsEditor(VesselMaker):
         drawings, colours, tags = {}, {}, []
         for tab in self.TABS:
             category = self._category(tab)
-            part = self.pack.find(category, self.picked[tab] if tab != "Body" else "body")
-            for slot in (("face", "ears") if category == "race" else (category,)) if part is not None else ():
+            part: Any = self.pack.find(category, self.picked[tab] if tab != "Body" else "body")
+            for slot in (("face", "ears") if category == "race" else (category,)) if part else ():
                 frames = vesselpacks.frames_of(self.pack, slot, part["id"])
                 if frames:
                     drawings[slot], colours[slot] = frames, self._colours4(part, slot)
@@ -570,7 +593,7 @@ class PartsEditor(VesselMaker):
             category = {"face": "race", "ears": "race", "extra2": "extra"}.get(slot, slot)
             key = slot if slot in ("face", "ears") else category
             tag = f"{stem} (2)" if slot == "extra2" else stem
-            part = {"id": "body"} if category == "body" else next(
+            part: Any = {"id": "body"} if category == "body" else next(
                 (p for p in (self.pack.races if category == "race" else self.pack.of(category)) if p.get("sheet") == tag), None)
             if part is None:
                 name = nice if len(kinds) == 1 else NOUNS[category].capitalize()
@@ -662,14 +685,14 @@ class PartsEditor(VesselMaker):
         """The pack's own parts, and New."""
         choices = []
         for part in self._some(self.tab_name):
-            def picture(part=part):
-                return self._tile(category, f"{self.pack.id}/{part['id']}", part)
+            def picture(its_part=part):
+                return self._tile(category, f"{self.pack.id}/{its_part['id']}", its_part)
             choices.append((part["id"], part["name"], picture, part["id"] == self.picked[self.tab_name],
                             lambda p=part["id"]: self._pick(p), f"{part['name']}: click to work on it."))
         choices.append((None, "New", None, False, self.new_part, f"A new {NOUNS[category]}, from nothing."))
         return self._tiles(choices)
 
-    def _tile(self, category, part_id, part):
+    def _tile(self, category: Any, part_id, part):
         """A part on somebody, small."""
         if ("tile", part_id) in self.worn_cache:
             return self.worn_cache["tile", part_id]
@@ -689,7 +712,7 @@ class PartsEditor(VesselMaker):
                                                                 trial["outfits"][0], HEAD if head else BODY, (category, part_id), trial["race"])
         return made
 
-    def _rows_game(self, category):
+    def _rows_game(self, category: Any):
         """The game's own parts, to start from."""
         starter, choices = vesselset.starter(), []
         for one in starter.races if category == "race" else starter.of(category):
@@ -697,17 +720,17 @@ class PartsEditor(VesselMaker):
             if category == "race" and part_id == "human":
                 continue                                  # (it has no drawing of its own)
 
-            def picture(part_id=part_id, one=one):
-                spot = ("game", category, part_id)
+            def picture(its_part_id=part_id):
+                spot = ("game", category, its_part_id)
                 if spot not in self.bodies:
-                    race = part_id if category == "race" else "human"
+                    race = its_part_id if category == "race" else "human"
                     outfit = {**starter.start, "colors": dict(vessels.tones(starter, race)[0])}
                     if category == "race":
                         outfit["hair"] = None
                     elif category == "extra":
-                        outfit["extras"] = [part_id]
+                        outfit["extras"] = [its_part_id]
                     else:
-                        outfit[category] = part_id
+                        outfit[category] = its_part_id
                     outfit = vessels.clean({"race": race, "outfits": [outfit]}, starter)["outfits"][0]
                     head = category in ("race", "hair", "extra")
                     box, zoom = (HEAD, 3) if head else (BODY, 2)
@@ -721,9 +744,9 @@ class PartsEditor(VesselMaker):
     def _rows_drawing(self):
         """Draw, this pose, and what its colours do."""
         hand, posed = self._by_hand(), not (self.pose == "idle" or self.pose == "walk" and self._walks())
-        made = self._made()
-        drawn = made is not None and bool(self.parts.spots(made, self.parts.row("idle"), 0) or self.parts.spots(made, self.parts.row("idle", "left"), 0)
-                                          or self.parts.spots(made, self.parts.row("idle", "up"), 0))
+        made: Any = self._made()
+        drawn = bool(made) and bool(self.parts.spots(made, self.parts.row("idle"), 0) or self.parts.spots(made, self.parts.row("idle", "left"), 0)
+                                    or self.parts.spots(made, self.parts.row("idle", "up"), 0))
         rows = [self._buttons_row([
             ("Draw", self.draw_standing, "Draw it from the front, the left and the back"
              + (", standing and in two steps." if self._walks() else ". The game puts it in every other pose."), True),
@@ -757,7 +780,7 @@ class PartsEditor(VesselMaker):
                 rows.append(self._choice_row("Kind", ("part", "kind"), (("monster", "Monster"), ("human", "Human")),
                                              "What a character with it starts as."))
                 rows.append(self._tail_row(tails))
-                rows.append(self._buttons_row([(words, lambda k=k: self._pick_face(k), help, True) for k, words, help in (
+                rows.append(self._buttons_row([(words, lambda k=k: self._pick_face(k), tip, True) for k, words, tip in (
                     ("ears", "Ears, horns...", "Work on what's over the hair: ears, horns, antlers, a crest."),
                     ("face", "Its face", "Work on what's under the hair: a snout, a beak, markings. The eyes are the body's."))], active=self.face))
             rows += self._rows_drawing()
@@ -772,11 +795,11 @@ class PartsEditor(VesselMaker):
             return super()._buttons_row(buttons)
 
         def draw(surface, x, y):
-            for (text, action, help, enabled), key in zip(buttons, ("ears", "face")):
+            for (text, action, tip, enabled), key in zip(buttons, ("ears", "face")):
                 width = self._width(text) + 18
-                self._button(surface, (x, y, width, 30), text, action, help, enabled=enabled, active=key == active)
+                self._button(surface, (x, y, width, 30), text, action, tip, enabled=enabled, active=key == active)
                 x += width + 8
-        return (self.ROW, draw)
+        return self.ROW, draw
 
     def _pick_face(self, key):
         self.face = key
@@ -795,7 +818,7 @@ class PartsEditor(VesselMaker):
             self._label(surface, x, y, "Tail", "The tail it starts with.")
             self._cycle(surface, pygame.Rect(x + self.LABEL_W, y, self.PANEL.width - self.LABEL_W - 12, 30),
                         self.part["tail"] if self.part["tail"] in values else None, names, step, "The tail it starts with.")
-        return (self.ROW, draw)
+        return self.ROW, draw
 
     def _rows_race(self):
         return self._rows_made("race")
@@ -819,9 +842,9 @@ class PartsEditor(VesselMaker):
                    ("Read a sheet", self.pick_sheet, "The parts you drew on a sheet, into this pack. (Or drop it on this window.)"),
                    ("Someone else", self.someone_else, "See it on somebody else."),
                    ("Back", self.leave, FIRST + "(Escape)")]
-        for text, action, help in reversed(buttons):
+        for text, action, tip in reversed(buttons):
             width = self._width(text) + 16
-            self._button(surface, (right - width, y - 3, width, 36), text, action, help)
+            self._button(surface, (right - width, y - 3, width, 36), text, action, tip)
             right -= width + 2
         self._text_box(surface, pygame.Rect(8, y - 1, 250, 32), ("name",), "What the pack is called.", limit=vesselpacks.MAX_NAME)
         self._text(surface, "by", (270, y + 2), GREY)

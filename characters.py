@@ -32,6 +32,7 @@ import unicodedata
 import zipfile
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
+from typing import Any
 
 import importer
 import soulstates
@@ -48,7 +49,7 @@ MAX_FILE_BYTES = 64 * 1024
 DEFAULT_SPRITE = "player"
 DEFAULT_VOICE = "default"
 OWN = ":own"            # "sprite"/"voice": the one in the character's own folder
-FILE = "character.json"
+FILE: Any = "character.json"
 
 _ID = re.compile(r"[0-9a-f]{12}")
 _ASSET = re.compile(r"[A-Za-z0-9_-]{1,64}")
@@ -77,13 +78,13 @@ class Character:
     portrait: str = ""          # the usual expression ("" = the first one)
     spells: list = field(default_factory=list)   # spells they know (battle.SPELLS), up to 4
     attacks: list = field(default_factory=list)  # patterns they attack with in battles between players, up to 4
-                                                 # ("rain": the game's or the world's; "@spiral": your own)
-    folder: Path = None         # where it lives (None until saved)
+    # ("rain": the game's or the world's; "@spiral": your own)
+    folder: Path | None = None         # where it lives (None until saved)
     soul: str = "red"           # (19a) the SOUL's colour: one of soulstates.NAMES, or "#rrggbb"
     kind: str = "human"         # (19f.1) "human" or "monster" (abilities.py): what they can do in battles
     elements: tuple = DEFAULT_ELEMENTS   # a monster's two elements (kept while they're human)
-    built: dict = None          # (19f.2) the ability built for a SOUL of their own colour (builtabilities.py;
-                                # kept while it's one of the seven), or None: the starter
+    built: dict | None = None          # (19f.2) the ability built for a SOUL of their own colour (builtabilities.py;
+    # kept while it's one of the seven), or None: the starter
 
     def to_dict(self):
         return {"format": FORMAT, "id": self.id, "name": self.name, "bio": self.bio,
@@ -131,6 +132,7 @@ def list_characters():
         return characters, problems
     problems += _move_old_files()
     seen = set()
+    folder: Path
     for folder in sorted(p for p in CHARACTERS_DIR.iterdir() if p.is_dir()
                          and not p.name.startswith("."))[:MAX_CHARACTERS * 2]:
         path = folder / FILE
@@ -206,7 +208,8 @@ def remove_tree(path):
 
 def _move_old_files():
     """Characters saved before step 11a were one .json each: give each its folder."""
-    problems = []
+    problems: list = []
+    path: Path
     for path in sorted(CHARACTERS_DIR.glob("*.json")):
         try:
             character = _from_dict(read_json(path, MAX_FILE_BYTES), path.stem)
@@ -304,6 +307,7 @@ def export_character(character, folder=EXPORTS_DIR):
     temp = target.with_name(target.name + ".tmp")
     with zipfile.ZipFile(temp, "w", zipfile.ZIP_DEFLATED) as archive:
         archive.writestr(importer.LABEL, importer.label("character"))   # (17b: what it is)
+        path: Path
         for path in sorted(character.folder.rglob("*")):
             rel = path.relative_to(character.folder).as_posix()
             if path.is_file() and path.suffix.lower() in SHARED_EXTENSIONS and not any(
@@ -318,7 +322,7 @@ class PendingCharacter:
     """A character that has been checked and copied aside, waiting for commit() or cancel()."""
     character: Character
     staging: Path
-    existing: Character = None     # one you already have with the same id
+    existing: Any = None     # one you already have with the same id
     changed: float = 0.0           # when the imported one was last changed
     existing_changed: float = 0.0
 
@@ -340,10 +344,11 @@ class PendingCharacter:
                 raise CharacterImportError(f"You already have {MAX_CHARACTERS} characters, the most "
                                            "there can be. Delete one first.")
         character.name = _free_name(character.name, others)
-        retired = None
-        if self.existing is not None and not keep_both and self.existing.folder is not None:
+        retired: Any = None
+        old: Any = self.existing
+        if not keep_both and old and old.folder is not None:
             retired = CHARACTERS_DIR / f".replaced-{secrets.token_hex(4)}"
-            os.replace(self.existing.folder, retired)
+            os.replace(old.folder, retired)
         character.folder = self.staging
         try:
             save_character(character)      # writes character.json, renames the folder into place
@@ -355,7 +360,7 @@ class PendingCharacter:
                 character.folder = target
         except OSError as err:
             if retired is not None:
-                os.replace(retired, self.existing.folder)
+                os.replace(retired, old.folder)
             raise CharacterImportError(f"Couldn't put the character in place ({err}).") from None
         if retired is not None:
             remove_tree(retired)
@@ -375,8 +380,8 @@ def prepare_character_import(source):
     archive = None
     try:
         if source.is_dir():
-            files = [(p.relative_to(source).as_posix(), p, p.stat().st_size, p.stat().st_mtime)
-                     for p in source.rglob("*") if p.is_file()]
+            files: Any = [(p.relative_to(source).as_posix(), p, p.stat().st_size, p.stat().st_mtime)
+                          for p in source.rglob("*") if p.is_file()]
             opener = _open_file
         elif source.suffix.lower() == ".zip" and zipfile.is_zipfile(source):
             archive = zipfile.ZipFile(source)
@@ -385,8 +390,8 @@ def prepare_character_import(source):
         else:
             raise CharacterImportError("Choose a character's .zip file (made with Export).")
         files = [f for f in files if not any(part.startswith(".") or part.lower() in
-                                              ("thumbs.db", "desktop.ini", "__macosx")
-                                              for part in f[0].split("/"))]
+                                             ("thumbs.db", "desktop.ini", "__macosx")
+                                             for part in f[0].split("/"))]
         tops = [rel for rel, *_ in files if PurePosixPath(rel).name == FILE and rel.count("/") <= 1]
         if len(tops) != 1:
             raise CharacterImportError("That isn't a character: it needs exactly one character.json "
@@ -426,8 +431,8 @@ def prepare_character_import(source):
             archive.close()
     changed = max([character.last_played, character.created]
                   + [mtime for rel, _s, _z, mtime in files if rel == FILE])
-    existing = next((c for c in list_characters()[0] if c.id == character.id), None)
-    existing_changed = 0.0
+    existing: Any = next((c for c in list_characters()[0] if c.id == character.id), None)
+    existing_changed: Any = 0.0
     if existing is not None:
         existing_changed = max(existing.last_played, existing.created,
                                (existing.folder / FILE).stat().st_mtime)

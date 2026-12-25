@@ -17,6 +17,7 @@ under them.
 """
 import copy
 import time
+from typing import Any
 
 import pygame
 
@@ -34,17 +35,20 @@ class Hot:
     """Something on screen the mouse can use."""
     __slots__ = ("rect", "click", "help", "right")
 
-    def __init__(self, rect, click=None, help="", right=None):
+    def __init__(self, rect, click=None, tip="", right=None):
         rect = rect if isinstance(rect, pygame.Rect) else pygame.Rect(*[round(v) for v in rect])
-        self.rect, self.click, self.help, self.right = rect, click, help, right
+        self.rect, self.click, self.help, self.right = rect, click, tip, right
 
 
 class EditorParts:
     """Drawing and help for an editor. Set flash_area: the rect the flash shows at the top of."""
     flash_area = pygame.Rect(0, 50, 868, 424)
-    flash_text = None
-    help_item = None
+    flash_text: Any = None
+    help_item: Any = None
     help_time = 0.0
+    hot: list
+    small: Any
+    tiny: Any
 
     def _text(self, surface, text, pos, color=WHITE, font=None, center=False, right=False):
         font = font or self.small
@@ -57,7 +61,7 @@ class EditorParts:
         surface.blit(image, (x, y))
         return image.get_width()
 
-    def _button(self, surface, rect, text, click, help="", enabled=True, active=False, font=None):
+    def _button(self, surface, rect, text, click, tip="", enabled=True, active=False, font=None):
         rect = pygame.Rect(rect)
         font = font or self.small
         hovered = enabled and rect.collidepoint(pygame.mouse.get_pos())
@@ -66,12 +70,12 @@ class EditorParts:
         color = YELLOW if (hovered or active) and enabled else WHITE if enabled else DARK
         image = font.render(fit_text(font, text, rect.width - 6), True, color)
         surface.blit(image, (rect.centerx - image.get_width() // 2, rect.centery - image.get_height() // 2))
-        self.hot.append(Hot(rect, click if enabled else None, help))
+        self.hot.append(Hot(rect, click if enabled else None, tip))
 
-    def _width(self, text, font=None):
+    def _width(self, text, font=None) -> int:
         return (font or self.small).size(text)[0]
 
-    def _hot_at(self, pos):
+    def _hot_at(self, pos) -> Any:
         for item in reversed(self.hot):
             if item.rect.collidepoint(pos):
                 return item
@@ -100,7 +104,7 @@ class EditorParts:
             return
         lines = wrap_text(self.small, text, min(760, self.flash_area.width - 40))
         height = len(lines) * 26 + 12
-        rect = pygame.Rect(0, 0, max(self._width(l) for l in lines) + 24, height)
+        rect = pygame.Rect(0, 0, max(self._width(line) for line in lines) + 24, height)
         rect.midtop = (self.flash_area.centerx, self.flash_area.top + 6)
         surface.fill((0, 0, 0), rect)
         pygame.draw.rect(surface, color, rect, width=2)
@@ -114,7 +118,7 @@ class EditorParts:
         lines = []
         for paragraph in item.help.split("\n"):
             lines += wrap_text(self.tiny, paragraph, 330)
-        width = max(self._width(l, self.tiny) for l in lines) + 20
+        width = max(self._width(line, self.tiny) for line in lines) + 20
         height = len(lines) * 19 + 14
         mx, my = pygame.mouse.get_pos()
         rect = pygame.Rect(mx + 14, my + 18, width, height)

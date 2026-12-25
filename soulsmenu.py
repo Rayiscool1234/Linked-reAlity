@@ -11,6 +11,7 @@ runs after Duplicate (main.py: a copy of someone else's keeps saying so).
 """
 import copy
 import time
+from typing import Any
 
 import pygame
 
@@ -29,13 +30,15 @@ WIDTH = 900
 def bright(colour):
     """A colour's RGB, light enough to read on black."""
     rgb = soulstates.rgb(colour)
-    top = max(rgb)
+    top: Any = max(rgb)
     if top >= 150:
         return rgb
     return tuple(min(255, round(c * 150 / top) if top else 150) for c in rgb)
 
 
 class SoulsScreen:
+    on_pick: Any
+
     def __init__(self, panel, center, font, small, on_edit, on_close):
         self.font, self.small = font, small
         self.on_edit, self.on_close = on_edit, on_close
@@ -80,7 +83,7 @@ class SoulsScreen:
         self.prompt.add(self.prompt_text)
         self.prompt.add(self.prompt_row, space_before=8)
         self.prompt_choices = []
-        self.prompt_back = None
+        self.prompt_back: Any = None
 
     @property
     def menus(self):
@@ -138,8 +141,8 @@ class SoulsScreen:
         return fit_text(self.small, words, WIDTH - 30)
 
     def _enable(self):
-        one = self.soul
-        usable = one is not None and not one.problem
+        one: Any = self.soul
+        usable = bool(one) and not one.problem
         self.edit_button.enabled = self.duplicate_button.enabled = self.export_button.enabled = usable
         self.delete_button.enabled = one is not None
         self.use_button.enabled = usable
@@ -154,7 +157,7 @@ class SoulsScreen:
         self._enable()
 
     @property
-    def soul(self):
+    def soul(self) -> Any:
         if self.selected is None or self.selected >= len(self.souls):
             return None
         return self.souls[self.selected]
@@ -265,7 +268,8 @@ class SoulsScreen:
         desktop.open_folder(path.parent)
         self.note.set_text(f"Exported to {path.name} (in UserData/exports). Send that file to share it.", OK)
 
-    def open_folder(self):
+    @staticmethod
+    def open_folder():
         lib.SOULS_DIR.mkdir(parents=True, exist_ok=True)
         desktop.open_folder(lib.SOULS_DIR)
 

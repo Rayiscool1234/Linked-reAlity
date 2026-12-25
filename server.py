@@ -72,6 +72,7 @@ import socket
 import threading
 import time
 from pathlib import Path
+from typing import Any
 
 os.environ.setdefault("PYGAME_HIDE_SUPPORT_PROMPT", "1")   # no pygame greeting in a server log
 
@@ -206,6 +207,8 @@ class Player:
 
 
 class Server:
+    stop_reason: str
+
     def __init__(self, world_id, port=DEFAULT_PORT, name="Linked Reality server", data_dir=None,
                  max_players=DEFAULT_MAX_PLAYERS, lan=True, host="0.0.0.0", log=print,
                  master=None, listed=False, upnp=False, owner=None):
@@ -236,8 +239,8 @@ class Server:
         self.closing = {}           # socket -> (Connection, deadline): saying goodbye
         self._next_id = 0
         self.selector = None
-        self.listener = None
-        self.discovery = None
+        self.listener: Any = None
+        self.discovery: Any = None
         self.stopping = False
         self.thread = None
         self.last_tick = self.last_ping = 0.0
@@ -409,7 +412,7 @@ class Server:
             elif key.data == "closing":
                 self._drain(key.fileobj)
             else:
-                player = self.players.get(key.fileobj)
+                player: Any = self.players.get(key.fileobj)
                 if player is None:
                     continue
                 if events & selectors.EVENT_READ:
@@ -481,7 +484,7 @@ class Server:
         player go first (otherwise the server would stop)."""
         stale = self.selector.get_map().get(sock.fileno())
         if stale is not None and stale.fileobj is not sock:
-            old = self.players.get(stale.fileobj)
+            old: Any = self.players.get(stale.fileobj)
             if old is not None:
                 self._drop(old, None)
             else:
@@ -688,7 +691,7 @@ class Server:
     def _judge(self, own):
         """(status, reasons, wear) for a character's look, voice and portraits under the rules."""
         checker = self.checker
-        wear = {"look": None, "voice": None, "portraits": True}
+        wear: dict = {"look": None, "voice": None, "portraits": True}
         if checker.open:
             return "ok", [], wear
         reasons = []
@@ -717,7 +720,8 @@ class Server:
             reasons.append("Your portraits aren't allowed here, so you show without them.")
         return "stand_in", reasons, wear
 
-    def _dress(self, player, wear):
+    @staticmethod
+    def _dress(player, wear):
         """Put on the stand-ins in `wear` (or the player's own look, voice and portraits)."""
         own = player.own
         player.wear = wear
@@ -784,7 +788,7 @@ class Server:
         if not player.told_big:
             player.told_big = True
             self.chat.tell(player, f"Some players here have looks that need {shown_version(FEATURES['big_looks'])} "
-                                   "or newer to see.")
+                           "or newer to see.")
 
     def _on_content_part(self, player, message):
         """(17c fix 1) Part of their own content the server asked for."""
@@ -800,7 +804,8 @@ class Server:
         if whole is not None:
             self._on_content(player, whole)
 
-    def _on_content_ok(self, player, message):
+    @staticmethod
+    def _on_content_ok(player, message):
         """(17c fix 1) They have a part of what's going to them in parts."""
         player.outgoing.ack(message.get("kind"), message.get("fp"), message.get("n"))
 
@@ -847,10 +852,12 @@ class Server:
 
     def _on_hello(self, player, message):
         if player.status != "new":
-            return self._drop(player, "Said hello twice.")
+            self._drop(player, "Said hello twice.")
+            return
         problem = self._check_hello(message)
         if problem:
-            return self._refuse(player, problem)
+            self.refuse(player, problem)
+            return
         character = message["character"]
         player.version = clean_version(message.get("game"))
         player.public = message["player"]
@@ -878,7 +885,8 @@ class Server:
         player.kind = _kind_of(character)   # (19f.1)
         status, reasons, wear = self._judge(player.own)
         if status == "blocked":
-            return self._refuse(player, " ".join(reasons))
+            self.refuse(player, " ".join(reasons))
+            return
         self._dress(player, wear)
         player.wear_reasons = reasons
         player.character = {"id": character["id"], "name": player.name,
@@ -951,7 +959,7 @@ class Server:
             return f"The server is full ({self.max_players} players)."
         return None
 
-    def _refuse(self, player, reason):
+    def refuse(self, player, reason):
         player.conn.send({"t": "refuse", "reason": reason})
         player.conn.flush()
         self._drop(player, None)
@@ -959,16 +967,19 @@ class Server:
     def _on_getworld(self, player, message):
         """(17a) Someone wants the world's files (worldshare.py): who are they?"""
         if player.status != "new":
-            return self._drop(player, "Asked for the world twice.")
+            self._drop(player, "Asked for the world twice.")
+            return
         theirs = clean_version(message.get("game"))
         if self.rules.other_versions == "turn_away" and theirs != VERSION:
-            return self._refuse(player, f"{self.name} only lets in players on {shown_version(VERSION)}. "
-                                        f"You have {shown_version(theirs)}.")
+            self.refuse(player, f"{self.name} only lets in players on {shown_version(VERSION)}. "
+                        f"You have {shown_version(theirs)}.")
+            return
         problem = self.share.getworld(player, message)
         if problem is None and not identity.valid_public(message.get("player")):
             problem = "Your identity is missing or broken."
         if problem:
-            return self._refuse(player, problem)
+            self.refuse(player, problem)
+            return
         player.purpose = "download"
         player.version = theirs
         player.public = message["player"]
@@ -983,19 +994,23 @@ class Server:
 
     def _on_prove(self, player, message):
         if player.status != "challenged":
-            return self._drop(player, "Proved who they were before saying hello.")
+            self._drop(player, "Proved who they were before saying hello.")
+            return None
         signature = message.get("signature")
         if not isinstance(signature, str) or not identity.verify(
                 player.public, JOIN_PREFIX + player.nonce, signature):
-            return self._refuse(player, "Your identity couldn't be checked.")
+            self.refuse(player, "Your identity couldn't be checked.")
+            return None
         if player.purpose == "download":   # (17a: banned players get nothing)
             refusal = self.mod.ban_note(player)
             if refusal:
-                return self._refuse(player, refusal)
+                self.refuse(player, refusal)
+                return None
             return self.share.proved(player)
         refusal = self.mod.refusal(player)
         if refusal:
-            return self._refuse(player, refusal)
+            self.refuse(player, refusal)
+            return None
         for other in list(self.players.values()):
             if other is not player and other.status == "joined" and other.public == player.public:
                 self._drop(other, "You joined again from somewhere else.")
@@ -1024,6 +1039,7 @@ class Server:
         self._send_roster()
         self.chat.joined(player)
         self.live.joined(player)   # (16c.5: an older copy is told it can't show live things)
+        return None
 
     # --- In the world ---
 
@@ -1032,11 +1048,13 @@ class Server:
             return
         room_id = message.get("room")
         x, y = _number(message.get("x")), _number(message.get("y"))
-        room = self.rooms.get(room_id) if isinstance(room_id, str) else None
+        room: Any = self.rooms.get(room_id) if isinstance(room_id, str) else None
         if room is None or x is None or y is None or not room.contains(x, y):
             if player.room is None:
-                return self._drop(player, "Tried to enter a room this world doesn't have.")
-            return self._correct(player)
+                self._drop(player, "Tried to enter a room this world doesn't have.")
+                return
+            self._correct(player)
+            return
         if player.room is not None and room_id != player.room:
             self.shops.leaving(player)   # (16d: a shop doesn't follow you to another room)
             self.trades.leaving(player)  # (16e: nor a trade)
@@ -1062,11 +1080,13 @@ class Server:
         room = self.rooms[player.room]
         now = time.monotonic()
         if x is None or y is None or not room.contains(x, y):
-            return self._correct(player)
+            self._correct(player)
+            return
         if message.get("jump") is not True:
             elapsed = min(max(now - player.moved_at, 0.0), 1.0)
             if math.hypot(x - player.x, y - player.y) > RUN_SPEED * elapsed * 1.25 + MOVE_SLACK:
-                return self._correct(player)
+                self._correct(player)
+                return
         if player.afk is not None and math.hypot(x - player.x, y - player.y) > 2:
             self.chat.back(player)   # walking about: not away any more
         player.x, player.y = x, y
@@ -1113,7 +1133,8 @@ class Server:
             if other is not player:
                 other.conn.send(move)
 
-    def _correct(self, player):
+    @staticmethod
+    def _correct(player):
         player.conn.send({"t": "correct", "room": player.room, "x": player.x, "y": player.y})
         player.moved_at = time.monotonic()
 
@@ -1211,8 +1232,10 @@ class Server:
         rules.editing = True
         self._set_rules(rules)
         self.mod.note_rules(player)
+        return None
 
-    def _on_ping(self, player, _message):
+    @staticmethod
+    def _on_ping(player, _message):
         player.conn.send({"t": "pong"})
 
     def _on_pong(self, player, _message):

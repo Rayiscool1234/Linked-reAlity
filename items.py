@@ -25,6 +25,7 @@ import json
 import re
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 MAX_FILE_BYTES = 256 * 1024
 MAX_ITEMS = 500
@@ -43,7 +44,7 @@ class Item:
     id: str
     name: str
     description: str = ""
-    use: str = None
+    use: str | None = None
     type: str = "item"
     at: int = 0           # weapons and armor: added to AT / DF while worn
     df: int = 0
@@ -109,7 +110,7 @@ def read_item(item_id, raw):
     if not isinstance(description, str):
         problems.append(f"{at}: \"description\" must be text")
         description = ""
-    use = raw.get("use")
+    use: Any = raw.get("use")
     if use is not None and not (isinstance(use, str) and _ID.fullmatch(use)):
         problems.append(f"{at}: \"use\" must be a script name")
         use = None

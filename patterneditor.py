@@ -29,21 +29,22 @@ import copy
 import math
 import threading
 import time
+from typing import Any
 
 import pygame
 
-from battlescreen import _fire, _heart, _move
+from battlescreen import _fire, _move
 import effects   # (19d)
 import souldraw   # (19a)
 from bullets import EDGE_OUT, HIT_SCALE, SOUL_RADIUS, STEP, WALL, Wave
-from soulstates import DIRECTIONS, STATES, TRAITS
+from soulstates import DIRECTIONS, STATES
 from editorkit import EditorParts, Hot, clamp, held_shift, num, show, snap, tail
 from patternlib import (DEFAULTS, LATE, analyse, check_name, clean, color_value, drop_draft, save_draft,
                         save_pattern)
 from patterns import (BOX_MAX, BOX_MIN, COLORS, FLASH_GAP, KINDS, MAKES, MAX_EFFECTS, MAX_HP, MAX_NAME,
                       MAX_SPAWNER_NAME, MAX_SPAWNERS, ORIGINS, PLATFORMS, SHAPES, parse_pattern)
 from paths import FONTS_DIR
-from ui import GREY, HOVER_BG, WHITE, YELLOW, clip_key, fit_text, play_sound, wrap_text
+from ui import GREY, WHITE, YELLOW, clip_key, fit_text, play_sound, wrap_text
 
 # --- Where things are (the window is 1280x720) ---
 TOP = pygame.Rect(0, 0, 1280, 50)
@@ -186,6 +187,36 @@ TOGGLES = {
 class PatternEditor(EditorParts):
     clipboard = None   # a copied spawner (kept while the game runs)
     flash_area = AREA
+    pattern_id: Any
+    ask: Any
+    on_exit: Any
+    saved: Any
+    history: list
+    hist_i: int
+    merge: Any
+    selected: Any
+    picked_fx: Any
+    more: bool
+    panel_scroll: int
+    row_top: int
+    seed: int
+    scrub: float
+    fitted: bool
+    pps: float
+    t0: float
+    testing: bool
+    test: Any
+    typing: Any
+    drag: Any
+    report: Any
+    analysis_due: float
+    analysis: Any
+    last_draft: float
+    world_warned: bool
+    images: list
+    sim: Any
+    merge_time: Any
+    problems: Any
 
     def __init__(self, font, small):
         self.font, self.small = font, small
@@ -195,7 +226,7 @@ class PatternEditor(EditorParts):
         self.model = {"spawners": []}
         self.hot = []
         self.image_cache = {}
-        self.strength = 1.0
+        self.strength: Any = 1.0
         self.invincible = False
         self.show_hits = False
 
@@ -357,7 +388,7 @@ class PatternEditor(EditorParts):
     # --- Spawners ---
 
     @property
-    def spawner(self):
+    def spawner(self) -> Any:
         if self.selected is None or self.selected >= len(self.model["spawners"]):
             return None
         return self.model["spawners"][self.selected]
@@ -413,7 +444,7 @@ class PatternEditor(EditorParts):
         if PatternEditor.clipboard is None:
             self._flash("Nothing copied yet: pick a spawner and press Ctrl+C.", GREY)
             return
-        spawner = copy.deepcopy(PatternEditor.clipboard)
+        spawner: Any = copy.deepcopy(PatternEditor.clipboard)
         if not self.place.is_world:
             spawner.pop("image", None)
         spawner["name"] = f"{spawner.get('name', 'Spawner')} copy"
@@ -421,7 +452,7 @@ class PatternEditor(EditorParts):
 
     def duplicate_spawner(self):
         if self.spawner is not None:
-            spawner = copy.deepcopy(self.spawner)
+            spawner: Any = copy.deepcopy(self.spawner)
             spawner["name"] = f"{spawner.get('name', 'Spawner')} copy"
             self.add_spawner(spawner, self.selected + 1)
 
@@ -433,7 +464,7 @@ class PatternEditor(EditorParts):
     # --- (19d) Effects: shakes, flashes and effects at set times ---
 
     @property
-    def fx(self):
+    def fx(self) -> Any:
         effects_ = self.model.get("effects") or []
         return effects_[self.picked_fx] if self.picked_fx is not None and self.picked_fx < len(effects_) else None
 
@@ -488,7 +519,7 @@ class PatternEditor(EditorParts):
 
     # --- Values ---
 
-    def _get(self, address):
+    def _get(self, address) -> Any:
         where, key = address
         if where == "p":
             if key == "box_w":
@@ -575,7 +606,8 @@ class PatternEditor(EditorParts):
         self._changed(commit)
 
     def _step_number(self, address, part, direction, big=False):
-        spec = NUMBERS[address[1]]
+        spec: Any = NUMBERS[address[1]]
+        low: Any
         low, high, step = spec[1], spec[2], spec[3] * (10 if big else 1)
         value = self._get(address)
         none_word, whole = spec[5], spec[6]
@@ -597,7 +629,8 @@ class PatternEditor(EditorParts):
             return
         self._set(address, _num(_clamp(new, low, high), whole))
 
-    def _make(self, spawner, makes):
+    @staticmethod
+    def _make(spawner, makes):
         """(19a) A spawner becomes a bullet, platform or switch maker, with settings that suit it."""
         for key in ("size", "kind", "color", "image", "shape", "hp", "platform", "width", "on_from", "on_until",
                     "count", "line", "gap", "spread", "jitter"):
@@ -621,7 +654,7 @@ class PatternEditor(EditorParts):
 
     def _cycle_mode(self, address):
         """The ~ switch: one value, random between two, or (where there is one) its 'not set' word."""
-        spec = NUMBERS[address[1]]
+        spec: Any = NUMBERS[address[1]]
         value = self._get(address)
         ranged, none_word, whole = spec[4], spec[5], spec[6]
         modes = (["one", "range"] if ranged else ["one"]) + (["none"] if none_word else [])
@@ -630,8 +663,8 @@ class PatternEditor(EditorParts):
         if nxt == "none":
             self._set(address, None)
         elif nxt == "range":
-            base = value if value is not None else 0.5
-            width = max(spec[3] * 4, abs(base) * 0.25)
+            base: Any = value if value is not None else 0.5
+            width: Any = max(spec[3] * 4, abs(base) * 0.25)
             self._set(address, [_num(_clamp(_snap(base - width / 2, spec[3]), spec[1], spec[2]), whole),
                                 _num(_clamp(_snap(base + width / 2, spec[3]), spec[1], spec[2]), whole)])
         else:
@@ -640,7 +673,7 @@ class PatternEditor(EditorParts):
             else:
                 self._set(address, _num((value[0] + value[1]) / 2, whole) if isinstance(value, list) else value)
 
-    def _choose(self, address, options, direction):
+    def _choose(self, address, options: Any, direction):
         value = self._get(address)
         index = options.index(value) if value in options else 0
         self._set(address, options[(index + direction) % len(options)])
@@ -764,7 +797,7 @@ class PatternEditor(EditorParts):
     def _analyse(self):
         self.analysis_due = 0.0
         data, place = copy.deepcopy(self.model), self.place
-        job = [None, None]
+        job: Any = [None, None]
         self.analysis = job
 
         def work():
@@ -794,7 +827,7 @@ class PatternEditor(EditorParts):
         self.snaps = {0: (0.0, wave.snapshot())}
         return wave
 
-    def _show_time(self, t, budget=None):
+    def _show_time(self, t: Any, budget=None):
         """Bring the preview to `t` seconds. budget: seconds to spend this frame (it catches up
         over the next frames). Returns True once it's there."""
         if self.sim is None:
@@ -804,7 +837,7 @@ class PatternEditor(EditorParts):
             return True
         t = min(t, wave.duration)
         if wave.time > t + STEP / 2:
-            best = max(k for k, (when, _snap) in self.snaps.items() if when <= t + 1e-9)
+            best = max(k for k, (when, snapped) in self.snaps.items() if when <= t + 1e-9)
             wave.restore(self.snaps[best][1])
         began = time.perf_counter()
         while wave.time + STEP / 2 < t and not wave.done:
@@ -838,8 +871,8 @@ class PatternEditor(EditorParts):
         self._pan(0)
 
     def _pan(self, seconds):
-        visible = TRACK.width / self.pps
-        end = self._get(("p", "duration")) + 0.4
+        visible: Any = TRACK.width / self.pps
+        end: Any = self._get(("p", "duration")) + 0.4
         self.t0 = _clamp(self.t0 + seconds, 0, max(0.0, end - visible))
 
     # --- Input ---
@@ -891,7 +924,10 @@ class PatternEditor(EditorParts):
         if self.testing:
             return   # the arrow keys move the heart
         if ctrl and key == pygame.K_z:
-            self.redo() if shift else self.undo()
+            if shift:
+                self.redo()
+            else:
+                self.undo()
         elif ctrl and key == pygame.K_y:
             self.redo()
         elif ctrl and key == pygame.K_c:
@@ -908,7 +944,7 @@ class PatternEditor(EditorParts):
         elif key in (pygame.K_LEFT, pygame.K_RIGHT, pygame.K_UP, pygame.K_DOWN):
             self._nudge(key, big=shift)
 
-    def _nudge(self, key, big=False):
+    def _nudge(self, key, big: Any = False):
         spawner = self.spawner
         if spawner is None:
             return
@@ -935,9 +971,9 @@ class PatternEditor(EditorParts):
         if moved:
             self._changed(merge="nudge")
 
-    def _press(self, pos, button):
+    def _press(self, pos, button: Any):
         item = self._hot_at(pos)
-        action = None if item is None else item.right if button == 3 else item.click
+        action: Any = None if item is None else item.right if button == 3 else item.click
         if action is not None:
             action()
             play_sound("click")
@@ -984,7 +1020,7 @@ class PatternEditor(EditorParts):
         """Where the heart stands, from the box's middle (19a: the pattern's "start")."""
         box = self._box()
         sx, sy = self.model.get("start") or (0.5, 0.5)
-        return ((sx - 0.5) * box.width, (sy - 0.5) * box.height)
+        return (sx - 0.5) * box.width, (sy - 0.5) * box.height
 
     def _heart_pos(self):
         box = self._box()
@@ -1013,7 +1049,9 @@ class PatternEditor(EditorParts):
         if spawner.get("line"):
             return out
         x, y = spawner.get("x"), spawner.get("y")
-        mid = lambda v: (v[0] + v[1]) / 2 if isinstance(v, list) else v
+
+        def mid(v):
+            return (v[0] + v[1]) / 2 if isinstance(v, list) else v
         if origin == "point":
             out.append(("xy", box.left + box.width * mid(x if x is not None else 0.5),
                         box.top + box.height * mid(y if y is not None else 0.0)))
@@ -1164,14 +1202,14 @@ class PatternEditor(EditorParts):
             self.scrub = round(_clamp(self._t(mx), 0, self._get(("p", "duration"))), 3)
             return
         if what == "fx":   # (19d) an effect moved along its row
-            fx = (self.model.get("effects") or [None] * (drag["index"] + 1))[drag["index"]]
+            fx: Any = (self.model.get("effects") or [None] * (drag["index"] + 1))[drag["index"]]
             if fx is not None:
                 fx["at"] = round(_clamp(_snap(self._t(mx), SNAP_TIME), 0, self._get(("p", "duration"))), 3)
                 self.scrub = fx["at"]
                 self._changed(commit=False)
             return
         if what == "strength":
-            spec = NUMBERS["strength"]
+            spec: Any = NUMBERS["strength"]
             track = self.strength_track
             value = spec[1] + (mx - track.x) / track.width * (spec[2] - spec[1])
             self.strength = _clamp(_snap(value, spec[3]), spec[1], spec[2])
@@ -1220,7 +1258,7 @@ class PatternEditor(EditorParts):
             self._changed(commit=False)
             return
         if what == "bar":
-            spawner = self.model["spawners"][drag["index"]]
+            spawner: Any = self.model["spawners"][drag["index"]]
             delta = _snap(self._t(mx) - drag["t"], SNAP_TIME)
             part = drag["part"]
             if part in ("start", "move"):
@@ -1289,9 +1327,9 @@ class PatternEditor(EditorParts):
                    ("Save", self.save, not self.place.read_only, "Save it (Ctrl+S)."),
                    ("Back", self.leave, True, "Back to the pattern list (Escape).")]
         right = 1274
-        for text, action, enabled, help in reversed(buttons):
+        for text, action, enabled, tip in reversed(buttons):
             width = self._width(text) + 14
-            self._button(surface, (right - width, y - 3, width, 36), text, action, help, enabled=enabled,
+            self._button(surface, (right - width, y - 3, width, 36), text, action, tip, enabled=enabled,
                          active=text == "Stop")
             right -= width + 2
         x = self._text_box(surface, pygame.Rect(8, y - 1, 196, 32), ("p", "name"),
@@ -1304,27 +1342,27 @@ class PatternEditor(EditorParts):
         x += 12 + label + 6
         self._choice(surface, x, y, max(80, min(150, right - 8 - x)), ("p", "target"), ["one", "all"], TARGET_NAMES)
 
-    def _text_box(self, surface, rect, address, help):
-        typing = self.typing is not None and self.typing["address"] == address
+    def _text_box(self, surface, rect, address, tip):
+        typing: Any = self.typing if self.typing is not None and self.typing["address"] == address else None
         hovered = rect.collidepoint(pygame.mouse.get_pos())
         border = YELLOW if typing else WHITE if hovered else DARK
         pygame.draw.rect(surface, border, rect, width=2)
-        text = self.typing["text"] if typing else str(self._get(address) or "")
+        text = typing["text"] if typing else str(self._get(address) or "")
         image = self.small.render(_tail(self.small, text, rect.width - 20) if typing else fit_text(self.small, text, rect.width - 14),
                                   True, WHITE)
         surface.blit(image, (rect.x + 8, rect.centery - image.get_height() // 2))
         if typing and int(time.time() * 2) % 2 == 0:
             surface.fill(WHITE, (rect.x + 10 + image.get_width(), rect.y + 7, 3, rect.height - 14))
-        self.hot.append(Hot(rect, lambda: self._start_typing(address, kind="text"), help))
+        self.hot.append(Hot(rect, lambda: self._start_typing(address, kind="text"), tip))
         return rect.right
 
     def _number(self, surface, x, y, address, label=False, width=56, suffix="", label_w=None):
         """A number with - and + (and the ~ switch where it can be random). Returns where it ends."""
         spec = NUMBERS[address[1]]
-        help = spec[7]
+        tip: Any = spec[7]
         if label:
             w = self._text(surface, spec[0], (x, y + 2), GREY)
-            self.hot.append(Hot((x, y, w, 30), None, help))
+            self.hot.append(Hot((x, y, w, 30), None, tip))
             x += (label_w or w) + 8
         value = self._get(address)
         if spec[4] or spec[5]:
@@ -1337,7 +1375,7 @@ class PatternEditor(EditorParts):
             pygame.draw.polygon(surface, color, [(x + 6, y + 16), (x + 3, y + 19), (x + 6, y + 22)])
             modes = ["one value"] + (["random between two"] if spec[4] else []) + ([f"'{spec[5]}'"] if spec[5] else [])
             self.hot.append(Hot(rect, lambda: self._cycle_mode(address),
-                                f"Switch: {', '.join(modes[:-1])} or {modes[-1]}. " + help))
+                                f"Switch: {', '.join(modes[:-1])} or {modes[-1]}. " + tip))
             x += 26
         if value is None:
             self._text(surface, spec[5], (x + 4, y + 2), WHITE)
@@ -1347,12 +1385,12 @@ class PatternEditor(EditorParts):
             if part:
                 x += self._text(surface, "to", (x + 3, y + 7), GREY, font=self.tiny) + 5
             x = self._number_part(surface, x, y, address, part if len(parts) > 1 else None, v,
-                                  width if len(parts) == 1 else 64, help, narrow=len(parts) > 1)
+                                  width if len(parts) == 1 else 64, tip, narrow=len(parts) > 1)
         if suffix:
             x += self._text(surface, suffix, (x + 2, y + 2), GREY) + 2
         return x
 
-    def _number_part(self, surface, x, y, address, part, value, width, help, narrow=False):
+    def _number_part(self, surface, x, y, address, part, value, width, tip, narrow=False):
         side = 14 if narrow else 20
         minus = pygame.Rect(x, y + 3, side, 24)
         box = pygame.Rect(minus.right + 2, y, width, 30)
@@ -1367,27 +1405,27 @@ class PatternEditor(EditorParts):
             if sign > 0:
                 surface.fill(color, (cx - 1, cy - arm, 2, 2 * arm))
             p = part or 0
-            self.hot.append(Hot(rect, lambda s=sign, p=p: self._step_number(address, p, s,
-                                                                             _held_shift()),
-                                help + " (Shift: bigger steps.)"))
-        typing = (self.typing is not None and self.typing["address"] == address
-                  and (self.typing["part"] == part or part is None))
+            self.hot.append(Hot(rect, lambda s=sign, q=p: self._step_number(address, q, s,
+                                                                            _held_shift()),
+                                tip + " (Shift: bigger steps.)"))
+        typing: Any = (self.typing if self.typing is not None and self.typing["address"] == address
+                       and (self.typing["part"] == part or part is None) else None)
         hovered = box.collidepoint(mouse)
         pygame.draw.rect(surface, YELLOW if typing else WHITE if hovered else DARK, box, width=1)
-        text = self.typing["text"] if typing else _show(value)
+        text = typing["text"] if typing else _show(value)
         image = self.small.render(fit_text(self.small, text, box.width - 2), True, YELLOW if typing else WHITE)
         surface.blit(image, (box.centerx - image.get_width() // 2, box.centery - image.get_height() // 2))
         if typing and int(time.time() * 2) % 2 == 0:
             surface.fill(YELLOW, (box.centerx + image.get_width() // 2 + 2, box.y + 6, 2, box.height - 12))
-        self.hot.append(Hot(box, lambda: self._start_typing(address, part), help + " Click to type a number."))
+        self.hot.append(Hot(box, lambda: self._start_typing(address, part), tip + " Click to type a number."))
         return plus.right
 
     def _choice(self, surface, x, y, width, address, options, names, label=False, label_w=None, swatch=False):
         key = address[1]
-        help = CHOICES[key][1]
+        tip = CHOICES[key][1]
         if label:
             w = self._text(surface, CHOICES[key][0], (x, y + 2), GREY)
-            self.hot.append(Hot((x, y, w, 30), None, help))
+            self.hot.append(Hot((x, y, w, 30), None, tip))
             x += (label_w or w) + 8
         value = self._get(address)
         rect = pygame.Rect(x, y, width, 30)
@@ -1402,19 +1440,19 @@ class PatternEditor(EditorParts):
         self._text(surface, shown, (cx, y + 2), color, center=True)
         if swatch:
             surface.fill(color_value(value), (cx - w // 2 - 22, y + 8, 14, 14))
-        self.hot.append(Hot(rect, lambda: self._choose(address, options, 1), help + " (Right-click goes back.)",
+        self.hot.append(Hot(rect, lambda: self._choose(address, options, 1), tip + " (Right-click goes back.)",
                             right=lambda: self._choose(address, options, -1)))
         return rect.right
 
     def _toggle(self, surface, x, y, address, label=False, label_w=None):
         key = address[1]
-        help = TOGGLES[key][1]
+        tip = TOGGLES[key][1]
         if label:
             w = self._text(surface, TOGGLES[key][0], (x, y + 2), GREY)
-            self.hot.append(Hot((x, y, w, 30), None, help))
+            self.hot.append(Hot((x, y, w, 30), None, tip))
             x += (label_w or w) + 8
         value = bool(self._get(address))
-        self._button(surface, (x, y, 64, 30), "On" if value else "Off", lambda: self._set(address, not value), help,
+        self._button(surface, (x, y, 64, 30), "On" if value else "Off", lambda: self._set(address, not value), tip,
                      active=value)
         return x + 64
 
@@ -1563,13 +1601,13 @@ class PatternEditor(EditorParts):
             self.hot.append(Hot(rect, lambda: self.select(None), f"{len(warnings)} warning{'s' if len(warnings) > 1 else ''} "
                                 "(they never stop you saving):\n" + "\n".join(warnings) + "\n(Click to list them.)"))
         right = AREA.right - 10
-        for text, action, help, active in (
+        for text, action, tip, active in (
                 ("Shuffle", self.shuffle, "Try another seed, to see other versions of the random values.", False),
                 ("Hit areas", lambda: setattr(self, "show_hits", not self.show_hits),
                  "Show what really hits: bullets hit a little inside what's drawn (and pictures hit as a "
                  "circle of their size).", self.show_hits)):
             width = self._width(text) + 16
-            self._button(surface, (right - width, y - 4, width, 32), text, action, help, active=active)
+            self._button(surface, (right - width, y - 4, width, 32), text, action, tip, active=active)
             right -= width + 6
 
     def _warnings(self):
@@ -1602,11 +1640,12 @@ class PatternEditor(EditorParts):
         label_w = self._label_w()
         top = y + 58
         bottom = PANEL.bottom
-        heights = [row[-1] if row[0] == "text" else 32 for row in rows]
+        heights: Any = [row[-1] if row[0] == "text" else 32 for row in rows]
         total = sum(heights)
         most = max(0, total - (bottom - top))
         self.panel_scroll = min(self.panel_scroll, most)
-        row_y = top - self.panel_scroll
+        row_y: Any = top - self.panel_scroll
+        height: Any
         for row, height in zip(rows, heights):
             if row_y >= top - 2 and row_y + height <= bottom + 2:
                 self._draw_row(surface, x, row_y, row, label_w)
@@ -1663,7 +1702,7 @@ class PatternEditor(EditorParts):
         count = spawner.get("count", 1)
         line = bool(spawner.get("line"))
         makes = spawner.get("makes", "bullet")
-        rows = [("choice", "makes", list(MAKES), MAKES_NAMES)]   # (19a)
+        rows: list = [("choice", "makes", list(MAKES), MAKES_NAMES)]   # (19a)
         if makes != "bullet":
             return rows + self._thing_rows(spawner, makes)
         rows.append(("choice", "from", list(ORIGINS), ORIGIN_NAMES))
@@ -1723,7 +1762,7 @@ class PatternEditor(EditorParts):
     def _thing_rows(self, spawner, makes):
         """(19a) A platform's or switch's settings: where, which way and how fast it moves, when."""
         origin = spawner.get("from", "point")
-        rows = [("choice", "from", ["point"] + list(EDGES), ORIGIN_NAMES)]
+        rows: list = [("choice", "from", ["point"] + list(EDGES), ORIGIN_NAMES)]
         if origin in ("top", "bottom", "point"):
             rows.append(("number", "x"))
         if origin in ("left", "right", "point"):
@@ -1752,7 +1791,7 @@ class PatternEditor(EditorParts):
 
     def _draw_row(self, surface, x, y, row, label_w):
         kind = row[0]
-        address = (("e" if row[1].startswith("fx_") else "s"), row[1]) if kind not in ("more", "text") else None
+        address: Any = (("e" if row[1].startswith("fx_") else "s"), row[1]) if kind not in ("more", "text") else None
         if kind == "number":
             spec = NUMBERS[row[1]]
             self._text(surface, spec[0], (x, y + 2), GREY)
@@ -1841,14 +1880,16 @@ class PatternEditor(EditorParts):
         lines = [f"Hits: {test.get('hits', 0)}", f"Grazes: {test.get('grazes', 0)}"]
         for i, text in enumerate(lines):
             self._text(surface, text, (x, y + 124 + i * 30))
-        help = ("Arrow keys (or WASD) move your heart. Space stops (or plays it again once it's over). "
-                "Escape goes back to editing.")
-        for i, line in enumerate(wrap_text(self.tiny, help, PANEL.width - 24)):
+        tip = ("Arrow keys (or WASD) move your heart. Space stops (or plays it again once it's over). "
+               "Escape goes back to editing.")
+        for i, line in enumerate(wrap_text(self.tiny, tip, PANEL.width - 24)):
             self._text(surface, line, (x, y + 200 + i * 19), GREY, font=self.tiny)
 
     def _slider(self, surface, x, y):
         """The test's strength: drag along it (0.3 to 4; 1 is normal)."""
-        label, low, high, step, help = NUMBERS["strength"][0], NUMBERS["strength"][1], NUMBERS["strength"][2], \
+        low: Any
+        high: Any
+        label, low, high, step, tip = NUMBERS["strength"][0], NUMBERS["strength"][1], NUMBERS["strength"][2], \
             NUMBERS["strength"][3], NUMBERS["strength"][7]
         self._text(surface, label, (x, y + 2), GREY)
         track = pygame.Rect(x + self._label_w(), y + 13, 170, 4)
@@ -1861,8 +1902,11 @@ class PatternEditor(EditorParts):
         hovered = track.inflate(16, 24).collidepoint(pygame.mouse.get_pos())
         surface.fill(YELLOW if hovered or (self.drag or {}).get("what") == "strength" else WHITE, handle)
         self._text(surface, f"{self.strength:.1f}", (track.right + 14, y + 2))
-        self.hot.append(Hot(track.inflate(16, 24), lambda: self._begin_drag({"what": "strength"}) or
-                            self._drag_to(pygame.mouse.get_pos()), help))
+
+        def begin():
+            self._begin_drag({"what": "strength"})
+            self._drag_to(pygame.mouse.get_pos())
+        self.hot.append(Hot(track.inflate(16, 24), begin, tip))
 
     # The timeline
 
@@ -1923,7 +1967,7 @@ class PatternEditor(EditorParts):
                        YELLOW if selected else WHITE)
             self.hot.append(Hot((LABELS.left, y, LABELS.width, ROW_H), lambda i=index: self.select(i),
                                 "Click to pick this spawner. The mouse wheel scrolls the list."))
-            self._draw_bar(surface, index, spawner, y, selected)
+            self._draw_bar(surface, spawner, y, selected)
         # the marker
         now = self.test["wave"].time if self.testing and self.test else self.scrub
         mx = self._x(now)
@@ -1937,13 +1981,13 @@ class PatternEditor(EditorParts):
                        (LABELS.left + 4, y + 6), GREY, font=self.tiny)
         x = TRACK.left
         enabled = not self.testing
-        for text, action, help, on in (
+        for text, action, tip, on in (
                 ("+ Spawner", self._add_from_button, "Add a spawner at the marker (or click in the box).", enabled),
                 ("Duplicate", self.duplicate_spawner, "Copy the picked spawner (Ctrl+D).", enabled and self.spawner is not None),
                 ("Delete", self.delete_spawner, "Remove the picked spawner (Delete).", enabled and self.spawner is not None),
                 ("Fit", self._fit, "Fit the whole attack in the timeline.", enabled and not self.fitted)):
             width = self._width(text) + 20
-            self._button(surface, (x, y, width, 32), text, action, help, enabled=on)
+            self._button(surface, (x, y, width, 32), text, action, tip, enabled=on)
             x += width + 6
         self._text(surface, "Timeline at strength 1", (TRACK.right, y + 8), DARK, font=self.tiny, right=True)
 
@@ -1982,15 +2026,15 @@ class PatternEditor(EditorParts):
         start = round(_clamp(_snap(self.scrub, SNAP_TIME), 0, max(0.0, self._get(("p", "duration")) - 1)), 3)
         self.add_spawner({"start": start, "every": 0.5, "from": "top", "speed": 150, "size": 6})
 
-    def _draw_bar(self, surface, index, spawner, y, selected):
+    def _draw_bar(self, surface, spawner, y, selected):
         shots = self._shots(spawner)
         start = spawner.get("start", 0.3)
         x0 = self._x(start)
         cy = y + ROW_H // 2
         color = YELLOW if selected else GREY
         clip_l, clip_r = TRACK.left, TRACK.right
-        help = ("Drag the middle to move it in time, its left end to change when it starts, its right end "
-                "to change when it stops (or how many shots, if it has a set number).")
+        tip = ("Drag the middle to move it in time, its left end to change when it starts, its right end "
+               "to change when it stops (or how many shots, if it has a set number).")
         if not spawner.get("every"):
             if clip_l <= x0 <= clip_r:
                 pygame.draw.polygon(surface, color if shots else RED, [(x0, cy - 9), (x0 + 7, cy), (x0, cy + 9), (x0 - 7, cy)],
@@ -2011,13 +2055,14 @@ class PatternEditor(EditorParts):
                     last = tx
             if spawner.get("until") is not None and clip_l <= x1 <= clip_r:
                 surface.fill(color, (round(x1) - 1, cy - 12, 3, 24))
-            self.hot.append(Hot(rect.inflate(12, 4), None, help))
+            self.hot.append(Hot(rect.inflate(12, 4), None, tip))
 
 # --- Helpers ---
 
+
 def _normal(data):
     """A pattern's JSON ready to edit: a copy, with spawners named."""
-    model = copy.deepcopy(data) if isinstance(data, dict) else {}
+    model: Any = copy.deepcopy(data) if isinstance(data, dict) else {}
     spawners = [s for s in model.get("spawners") or [] if isinstance(s, dict)]
     taken = set()
     for i, spawner in enumerate(spawners):

@@ -23,6 +23,7 @@ import os
 import re
 import time
 from dataclasses import dataclass, field
+from typing import Any
 
 from paths import SAVES_DIR
 
@@ -50,7 +51,7 @@ class Progress:
     @property
     def lv(self):
         """The LV in this save, for menus (without loading the whole state)."""
-        stats = self.state.get("stats") if isinstance(self.state.get("stats"), dict) else {}
+        stats: Any = self.state.get("stats") if isinstance(self.state.get("stats"), dict) else {}
         lv = stats.get("lv")
         return lv if type(lv) is int and lv >= 1 else 1
 
@@ -103,6 +104,8 @@ def progress_from_dict(data):
     room = data.get("room")
     if not isinstance(room, str) or not _ID.fullmatch(room):
         raise ValueError("it has no valid room")
+    x: Any
+    y: Any
     x, y = data.get("x"), data.get("y")
     for value in (x, y):
         if isinstance(value, bool) or not isinstance(value, (int, float)) \
@@ -111,7 +114,7 @@ def progress_from_dict(data):
     state = data.get("state")
     if not isinstance(state, dict):
         raise ValueError("it has no game state")
-    facing = data.get("facing") if data.get("facing") in FACINGS else "down"
+    facing: Any = data.get("facing") if data.get("facing") in FACINGS else "down"
     play_time = data.get("play_time")
     if isinstance(play_time, bool) or not isinstance(play_time, (int, float)) \
             or not math.isfinite(play_time) or play_time < 0:
@@ -119,7 +122,7 @@ def progress_from_dict(data):
     saved_at = data.get("saved_at")
     if isinstance(saved_at, bool) or not isinstance(saved_at, (int, float)) or not math.isfinite(saved_at):
         saved_at = 0.0
-    version = data.get("world_version") if isinstance(data.get("world_version"), str) else ""
+    version: Any = data.get("world_version") if isinstance(data.get("world_version"), str) else ""
     return Progress(room, float(x), float(y), facing, state, float(play_time), float(saved_at),
                     version[:40])
 

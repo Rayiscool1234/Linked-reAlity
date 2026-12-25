@@ -115,6 +115,7 @@ import random
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any
 
 from abilities import (ABILITIES, BOOSTS, CHARGE_POWER, DAMAGE_ELEMENTS, DEFAULT_ELEMENTS, ELEMENT_NAMES, GENTLER,
                        RAMBLE_MERCY, RAMBLE_TIRED, RESIST, TIRED_MAX, WEAK, WEAKENED, Buffed, abilities_of)
@@ -185,8 +186,8 @@ class Drop:
 @dataclass
 class LowHp:
     below: int                # % of its HP
-    lines: list = None        # None: its usual ones
-    flavor: list = None
+    lines: list | None = None        # None: its usual ones
+    flavor: list | None = None
 
 
 @dataclass
@@ -199,7 +200,7 @@ class EnemyDef:
     exp: int = 5
     money: int = 5
     spare_at: int = 100
-    sprite: str = None
+    sprite: str | None = None
     scale: int = 3
     attacks: list = field(default_factory=list)   # EnemyAttack
     attack_order: str = "random"
@@ -211,10 +212,10 @@ class EnemyDef:
     spared: str = ""
     defeated: str = ""
     spareable: bool = True
-    low_hp: object = None                         # LowHp, or None
+    low_hp: Any = None                         # LowHp, or None
     drops: list = field(default_factory=list)     # Drop
     sounds: dict = field(default_factory=dict)    # "hurt" / "defeated" / "voice" -> name
-    music: str = None
+    music: str | None = None
     weak: tuple = ()          # (19f.1) elements that do more to it...
     resists: tuple = ()       # ...and less
     dark: bool = False        # Unleash does more to it
@@ -228,14 +229,14 @@ class EnemyDef:
 @dataclass
 class EnemyAttack:
     pattern: object           # patterns.Pattern
-    strength: float = None    # None: from the enemy's attack
-    below: int = None         # only at or under this HP % (None: always)
+    strength: float | None = None    # None: from the enemy's attack
+    below: int | None = None         # only at or under this HP % (None: always)
 
 
 @dataclass
 class AllyDef:
     name: str
-    sprite: str = None
+    sprite: str | None = None
     hp: int = 30
     at: int = 8
     df: int = 2
@@ -248,14 +249,14 @@ class BattleDef:
     id: str
     enemies: list                  # enemy ids
     party: list = field(default_factory=list)    # AllyDef
-    music: str = None
-    background: str = None
+    music: str | None = None
+    background: str | None = None
     flee: bool = True
-    game_over: bool = None
+    game_over: bool | None = None
     intro: str = ""
     name: str = ""
-    start_transition: str = None   # (19b) a transition's name (transitions.py); None: the world's
-    end_transition: str = None
+    start_transition: str | None = None   # (19b) a transition's name (transitions.py); None: the world's
+    end_transition: str | None = None
 
 
 @dataclass
@@ -378,8 +379,9 @@ class BattleBook:
             return None
         return self._parse_enemy(path.stem, data, where)
 
-    def _parse_enemy(self, enemy_id, data, where):
+    def _parse_enemy(self, enemy_id, data: Any, where):
         enemy = EnemyDef(enemy_id, _text(data.get("name"), 30) or enemy_id.replace("_", " ").title())
+        key: Any
         for key, low, high in (("hp", 1, STAT_LIMIT), ("attack", 0, 9999), ("defense", -9999, 9999),
                                ("exp", 0, STAT_LIMIT), ("money", 0, STAT_LIMIT), ("spare_at", 1, 100),
                                ("scale", 1, 8)):
@@ -410,7 +412,7 @@ class BattleBook:
                 setattr(enemy, key, self._string(data[key], where, key))
         for key in ("flavor", "lines"):
             if key in data:
-                values = data[key] if isinstance(data[key], list) else None
+                values: Any = data[key] if isinstance(data[key], list) else None
                 if values is None or not all(isinstance(v, str) for v in values):
                     self.problems.append(f"{where}: \"{key}\" must be a list of texts")
                     values = []
@@ -511,7 +513,7 @@ class BattleBook:
         low = LowHp(below)
         for key in ("lines", "flavor"):
             if raw.get(key) is not None:
-                values = raw[key] if isinstance(raw[key], list) else None
+                values: Any = raw[key] if isinstance(raw[key], list) else None
                 if values is None or not all(isinstance(v, str) for v in values):
                     self.problems.append(f"{where}: low_hp \"{key}\" must be a list of texts")
                     continue
@@ -541,6 +543,7 @@ class BattleBook:
             self.problems.append(f"{where}: \"attacks\" must list patterns")
             return []
         attacks = []
+        entry: Any
         for entry in raw[:12]:
             if isinstance(entry, str):
                 entry = {"pattern": entry}
@@ -576,7 +579,7 @@ class BattleBook:
             return None
         return self._parse_battle(path.stem, data, where)
 
-    def _parse_battle(self, battle_id, data, where):
+    def _parse_battle(self, battle_id, data: Any, where):
         enemies = data.get("enemies")
         if not isinstance(enemies, list) or not enemies or not all(isinstance(e, str) for e in enemies):
             self.problems.append(f"{where}: \"enemies\" must list 1 to {MAX_ENEMIES} enemies")
@@ -596,6 +599,7 @@ class BattleBook:
             ally = self._ally(raw, where)
             if ally is not None:
                 battle.party.append(ally)
+        key: Any
         for key in ("music", "background", "start_transition", "end_transition"):
             if key in data and data[key] is not None:
                 if isinstance(data[key], str) and _ID.fullmatch(data[key]):
@@ -789,7 +793,8 @@ class Fight:
         """(19f.2) What a hit does to an enemy whose defence is down."""
         return max(1, round(damage * foe.opening)) if foe.opening != 1.0 else damage
 
-    def strike(self, foe, damage):
+    @staticmethod
+    def strike(foe, damage):
         """Hurt an enemy. Returns the line to show if it's defeated, else None."""
         foe.hp = max(0, foe.hp - damage)
         foe.tire_if_low()   # (19f.1)
@@ -833,7 +838,8 @@ class Fight:
             self.remote_effects.append((member.pid, theirs))
         return lines
 
-    def spare(self, member, foe):
+    @staticmethod
+    def spare(member, foe):
         if foe.sparable:
             foe.spared = True
             return [f"* {member.name} spared {foe.name}.", foe.enemy.spared or f"* {foe.name} left peacefully."]
@@ -867,13 +873,13 @@ class Fight:
         own = self.own_abilities(member)
         return [s for s in member.spells if s not in own and (allowed is None or s in allowed)]
 
-    def spell(self, member, spell_id):
+    def spell(self, member, spell_id) -> Any:
         """The Ability or Spell this member knows by that id, or None."""
         if spell_id in self.own_abilities(member):
             return self.built_of(member) if spell_id == ba.BUILT_ID else ABILITIES[spell_id]
         return SPELLS.get(spell_id) if spell_id in self.old_ones(member) else None
 
-    def can_cast(self, member, spell_id, allowed=None):
+    def can_cast(self, member, spell_id: Any, allowed: Any = None):
         spell = self.spell(member, spell_id)
         if spell_id == ba.BUILT_ID and self.why_not(member, spell):
             return False
@@ -896,7 +902,7 @@ class Fight:
     def cast(self, member, spell_id, target, extra=None):
         """target: a Member (for allies), a Foe, or None (for nobody in particular). extra: which
         stat Boost raises (abilities.BOOSTS)."""
-        spell = self.spell(member, spell_id) or ABILITIES.get(spell_id) or SPELLS[spell_id]
+        spell: Any = self.spell(member, spell_id) or ABILITIES.get(spell_id) or SPELLS[spell_id]
         self.tp = max(0, self.tp - spell.tp)
         if spell_id == ba.BUILT_ID:
             return self._built(member, spell, target)
@@ -1019,7 +1025,7 @@ class Fight:
             if not what.foe:
                 who = self.standing if every else [member]
                 name = "Everyone" if len(who) > 1 else who[0].name
-                said += self._help(what, i, turns, who, name)
+                said += self.help_from(what, i, turns, who, name)
                 continue
             foes = list(self.foes_left) if every else [enemy] if enemy is not None and not enemy.gone else []
             for foe in foes:
@@ -1027,12 +1033,12 @@ class Fight:
         return lines + ba.pages(said) + lost
 
     @staticmethod
-    def _help(what, i, turns, who, name):
+    def help_from(what, i, turns, who, name):
         """One of a built ability's parts for your side. What to say about it."""
         if what.id == "heal":
             got = 0
             for one in who:
-                before = max(one.hp, 0)
+                before: Any = max(one.hp, 0)
                 one.hp = min(one.max_hp, before + max(1, round(one.max_hp * ba.HEAL[i])))
                 got += one.hp - before
             return [f"{name} recovered HP." if name == "Everyone" else f"{name} recovered {got} HP."]
@@ -1090,7 +1096,7 @@ class Fight:
             return []
         out = []
         for item_id, count in self.state.items.items():
-            item = self.items.get(item_id) if item_id in self.items else None
+            item: Any = self.items.get(item_id) if item_id in self.items else None
             if item is not None and item.type == "consumable" and count > 0:
                 out.append((item_id, item, count))
         return out
@@ -1143,7 +1149,7 @@ class Fight:
     def attacks(self):
         """[(patterns.Pattern, strength, foe)] for this turn: one from each enemy still here
         (bullets.Wave plays them together)."""
-        out = []
+        out: list = []
         crowd = max(1, len(self.foes_left)) ** 0.5   # (several at once: each a little gentler)
         drawn = {m.drawing for m in self.standing if m.drawing is not None}   # (19f.1) Draw: only these attack
         for foe in self.foes_left:
@@ -1170,7 +1176,7 @@ class Fight:
             return []
         return attacks
 
-    def choose_attack(self, foe):
+    def choose_attack(self, foe) -> Any:
         """The EnemyAttack a foe uses this turn, by its "attack_order"."""
         attacks = foe.enemy.attacks
         if not attacks:
@@ -1199,7 +1205,7 @@ class Fight:
         if not drawing and any(m.drawing is not None for m in self.standing):
             return []
         standing = drawing or standing
-        parrying = next((m for m in standing if m.has("parry")), None)
+        parrying: Any = next((m for m in standing if m.has("parry")), None)
         if parrying is not None and self.foes_left:
             parrying.drop("parry")
             foe = source or max(self.foes_left, key=lambda f: f.enemy.attack)
@@ -1207,7 +1213,7 @@ class Fight:
             self.parried.append((parrying, foe, damage, self.strike(foe, damage)))
             return []
         members = standing if target == "all" else [self.rng.choice(standing)]
-        power = source.enemy.attack * source.weakening if source is not None else \
+        power: Any = source.enemy.attack * source.weakening if source is not None else \
             max((f.enemy.attack * f.weakening for f in self.foes_left), default=1)   # (19f.2: it can be weakened)
         out = []
         for member in members:
@@ -1237,8 +1243,9 @@ class Fight:
             member.tick()   # (19f.1)
             member.drawing = member.charging = None
             if member.down:
-                member.hp = min(member.max_hp, member.hp + max(1, member.max_hp // 8))
-                if member.hp > 0:
+                healed: int = min(member.max_hp, member.hp + max(1, member.max_hp // 8))
+                member.hp = healed
+                if healed > 0:
                     member.hp = max(member.hp, 1)
 
     def flavor(self):
@@ -1247,7 +1254,8 @@ class Fight:
         return self.rng.choice(lines) if lines else f"* {self.foes_left[0].name} is in the way." \
             if self.foes_left else ""
 
-    def talk_lines(self, foe):
+    @staticmethod
+    def talk_lines(foe):
         """What a foe can say before it attacks (its low-HP lines once it's low)."""
         return (foe.enemy.low_hp.lines if foe.low else None) or foe.enemy.lines
 
@@ -1344,7 +1352,7 @@ def lose(state):
     state.change("hp", set_to=max(1, state.stats["max_hp"] // 4))
     name = getattr(state.rules, "money_name", "G")
     return ["* You lose...", f"* You dropped {before_money - state.stats['money']} {name} and lost "
-                             f"{before_exp - state.stats['exp']} EXP."]
+            f"{before_exp - state.stats['exp']} EXP."]
 
 
 def _text(value, limit):

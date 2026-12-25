@@ -64,6 +64,7 @@ from array import array
 from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
+from typing import Any
 
 import pygame
 
@@ -74,7 +75,7 @@ from importer import GIF
 from lookfaces import put_in, read_faces, shared_in, sheet_part
 from paths import SPRITES_DIR, USER_DIR, USER_SPRITES_DIR
 from pixeleditor import Frame, PixelEditor, Track
-from sheetimport import AREA, MAX_BYTES, MAX_FRAMES, MAX_SIDE, PANEL, TOP, SheetImporter
+from sheetimport import AREA, MAX_BYTES, MAX_FRAMES, MAX_SIDE, PANEL, SheetImporter, hex_of
 from sprites import BATTLE_NAMES, BATTLE_POSES, MAX_FORM_NAME, MAX_FORMS, READY, READY_POSES
 from ui import GREY, WHITE, YELLOW, fit_text, wrap_text
 
@@ -87,7 +88,7 @@ MAX_FOLDER_DEPTH = 4
 MAX_POSES = 32              # (17c fix 1: was 16)
 MAX_POSE_NAME = 20
 MAGENTA = (255, 0, 255)
-FACINGS = ("down", "left", "right", "up")
+FACINGS: Any = ("down", "left", "right", "up")
 STANDARD = ("walk", "idle", "run", "sit")
 GROUP_NAMES = {"walk": "Walking", "idle": "Standing", "run": "Running", "sit": "Sitting"}
 NORMAL = "normal"
@@ -102,7 +103,7 @@ FPS = {"walk": 6, "idle": 2, "run": 8, "sit": 2}
 LIST_ROWS = 6
 ROW_H = 26
 ZOOMS = (0.125, 0.25, 0.33, 0.5, 0.75, 1, 1.5, 2, 3, 4, 5, 6, 8)   # (17c fix 1) Ctrl+wheel, + and -
-READABLE = 32    # the fewest pixels on screen a frame opens at (smaller sheets just fit)
+READABLE: Any = 32    # the fewest pixels on screen a frame opens at (smaller sheets just fit)
 WHEEL_STEP = 48  # pixels the wheel scrolls the sheet
 TOO_MANY = f"That's more than {MAX_PICTURES} pictures (the most a look can be made from)."
 TOO_LARGE = "Those pictures are too large together (the most is 32 MB)."
@@ -154,7 +155,7 @@ def _folder_files(root):
     """[(name, path)] of the files in a folder and the folders inside it (names are
     paths from root, with /), clutter skipped."""
     out = []
-    for here, folders, files in os.walk(root):
+    for here, folders, files in os.walk(str(root)):
         rel = Path(here).relative_to(root)
         folders[:] = sorted(f for f in folders if not f.startswith(".") and f.lower() != "__macosx"
                             and len(rel.parts) < MAX_FOLDER_DEPTH)
@@ -172,6 +173,7 @@ def read_pictures(path):
     or a folder; a picture's name is its path inside it ("Dark World/walk_down_1.png").
     Raises LookImportError."""
     path = Path(path)
+    total: Any
     found, notes, total = [], [], 0
     if path.is_dir():
         for name, file in _folder_files(path):
@@ -193,13 +195,14 @@ def read_pictures(path):
         try:
             with zipfile.ZipFile(path) as archive:
                 for member, name, parts, suffix in patternlib.safe_members(archive, LookImportError,
-                                                                          max_files=MAX_ZIP_FILES):
+                                                                           max_files=MAX_ZIP_FILES):
                     if suffix != ".png":
                         notes.append(GIF if suffix == ".gif" else f"Left out {name} (only PNG pictures are used).")
                         continue
                     if len(found) >= MAX_PICTURES:
                         raise LookImportError(TOO_MANY)
-                    if total + min(member.file_size, MAX_BYTES) > MAX_UNPACKED:
+                    size: int = min(member.file_size, MAX_BYTES)
+                    if total + size > MAX_UNPACKED:
                         raise LookImportError(TOO_LARGE)
                     data = patternlib.read_member(archive, member, min(MAX_BYTES, MAX_UNPACKED - total),
                                                   LookImportError)
@@ -269,8 +272,8 @@ def form_faces(faces, forms):
 class Meaning:
     kind: str                 # "std" (walking...), "battle" (a pose, or a ready one), "pose", or "out"
     name: str                 # the group, battle pose, pose name, or (out) why it's left out
-    facing: str = None        # down, left, right, up, or None
-    form: str = None          # the form's name; None: Normal
+    facing: str | None = None        # down, left, right, up, or None
+    form: str | None = None          # the form's name; None: Normal
     dark: bool = False        # (DELTARUNE's names) "dark" in it
 
 
@@ -278,18 +281,18 @@ class Meaning:
 class Reading:
     meanings: dict            # picture name -> Meaning, or None when it says nothing (frame3.png)
     forms: list               # the forms' names, in order
-    normal_name: str = None   # what Normal is, when the names say ("Dark World")
+    normal_name: str | None = None   # what Normal is, when the names say ("Dark World")
     notes: list = field(default_factory=list)
-    character: str = None     # the DELTARUNE character whose names were read ("kris")
+    character: str | None = None     # the DELTARUNE character whose names were read ("kris")
 
 
 def _words(name):
     return [w for w in _WORDS.findall(PurePosixPath(name).stem.lower())]
 
 
-def _plain(words):
+def _plain(words: Any):
     """What ordinary words say (walk down 2, battle fight, wave), or None."""
-    facing = next((f for f in FACINGS if f in words), None)
+    facing: Any = next((f for f in FACINGS if f in words), None)
     if "battle" in words or "battles" in words:
         ready = "ready" in words or any(w.endswith("ready") and w[:-5] in BATTLE_WORDS for w in words)
         found = [w[:-5] if w.endswith("ready") and w[:-5] in BATTLE_WORDS else w for w in words]
@@ -320,7 +323,7 @@ def kind_of(name):
     return None if meaning is None else (meaning.kind, meaning.name)
 
 
-def _character(stems):
+def _character(stems) -> Any:
     """The DELTARUNE character whose names these are ("kris" for spr_krisd_0, spr_krisb_act_3),
     or None: the name most of them share before a facing letter (d, l, r, u) or b."""
     counts, tokens = Counter(), set()
@@ -406,13 +409,14 @@ def understand(names):
             if form not in forms:
                 forms.append(form)
         meanings[name] = meaning
-    normal_name = None
+    normal_name: Any = None
     if character:
-        std = [m for m in meanings.values() if m is not None and m.kind == "std" and m.form is None]
+        std: Any = [m for m in meanings.values() if m is not None and m.kind == "std" and m.form is None]
         dark, light = any(m.dark for m in std), any(not m.dark for m in std)
         if dark:
             normal_name = DARK_WORLD
         if dark and light:
+            m: Any
             for m in std:
                 if not m.dark:
                     m.form = LIGHT_WORLD
@@ -420,7 +424,7 @@ def understand(names):
         notes.append(f"Read DELTARUNE's picture names for {character.title()}"
                      + (": the Dark World pictures are Normal and the Light World ones a form (Make Normal "
                         "swaps them)." if dark and light else "."))
-        heads = sorted(n for n, m in meanings.items() if m is not None and m.kind == "out")
+        heads: Any = sorted(n for n, m in meanings.items() if m is not None and m.kind == "out")
         if heads:
             notes.append(f"Left out {len(heads)} head picture{'s' if len(heads) != 1 else ''} "
                          f"({PurePosixPath(heads[0]).name}, the battle box's heads): the game has nowhere to "
@@ -443,9 +447,9 @@ class Composed:
     sheet: object
     frame: tuple                          # the main grid's (w, h)
     cells: dict                           # name -> (col, row) on the main grid
-    battle_grid: tuple = None             # (w, h, x, y) of the battle pictures' grid, if any
+    battle_grid: tuple | None = None             # (w, h, x, y) of the battle pictures' grid, if any
     battle_cells: dict = field(default_factory=dict)
-    reading: Reading = None               # (17c fix 1) what the names and folders say
+    reading: Reading | None = None               # (17c fix 1) what the names and folders say
 
 
 def _rows(groups, across):
@@ -489,7 +493,6 @@ def compose(pictures, columns=8):
         groups = [[(n, i) for n, i in battle if meaning[n].form == form and meaning[n].name == pose]
                   for form in [None] + reading.forms for pose in BATTLE_SLOTS]
         parts.append(([g for g in groups if g], bw, bh, 10, True, [], columns))
-    layouts = None
     for level in range(8):   # longer rows until it fits; then everything packed close
         layouts = []
         for groups, cw, ch, standard, left, rest, step in parts:
@@ -507,6 +510,7 @@ def compose(pictures, columns=8):
     if width > MAX_SIDE or height > MAX_SIDE:
         raise LookImportError(TOO_BIG)
     sheet = pygame.Surface((width, height), pygame.SRCALPHA)
+    battle_grid: Any
     cells, battle_cells, battle_grid, frame, top = {}, {}, None, (0, 0), 0
     for rows, cw, ch, left in layouts:
         for r, row in enumerate(rows):
@@ -537,7 +541,7 @@ def preset_from_names(composed):
         forms.append({"id": key, "name": name})
     frames, poses, names, facings, left_out = {}, [], {}, {}, []
     for picture in sorted(composed.cells, key=natural_key):
-        m = meaning.get(picture)
+        m: Any = meaning.get(picture)
         if m is not None and m.kind == "pose":
             if m.name not in names and len(poses) < MAX_POSES:
                 key = unique_id(m.name, set(poses))
@@ -571,7 +575,7 @@ def preset_from_names(composed):
     once = {}   # DELTARUNE's own Defend and Victory play once and hold their last frame
     if reading.character:
         once = {(form_ids[m.form], "battle", m.name): {"fps": None, "loop": False}
-                for m in meaning.values() if m is not None and m.kind == "battle" and m.name in ("defend", "victory")}
+                for m in meaning.values() if m and m.kind == "battle" and m.name in ("defend", "victory")}
     return {"frames": frames, "poses": poses,
             "pose_names": {key: name.replace("_", " ").title()[:MAX_POSE_NAME] for name, key in names.items()},
             "every": every, "forms": forms, "normal_name": reading.normal_name, "notes": notes,
@@ -667,18 +671,18 @@ def read_look(json_path):
     """(17c) A look's .json as the importer's state: a dict for LookImporter.open(look=...).
     Raises LookImportError (NOT_GRID when its frames aren't all [col, row] cells)."""
     try:
-        data = json.loads(Path(json_path).read_bytes())
+        data: Any = json.loads(Path(json_path).read_bytes())
     except (OSError, ValueError) as err:
         raise LookImportError(f"Couldn't read that look ({err}).") from None
     if not isinstance(data, dict) or not _pair(data.get("frame_size")) or not isinstance(data.get("animations"), dict):
         raise LookImportError(NOT_GRID)
     if "directions" in data or "frames" in data:
         raise LookImportError(NOT_GRID)
-    state = {"name": data.get("name") if isinstance(data.get("name"), str) else "", "frames": {}, "settings": {},
-             "poses": [], "forms": [], "frame": tuple(data["frame_size"]), "half": data.get("scale") == 0.5,
-             "battle_grid": None, "keep": {k: v for k, v in data.items()
-                                           if k in ("hitbox", "origin", "transparent_color", "palette",
-                                                    "vessel", "parts_by")}}   # (19g.1: what a vessel is made of stays with it; 19g.2: and whose it is)
+    state: Any = {"name": data.get("name") if isinstance(data.get("name"), str) else "", "frames": {}, "settings": {},
+                  "poses": [], "forms": [], "frame": tuple(data["frame_size"]), "half": data.get("scale") == 0.5,
+                  "battle_grid": None, "keep": {k: v for k, v in data.items()
+                                                if k in ("hitbox", "origin", "transparent_color", "palette",
+                                                         "vessel", "parts_by")}}   # (19g.1: what a vessel is made of stays with it; 19g.2: and whose it is)
     if data.get("scale", 1) not in (1, 0.5):
         raise LookImportError(NOT_GRID)
     if isinstance(data.get("normal_name"), str):   # (19f.1.5)
@@ -686,23 +690,23 @@ def read_look(json_path):
     state["shared_faces"] = shared_in(data)
     state["form_poses"] = {}   # (19f.1.5) form id -> its own poses, kept as they are ("dance": {...})
 
-    def take(form, kind, name, raw):
-        if not isinstance(raw, dict):
-            raw = {"frames": raw}
-        state["settings"][(form, kind, name)] = {"fps": raw.get("fps"), "loop": raw.get("loop", True) is not False}
-        if "frames" in raw:
-            facings = {"all" if kind != "battle" else "right": raw["frames"]}
+    def take(form, kind: Any, its_name, its_raw):
+        if not isinstance(its_raw, dict):
+            its_raw = {"frames": its_raw}
+        state["settings"][(form, kind, its_name)] = {"fps": its_raw.get("fps"), "loop": its_raw.get("loop", True) is not False}
+        if "frames" in its_raw:
+            facings = {"all" if kind != "battle" else "right": its_raw["frames"]}
         else:
-            facings = {f: raw[f] for f in FACINGS if f in raw}
+            facings = {f: its_raw[f] for f in FACINGS if f in its_raw}
         for facing, refs in facings.items():
             if not isinstance(refs, list) or not all(_pair(ref) for ref in refs):
                 raise LookImportError(NOT_GRID)
             if kind == "std" and facing == "all":
                 for f in FACINGS:
-                    state["frames"][slot_key(form, kind, name, f)] = [tuple(r) for r in refs]
+                    state["frames"][slot_key(form, kind, its_name, f)] = [tuple(r) for r in refs]
             else:
-                state["frames"][slot_key(form, kind, name, facing)] = [tuple(r) for r in refs]
-        return "frames" in raw
+                state["frames"][slot_key(form, kind, its_name, facing)] = [tuple(r) for r in refs]
+        return "frames" in its_raw
 
     for name, raw in data["animations"].items():
         if name in STANDARD:
@@ -710,7 +714,7 @@ def read_look(json_path):
         elif len(state["poses"]) < MAX_POSES and isinstance(name, str):
             every = take(NORMAL, "pose", name, raw)
             state["poses"].append({"id": name, "name": name.replace("_", " ").title(), "every": every})
-    battle = data.get("battle")
+    battle: Any = data.get("battle")
     if isinstance(battle, dict):
         size = _pair(battle.get("frame_size")) or state["frame"]
         offset = _pair(battle.get("offset")) or (0, 0)
@@ -739,7 +743,7 @@ def read_look(json_path):
     return state
 
 
-def _pair(value):
+def _pair(value: Any) -> Any:
     return value if (isinstance(value, list) and len(value) == 2
                      and all(type(v) is int and v >= 0 for v in value)) else None
 
@@ -749,12 +753,50 @@ def _pair(value):
 class LookImporter(SheetImporter):
     SAVE_HELP = "Make the look: it goes in your looks (UserData/sprites), ready to Choose (Ctrl+S)."
     FILES_AT = "UserData/sprites/"
+    folder: Any
+    world_root: Any
+    source: Any
+    original: pygame.Surface
+    on_done: Any
+    ask: Any
+    pick: Any
+    editing: Any
+    first_name: Any
+    keep: dict
+    faces: dict
+    form_poses: dict
+    shared_faces: dict
+    frames: dict
+    settings: dict
+    poses: list
+    forms: list
+    frame_w: int
+    frame_h: int
+    battle: Any
+    doubled: bool
+    half: bool
+    notes: list
+    normal_name: Any
+    name: str
+    form: str
+    group: Any
+    facing: str
+    pose: str
+    list_scroll: int
+    animations: list
+    typing: Any
+    time: float
+    _drawing: dict
+    _remove: bool
+    zoom: float
+    scroll: list
 
     def __init__(self, font, small):
         super().__init__(font, small)
         self.pixel = PixelEditor(font, small)   # (18b) Draw
         self.drawn = False
 
+    # noinspection PyMethodOverriding
     def open(self, source, on_done, ask, sheet=None, frame=None, preset=None, notes=(), folder=None,
              battle_grid=None, look=None, pick=None, editing=None, faces=None):
         """source: the picture (or the .zip or folder the sheet was made from). look: a
@@ -763,7 +805,7 @@ class LookImporter(SheetImporter):
         draft of it. faces: (19f.1.5) the look's own faces, by form id (form_faces()).
         Returns None, or why it can't be used."""
         source = Path(source)
-        state = None
+        state: Any = None
         if look is not None:
             try:
                 state = read_look(look)
@@ -802,7 +844,7 @@ class LookImporter(SheetImporter):
         self.form_poses = dict(state["form_poses"]) if state else {}   # (19f.1.5) and the forms' own poses
         self.shared_faces = dict(state["shared_faces"]) if state else {}   # (19f.1.5) form id -> whose faces it shows
         if look is not None:
-            kept = self.folder / f"{self.editing}.json" if self.editing else None   # (a draft has no faces: the look does)
+            kept: Any = self.folder / f"{self.editing}.json" if self.editing else None   # (a draft has no faces: the look does)
             self.faces = read_faces(kept if kept is not None and kept.is_file() else look)
         elif faces:
             self.faces = {form: list(pictures) for form, pictures in faces.items()}
@@ -947,13 +989,14 @@ class LookImporter(SheetImporter):
 
     def _apply_drawing(self, editor, plan):
         """Put the drawing on the sheet. Returns None, or why it can't (nothing changes then)."""
+        new_grid: Any
         battle, new_grid = plan["battle"], plan["new_grid"]
         width, height = self.original.get_size()
         raw = self._rgba(self.original)
         clean = self._rgba(self.image)
         clean_w = self.image.get_width()
         grid = self._grid(battle)
-        use_new = new_grid is not None and any(f.ref is None for t in editor.tracks for f in t.frames)
+        use_new = bool(new_grid) and any(f.ref is None for t in editor.tracks for f in t.frames)
         if use_new:
             grid = (new_grid[0], new_grid[1], 0, height)   # (below everything on the sheet)
         ours = set(plan["slots"].values())
@@ -1013,7 +1056,7 @@ class LookImporter(SheetImporter):
         """The drawing, with any pixel the sheet would make see-through (its background
         colour, the template's magenta) changed by one shade so it stays."""
         gone = {MAGENTA} | ({tuple(self.background)} if self._remove and self.background else set())
-        out = None
+        out: Any = None
         data = canvas.data
         for i in range(0, len(data), 4):
             if data[i + 3] and (data[i], data[i + 1], data[i + 2]) in gone:
@@ -1070,8 +1113,8 @@ class LookImporter(SheetImporter):
         """(form, kind, name) of what's picked."""
         kind, name = self.group
         if kind == "battle":
-            return (self.form, "battle", self.pose)
-        return (NORMAL if kind == "pose" else self.form, kind, name)
+            return self.form, "battle", self.pose
+        return NORMAL if kind == "pose" else self.form, kind, name
 
     # --- Grids: the sheet's, and the battle poses' ---
 
@@ -1084,8 +1127,8 @@ class LookImporter(SheetImporter):
         if battle and self.battle is not None:
             return self.battle
         if battle:
-            return (self.frame_w, self.frame_h, 0, 0)
-        return (self.frame_w, self.frame_h, 0, 0)
+            return self.frame_w, self.frame_h, 0, 0
+        return self.frame_w, self.frame_h, 0, 0
 
     @property
     def cols(self):
@@ -1115,7 +1158,7 @@ class LookImporter(SheetImporter):
     def cell_center(self, cell):
         """Where a frame is on screen (for tests)."""
         rect = self._cell_rect(cell)
-        return (round(self.origin[0] + rect.centerx * self.zoom), round(self.origin[1] + rect.centery * self.zoom))
+        return round(self.origin[0] + rect.centerx * self.zoom), round(self.origin[1] + rect.centery * self.zoom)
 
     def _frame(self, cell, battle=None):
         rect = self._cell_rect(cell, battle)
@@ -1250,8 +1293,8 @@ class LookImporter(SheetImporter):
         view = self._view()
         if reset or not hasattr(self, "zoom"):
             fit = min(view.width / w, view.height / h, 8.0)
-            zoom = max(1, int(fit)) if fit >= 1 else fit
-            cell = min(self.frame_w, self.frame_h)
+            zoom: Any = max(1, int(fit)) if fit >= 1 else fit
+            cell: Any = min(self.frame_w, self.frame_h)
             if zoom * cell < READABLE:
                 want = READABLE / cell
                 zoom = next((z for z in ZOOMS if z >= want - 1e-9), ZOOMS[-1])
@@ -1302,7 +1345,7 @@ class LookImporter(SheetImporter):
 
     def _show_current(self):
         """Scroll to the frames of what's picked (or the battle grid, for battle poses)."""
-        cells = self.frames.get(self.current)
+        cells: Any = self.frames.get(self.current)
         if cells:
             self._show(self._cell_rect(cells[0]))
         elif self.on_battle and self.battle is not None:
@@ -1344,7 +1387,7 @@ class LookImporter(SheetImporter):
         if commit and text:
             self._rename(kind, key, text)
 
-    def _rename(self, kind, key, text):
+    def _rename(self, kind: Any, key, text):
         limit = MAX_POSE_NAME if kind == "pose" else MAX_FORM_NAME
         text = text[:limit]
         new = slug(text, limit)
@@ -1374,7 +1417,8 @@ class LookImporter(SheetImporter):
             if kind == "form" and self.form == key:
                 self.form = new
 
-    def _unique(self, base, taken):
+    @staticmethod
+    def _unique(base, taken):
         base = slug(base) or "pose"
         new, n = base, 2
         while new in taken or new in RESERVED:
@@ -1492,7 +1536,6 @@ class LookImporter(SheetImporter):
 
     def fill_battle(self):
         """One frame for each battle pose, in the template's order (5 across), skipping empty ones."""
-        w, h, x, y = self._grid(True)
         filled = 0
         for i, pose in enumerate(BATTLE_POSES):
             cell = (i % 5, i // 5)
@@ -1550,7 +1593,7 @@ class LookImporter(SheetImporter):
         if found is None:
             return None
         body = found[0]
-        usual = (max(2, round(self.frame_w * 0.6)), max(2, round(self.frame_h * 0.2)))   # (sprites.py's)
+        usual: Any = (max(2, round(self.frame_w * 0.6)), max(2, round(self.frame_h * 0.2)))   # (sprites.py's)
         width = max(2, round(body.width * 0.8)) if usual[0] > body.width else usual[0]
         height = max(2, round(body.height * 0.2)) if self.frame_h > body.height * 1.67 else usual[1]
         return None if (width, height) == usual else [width, height]
@@ -1559,8 +1602,8 @@ class LookImporter(SheetImporter):
         """(17c fix 1) Where battle frames stand: under the feet of the first Standing battle
         frame (DELTARUNE's battle pictures stand at the left of their frames), when that
         isn't the middle. None: the middle of the bottom."""
-        cells = next((self._cells(f, "battle", pose, "right") for f in [NORMAL] + [f["id"] for f in self.forms]
-                      for pose in BATTLE_POSES if self._cells(f, "battle", pose, "right")), None)
+        cells: Any = next((self._cells(f, "battle", pose, "right") for f in [NORMAL] + [f["id"] for f in self.forms]
+                           for pose in BATTLE_POSES if self._cells(f, "battle", pose, "right")), None)
         if not cells:
             return None
         w, h, _x, _y = self._grid(True)
@@ -1571,7 +1614,7 @@ class LookImporter(SheetImporter):
 
     def data(self):
         """The look's .json as it would be written."""
-        out = {"name": self.name.strip(), "frame_size": [self.frame_w, self.frame_h]}
+        out: dict = {"name": self.name.strip(), "frame_size": [self.frame_w, self.frame_h]}
         if self.half:
             out["scale"] = 0.5
         out.update(self.keep)
@@ -1580,7 +1623,7 @@ class LookImporter(SheetImporter):
             key = pose["id"]
             if pose["every"]:
                 cells = self._cells(NORMAL, "pose", key, "all")
-                anim = {"frames": [list(c) for c in cells]} if cells else None
+                anim: Any = {"frames": [list(c) for c in cells]} if cells else None
             else:
                 facings = {f: [list(c) for c in self._cells(NORMAL, "pose", key, f)] for f in FACINGS}
                 facings = {f: v for f, v in facings.items() if v}
@@ -1610,7 +1653,7 @@ class LookImporter(SheetImporter):
                 forms[form["id"]] = own
         if battle or ready or any("battle" in f or "ready" in f for f in forms.values()):
             w, h, x, y = self._grid(True)
-            block = {"frame_size": [w, h]}
+            block: dict = {"frame_size": [w, h]}
             if (x, y) != (0, 0):
                 block["offset"] = [x, y]
             origin = self._battle_origin()
@@ -1708,17 +1751,17 @@ class LookImporter(SheetImporter):
     def _draw_top(self, surface):
         y = 9
         rect = pygame.Rect(8, y - 1, 250, 32)
-        typing = self.typing is not None and self.typing.get("target", "name") == "name"
+        typing: Any = self.typing if self.typing is not None and self.typing.get("target", "name") == "name" else None
         pygame.draw.rect(surface, YELLOW if typing else WHITE if rect.collidepoint(pygame.mouse.get_pos()) else DARK,
                          rect, width=2)
-        text = self.typing["text"] if typing else self.name
+        text = typing["text"] if typing else self.name
         shown = tail(self.small, text, rect.width - 20) if typing else fit_text(self.small, text, rect.width - 14)
         image = self.small.render(shown, True, WHITE)
         surface.blit(image, (rect.x + 8, rect.centery - image.get_height() // 2))
         if typing and int(self.time * 2) % 2 == 0:
             surface.fill(WHITE, (rect.x + 10 + image.get_width(), rect.y + 7, 3, rect.height - 14))
         self.hot.append(Hot(rect, self._start_typing, f"The look's name (its files: {self.FILES_AT}{self.look_id}.png "
-                                                      "and .json). Click to change it."))
+                            "and .json). Click to change it."))
         x = rect.right + 14
         w, h, _gx, _gy = self._grid()
         battle = self.on_battle
@@ -1737,17 +1780,17 @@ class LookImporter(SheetImporter):
             x += 24
         label = "Remove background"
         tw = self._text(surface, label, (x, y + 2), GREY)
-        help = (f"Remove the background colour (#%02x%02x%02x)." % self.background
-                if self.background else "The image's background is already see-through.")
-        self.hot.append(Hot((x, y, tw, 30), None, help))
+        tip = (f"Remove the background colour ({hex_of(self.background)})."
+               if self.background else "The image's background is already see-through.")
+        self.hot.append(Hot((x, y, tw, 30), None, tip))
         self._button(surface, (x + tw + 6, y, 56, 30), "On" if self.remove_background else "Off",
-                     lambda: setattr(self, "remove_background", not self.remove_background), help,
+                     lambda: setattr(self, "remove_background", not self.remove_background), tip,
                      enabled=self.background is not None, active=self.remove_background)
         right = 1274
-        for text, action, help in reversed([("Cancel", self.leave, "Back without saving (Escape)."),
-                                            ("Save", self.save, self.SAVE_HELP)]):
+        for text, action, tip in reversed([("Cancel", self.leave, "Back without saving (Escape)."),
+                                           ("Save", self.save, self.SAVE_HELP)]):
             width = self._width(text) + 16
-            self._button(surface, (right - width, y - 3, width, 36), text, action, help)
+            self._button(surface, (right - width, y - 3, width, 36), text, action, tip)
             right -= width + 2
 
     def _draw_sheet(self, surface):
@@ -1807,10 +1850,11 @@ class LookImporter(SheetImporter):
         self._text(canvas, hint, (6, AREA.height - 20), GREY, font=self.tiny)
         surface.blit(canvas, AREA.topleft)
         self.hot.append(Hot(AREA, None, f"Click the frames of {self._what()} in the order they play; click one "
-                                        "again to take it out. The wheel scrolls the sheet; Ctrl+wheel (or + and -) "
-                                        "zooms."))
+                            "again to take it out. The wheel scrolls the sheet; Ctrl+wheel (or + and -) "
+                            "zooms."))
 
-    def _mark(self, kind, name, facing):
+    @staticmethod
+    def _mark(kind, name, facing):
         if kind == "battle":
             return BATTLE_SHORT[name][:2] + ("r" if name.endswith(READY) else "")
         if kind == "pose":
@@ -1834,7 +1878,8 @@ class LookImporter(SheetImporter):
             entries += [("pose", p["id"]) for p in self.poses] + [("add", None)]
         return entries
 
-    def _list_rect(self):
+    @staticmethod
+    def _list_rect():
         return pygame.Rect(PANEL.x, PANEL.y + 72, PANEL.width - 10, LIST_ROWS * ROW_H)
 
     def _list_max(self):
@@ -1849,7 +1894,7 @@ class LookImporter(SheetImporter):
             elif index >= self.list_scroll + LIST_ROWS:
                 self.list_scroll = index - LIST_ROWS + 1
 
-    def _count(self, kind, name):
+    def _count(self, kind: Any, name):
         form = NORMAL if kind == "pose" else self.form
         if kind == "battle":
             return sum(bool(self._cells(form, "battle", p, "right")) for p in BATTLE_SLOTS)
@@ -1861,13 +1906,13 @@ class LookImporter(SheetImporter):
         width = PANEL.width - 10
         # the form
         self._text(surface, "Form", (x, y + 4), GREY)
-        help = ("Forms are other ways your look can look (an outfit, a transformation), picked in the E "
-                "menu. Empty ones use Normal's.")
-        self.hot.append(Hot((x, y, 50, 30), None, help))
-        self._button(surface, (x + 56, y + 3, 22, 24), "<", lambda: self._cycle_form(-1), help,
+        tip = ("Forms are other ways your look can look (an outfit, a transformation), picked in the E "
+               "menu. Empty ones use Normal's.")
+        self.hot.append(Hot((x, y, 50, 30), None, tip))
+        self._button(surface, (x + 56, y + 3, 22, 24), "<", lambda: self._cycle_form(-1), tip,
                      enabled=bool(self.forms))
-        typing = self.typing is not None and self.typing.get("target") == f"form:{self.form}"
-        name = self.typing["text"] if typing else self.form_name
+        typing: Any = self.typing if self.typing is not None and self.typing.get("target") == f"form:{self.form}" else None
+        name = typing["text"] if typing else self.form_name
         box = pygame.Rect(x + 82, y, width - 82 - 30, 30)
         pygame.draw.rect(surface, YELLOW if typing else DARK, box, width=1 if not typing else 2)
         self._text(surface, tail(self.small, name, box.width - 12) if typing else fit_text(self.small, name, box.width - 12),
@@ -1876,8 +1921,8 @@ class LookImporter(SheetImporter):
             self.hot.append(Hot(box, lambda: self._start_typing(f"form:{self.form}"), "Click to rename this form."))
         elif self.normal_name:
             self.hot.append(Hot(box, None, f"Normal: the {self.normal_name} pictures. Make Normal on a form swaps "
-                                           "them."))
-        self._button(surface, (box.right + 4, y + 3, 22, 24), ">", lambda: self._cycle_form(1), help,
+                                "them."))
+        self._button(surface, (box.right + 4, y + 3, 22, 24), ">", lambda: self._cycle_form(1), tip,
                      enabled=bool(self.forms))
         y += 34   # (17c fix 1: a row of their own, with Make Normal)
         third = width // 3
@@ -1901,33 +1946,35 @@ class LookImporter(SheetImporter):
             if picked:
                 surface.fill((60, 40, 90), row)
             if kind == "add":
-                label, count, help = "+ Add a pose", None, (f"A pose of your own (wave, dance...), played from the "
-                                                            f"E menu or with /name in chat. Up to {MAX_POSES}.")
+                label, count, tip = "+ Add a pose", None, (f"A pose of your own (wave, dance...), played from the "
+                                                           f"E menu or with /name in chat. Up to {MAX_POSES}.")
                 click = self._new_pose
                 enabled = len(self.poses) < MAX_POSES
             else:
                 if kind == "battle":
-                    label, help = "Battle poses", "How you look in battles, facing right (each pose is optional)."
+                    label, tip = "Battle poses", "How you look in battles, facing right (each pose is optional)."
                 elif kind == "std":
                     label = GROUP_NAMES[key] + ("" if key in ("walk", "idle") else "  (optional)")
-                    help = {"walk": "Walking: Rows fills it from a sheet like the template.",
-                            "idle": "Standing still: walking's first frame of each facing unless you pick others.",
-                            "run": "Running (holding X or Shift); walking, faster, if you pick none.",
-                            "sit": "Sitting: the Sit pose in the E menu and on seats."}[key]
+                    tip = {"walk": "Walking: Rows fills it from a sheet like the template.",
+                           "idle": "Standing still: walking's first frame of each facing unless you pick others.",
+                           "run": "Running (holding X or Shift); walking, faster, if you pick none.",
+                           "sit": "Sitting: the Sit pose in the E menu and on seats."}[key]
                 else:
                     pose = self._pose(key)
-                    typing = self.typing is not None and self.typing.get("target") == f"pose:{key}"
-                    label = self.typing["text"] if typing else f"Pose: {pose['name']}"
-                    help = "Your own pose. Click it to pick its frames; Rename or Remove it below."
+                    typing: Any = self.typing if self.typing is not None and self.typing.get("target") == f"pose:{key}" else None
+                    label = typing["text"] if typing else f"Pose: {pose['name']}"
+                    tip = "Your own pose. Click it to pick its frames; Rename or Remove it below."
                 count = self._count(kind, key)
-                click = lambda e=entry: self._pick_group(e)
+
+                def click(e=entry):
+                    self._pick_group(e)
                 enabled = True
             color = YELLOW if picked else (WHITE if enabled else DARK)
             self._text(surface, fit_text(self.small, label, row.width - 60),
                        (row.x + 6, row.y), color)
             if count:
                 self._text(surface, str(count), (row.right - 8, row.y + 2), GREY, font=self.tiny, right=True)
-            self.hot.append(Hot(row, click if enabled else None, help))
+            self.hot.append(Hot(row, click if enabled else None, tip))
         if len(entries) > LIST_ROWS:
             self._text(surface, f"{self.list_scroll + 1}-{min(len(entries), self.list_scroll + LIST_ROWS)} of "
                        f"{len(entries)} (scroll)", (rect.right, rect.bottom + 2), GREY, font=self.tiny, right=True)
@@ -1935,14 +1982,14 @@ class LookImporter(SheetImporter):
         y = self._draw_details(surface, x, y, width)
         # speed, clear, 2x
         form, kind, name = self.animation_key
-        fps = self._fps_of(form, kind, name)
+        fps: float = self._fps_of(form, kind, name)
         tw = self._text(surface, "Speed", (x, y + 2), GREY)
-        help = "Frames a second for what's picked."
-        self.hot.append(Hot((x, y, tw, 30), None, help))
+        tip = "Frames a second for what's picked."
+        self.hot.append(Hot((x, y, tw, 30), None, tip))
         bx = x + tw + 10
-        self._button(surface, (bx, y + 3, 22, 24), "-", lambda: self._fps(-1), help)
+        self._button(surface, (bx, y + 3, 22, 24), "-", lambda: self._fps(-1), tip)
         self._text(surface, f"{fps:g} fps", (bx + 62, y + 2), WHITE, center=True)
-        self._button(surface, (bx + 104, y + 3, 22, 24), "+", lambda: self._fps(1), help)
+        self._button(surface, (bx + 104, y + 3, 22, 24), "+", lambda: self._fps(1), tip)
         self._button(surface, (PANEL.right - 84, y, 76, 30), "Clear", lambda: self.frames.pop(self.current, None),
                      "Take every frame out of what's picked.", enabled=bool(self.frames.get(self.current)))
         self._button(surface, (PANEL.right - 164, y, 76, 30), "Draw", self.draw_frames,
@@ -1950,11 +1997,11 @@ class LookImporter(SheetImporter):
                      "in empty spots on the sheet.", active=not any(self.frames.values()))
         y += 36
         tw = self._text(surface, "Drawn at 2x", (x, y + 2), GREY)
-        help = ("For art drawn doubled (every pixel a 2x2 block): shows it at half size, like everyone else."
-                + (" This sheet looks drawn that way." if self.doubled else ""))
-        self.hot.append(Hot((x, y, tw, 30), None, help))
+        tip = ("For art drawn doubled (every pixel a 2x2 block): shows it at half size, like everyone else."
+               + (" This sheet looks drawn that way." if self.doubled else ""))
+        self.hot.append(Hot((x, y, tw, 30), None, tip))
         self._button(surface, (x + tw + 10, y, 56, 30), "On" if self.half else "Off",
-                     lambda: setattr(self, "half", not self.half), help, active=self.half)
+                     lambda: setattr(self, "half", not self.half), tip, active=self.half)
         if self.doubled:
             self._text(surface, "(it looks doubled)", (x + tw + 76, y + 4), GREY, font=self.tiny)
         y += 38
@@ -2036,9 +2083,9 @@ class LookImporter(SheetImporter):
                              font=self.tiny)
             y += 68
             tw = self._text(surface, "Ready", (x, y + 6), GREY, font=self.tiny)   # (17c fix 1)
-            help = ("A ready picture (optional): held from choosing the action until it plays, like "
-                    "DELTARUNE's. Without one you stand.")
-            self.hot.append(Hot((x, y, tw, 30), None, help))
+            tip = ("A ready picture (optional): held from choosing the action until it plays, like "
+                   "DELTARUNE's. Without one you stand.")
+            self.hot.append(Hot((x, y, tw, 30), None, tip))
             ready_w = (width - tw - 8) // len(READY_NAMES)
             for i, pose in enumerate(READY_NAMES):
                 count = len(self._cells(self.form, "battle", pose, "right"))
@@ -2049,15 +2096,15 @@ class LookImporter(SheetImporter):
             y += 38
             w, h, gx, gy = self._grid(True)
             tw = self._text(surface, "Starts at", (x, y + 2), GREY)
-            help = "Where the battle poses' grid starts on the sheet, in pixels (Shift: steps of 8)."
-            self.hot.append(Hot((x, y, tw, 30), None, help))
+            tip = "Where the battle poses' grid starts on the sheet, in pixels (Shift: steps of 8)."
+            self.hot.append(Hot((x, y, tw, 30), None, tip))
             bx = x + tw + 8
             for axis, value in (("x", gx), ("y", gy)):
                 lw = self._text(surface, axis, (bx, y + 2), GREY)
                 bx += lw + 4
-                self._button(surface, (bx, y + 3, 22, 24), "-", lambda a=axis: self._set_offset(a, -1), help)
+                self._button(surface, (bx, y + 3, 22, 24), "-", lambda a=axis: self._set_offset(a, -1), tip)
                 self._text(surface, str(value), (bx + 44, y + 2), WHITE, center=True)
-                self._button(surface, (bx + 66, y + 3, 22, 24), "+", lambda a=axis: self._set_offset(a, 1), help)
+                self._button(surface, (bx + 66, y + 3, 22, 24), "+", lambda a=axis: self._set_offset(a, 1), tip)
                 bx += 96
             y += 34
             loop = self._loop_of(self.form, "battle", self.pose)
@@ -2097,10 +2144,10 @@ class LookImporter(SheetImporter):
         form = NORMAL if kind == "pose" else self.form
         for i, facing in enumerate(FACINGS):
             count = len(self._cells(form, kind, name, facing))
-            help = f"Facing {facing}: click its frames in the order they play." + \
+            tip = f"Facing {facing}: click its frames in the order they play." + \
                 (" Left and right fill in for each other (mirrored)." if facing in ("left", "right") else "")
             self._button(surface, (x + i * cell_w, y, cell_w - 4, 30), f"{facing.title()}{f' {count}' if count else ''}",
-                         lambda f=facing: self._pick_facing(f), help, active=facing == self.facing)
+                         lambda f=facing: self._pick_facing(f), tip, active=facing == self.facing)
         y += 36
         if kind == "std" and name == "walk":
             self._button(surface, (x, y, width, 30), "Rows: down, left, right, up", self.fill_rows,
@@ -2133,7 +2180,6 @@ _BATTLE_HELP = {
 }
 
 
-
 # --- (18b) Helpers for Draw ---
 
 def _tobytes(surface):
@@ -2154,7 +2200,7 @@ def _free_cell(grid, taken, width, height, clean, clean_w, clean_h, row=None):
             if rect.right <= clean_w and rect.bottom <= clean_h and \
                     not pixellib.from_rgba(clean, clean_w, (rect.x, rect.y, gw, gh)).is_empty():
                 continue
-            return (c, r)
+            return c, r
     return None
 
 

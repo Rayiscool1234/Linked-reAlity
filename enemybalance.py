@@ -59,7 +59,7 @@ def balance(enemy, others=(), start=None):
         else:
             acts = math.ceil(enemy.spare_at / mercy)
             notes.append((False, f"Spared after {acts} {name}{'s' if acts != 1 else ''} "
-                                 f"({mercy} mercy each, {enemy.spare_at} needed)."))
+                          f"({mercy} mercy each, {enemy.spare_at} needed)."))
     else:
         notes.append((False, "It can't be spared: it has to be defeated (or run from)."))
     hit = max(1, enemy.attack - start["df"] // 5)
@@ -74,7 +74,7 @@ def balance(enemy, others=(), start=None):
         mine = getattr(enemy, key)
         if mine > REWARD_FACTOR * max(1, middle):
             notes.append((True, f"It gives far more {label} ({mine}) than the world's other enemies "
-                                f"(about {middle})."))
+                          f"(about {middle})."))
     return notes
 
 

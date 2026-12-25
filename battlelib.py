@@ -28,6 +28,7 @@ import os
 import zipfile
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any
 
 import importer
 import worldfiles as wf
@@ -44,7 +45,7 @@ MAX_BATTLES = 200
 MAX_BACKGROUND_SIDE = 4096
 DRAFTS = wf.Drafts("battles", "battle")
 DRAFTS_DIR = DRAFTS.folder
-_ID = wf._ID
+_ID = wf.ID_SHAPE
 
 # What's saved, in this order; a value equal to its default is left out (except ALWAYS)
 KEYS = ("name", "enemies", "party", "music", "background", "flee", "game_over", "intro",
@@ -64,7 +65,7 @@ class Entry:
     id: str
     name: str
     path: Path
-    data: dict = None
+    data: dict | None = None
     problem: str = ""
     usable: bool = True
     changed: float = 0.0
@@ -100,6 +101,7 @@ def list_battles(place, battles=None):
         return []
     battles = battles or book(place)
     entries = []
+    path: Path
     for path in sorted(folder.glob("*.json"))[:MAX_BATTLES]:
         if not _ID.fullmatch(path.stem):
             continue
@@ -207,7 +209,7 @@ def writable_places():
     return [p for p in places() if not p.read_only]
 
 
-def duplicate(place, entry, target=None):
+def duplicate(place, entry, target: Any = None):
     """A copy of a battle with a free name: in the same world, or (from a built-in world)
     in `target`, one of yours, bringing along its enemies, looks and background. Returns
     (place it went to, new id, note). Raises ValueError when there's nowhere to put it."""
@@ -329,12 +331,13 @@ def balance(battle, enemies, party):
     who = "you" if len(party) == 1 else f"you and {len(party) - 1} all{'y' if len(party) == 2 else 'ies'}"
     long_fight = turns > 25
     notes.append((long_fight, f"About {turns} turn{'s' if turns != 1 else ''} to defeat {'it' if len(enemies) == 1 else 'them all'} "
-                              f"({who}, FIGHT with good timing)." + (" That's a long fight." if long_fight else "")))
+                  f"({who}, FIGHT with good timing)." + (" That's a long fight." if long_fight else "")))
     if len(enemies) > 1:
         notes.append((False, f"{len(enemies)} enemies attack together, each a little gentler "
-                             f"(their strength divided by {math.sqrt(len(enemies)):.1f})."))
+                      f"(their strength divided by {math.sqrt(len(enemies)):.1f})."))
     you = party[0]
-    hit = max(1, max(e.attack for e in enemies) - you["df"] // 5)
+    hardest: int = max(e.attack for e in enemies)
+    hit = max(1, hardest - you["df"] // 5)
     notes.append((hit * 3 >= you["hp"], f"The hardest hit takes {hit} of your {you['hp']} HP."
                   + (" Three hits and you're down." if hit * 3 >= you["hp"] else "")))
     if len(enemies) > 1:   # (19a) attacks that set different SOUL states can't play together
@@ -357,7 +360,7 @@ def bundle(place, data):
     """{path in the .zip: bytes}: its enemies, what they need, its allies' looks and its background."""
     root, files = place.world_root, {}
     for enemy_id in dict.fromkeys(data.get("enemies") or []):
-        path = root / "enemies" / f"{enemy_id}.json" if isinstance(enemy_id, str) and _ID.fullmatch(enemy_id) else None
+        path: Any = root / "enemies" / f"{enemy_id}.json" if isinstance(enemy_id, str) and _ID.fullmatch(enemy_id) else None
         if path is not None and path.is_file():
             files[f"enemies/{enemy_id}.json"] = path.read_bytes()
             wf.bundle_enemy(root, wf.read_json(path) or {}, files)
@@ -394,7 +397,7 @@ class PendingBattle:
     data: dict
     files: dict = field(default_factory=dict)      # path in the world -> bytes (new or changed only)
     renamed: dict = field(default_factory=dict)
-    existing: Entry = None
+    existing: Entry | None = None
     notes: list = field(default_factory=list)
 
     @property
@@ -472,7 +475,7 @@ def _pending(place, stem, data, files, notes):
         data["name"] = stem.replace("_", " ").title()
     data["name"] = " ".join(data["name"].split())[:MAX_NAME]
     battle_id, error = check_name(data["name"], place)
-    existing = None
+    existing: Any = None
     if error:
         battle_id = slug(data["name"])
         existing = next((e for e in list_battles(place) if e.id == battle_id), None)

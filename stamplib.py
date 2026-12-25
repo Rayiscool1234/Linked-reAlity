@@ -20,6 +20,7 @@ import json
 import shutil
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
+from typing import Any
 
 import maplib
 import tiled
@@ -45,7 +46,7 @@ class Stamp:
     h: int
     tilesets: list               # its tilesets' paths in its folder ("tilesets/house.tsj")
     parts: list                  # [(layer name or None, [None or (tileset index, tile, flips)])]
-    folder: Path = field(default=None)
+    folder: Any = field(default=None)
 
 
 def check(data, where="stamp.json"):
@@ -80,7 +81,7 @@ def check(data, where="stamp.json"):
             if cell == 0 or cell is None:
                 out.append(None)
             elif (isinstance(cell, list) and len(cell) == 3 and all(type(v) is int for v in cell)
-                  and 0 <= cell[0] < len(tilesets) and 0 <= cell[1] < 1_000_000 and cell[2] & ~FLIPS == 0):
+                  and 0 <= cell[0] < len(tilesets) and 0 <= cell[1] < 1_000_000 and not cell[2] & ~FLIPS):
                 out.append(tuple(cell))
             else:
                 raise MapError(f"{where}: a cell isn't a tile.")
@@ -98,6 +99,7 @@ def load_stamp(folder):
 def list_stamps():
     """([Stamp] by name, problems)."""
     out, problems = [], []
+    folder: Path
     for folder in sorted(STAMPS_DIR.iterdir()) if STAMPS_DIR.is_dir() else []:
         if folder.is_dir() and (folder / "stamp.json").is_file():
             try:
@@ -184,9 +186,9 @@ def delete_stamp(stamp):
 
 def export_stamp(stamp, folder=maplib.EXPORTS):
     """UserData/exports/<id> stamp.zip: the stamp with its tilesets."""
-    files = {p.relative_to(stamp.folder).as_posix(): p.read_bytes()
-             for p in sorted(stamp.folder.rglob("*")) if p.is_file()}
-    return maplib._zip(Path(folder) / f"{stamp.id} stamp.zip", files, "stamp")
+    found: Any = sorted(stamp.folder.rglob("*"))
+    files = {p.relative_to(stamp.folder).as_posix(): p.read_bytes() for p in found if p.is_file()}
+    return maplib.zip_up(Path(folder) / f"{stamp.id} stamp.zip", files, "stamp")
 
 
 def import_stamp(source):

@@ -36,6 +36,7 @@ in battles between players, and whether the ones over 100% may be used, at 100%.
 """
 import math
 from dataclasses import dataclass
+from typing import Any
 
 from abilities import BUILT, Ability
 
@@ -85,7 +86,7 @@ TIRED = (25, 50, 75)
 MERCY = (15, 30, 45)
 SHIELD = (1, 2, 3)            # hits
 
-DRAWBACKS = {                 # id: (name, what it does, what it does to the price)
+DRAWBACKS: Any = {                 # id: (name, what it does, what it does to the price)
     "hp": ("Costs HP", f"Using it takes {round(HP_SHARE * 100)}% of your max HP (you need more than that).", 0.75),
     "hurt": ("Takes more damage", "You take 50% more damage until the end of your next turn.", 0.8),
     "once": ("Once per battle", "It works once in each battle.", 0.65),
@@ -99,7 +100,7 @@ STARTER = {"name": "Glimmer", "parts": [{"part": "heal", "step": 1}, {"part": "s
 
 # --- Checking one ---
 
-def _words(value, limit, keep=()):
+def _words(value: Any, limit, keep=()):
     """One line of plain text: no markup, nothing the text box would read as its own."""
     if not isinstance(value, str):
         return ""
@@ -113,23 +114,24 @@ def _words(value, limit, keep=()):
     return value[:limit].rstrip()
 
 
-def clean(value):
+def clean(value: Any):
     """An ability as it's kept, from a file, another player or a server: checked, its parts in
     order. None if it isn't one."""
     if not isinstance(value, dict):
         return None
     found = {}
-    for raw in value.get("parts") if isinstance(value.get("parts"), list) else []:
-        part = PARTS.get(raw.get("part")) if isinstance(raw, dict) and isinstance(raw.get("part"), str) else None
+    parts: Any = value.get("parts") if isinstance(value.get("parts"), list) else []
+    for raw in parts:
+        part = PARTS.get(raw["part"]) if isinstance(raw, dict) and isinstance(raw.get("part"), str) else None
         if part is None or part.id in found:
             continue
         out = {"part": part.id, "step": _whole(raw.get("step"), 1, 3)}
         if part.lasts:
             out["turns"] = _whole(raw.get("turns"), 1, TURNS)
-        if raw.get("all") is True:
+        if isinstance(raw.get("all"), bool) and raw["all"]:
             out["all"] = True
         found[part.id] = out
-    drawbacks = value.get("drawbacks") if isinstance(value.get("drawbacks"), list) else []
+    drawbacks: Any = value.get("drawbacks") if isinstance(value.get("drawbacks"), list) else []
     effect, sound, credit = value.get("effect"), value.get("sound"), _words(value.get("credit"), MAX_CREDIT)
     return {"name": _words(value.get("name"), MAX_NAME) or "Ability",
             "parts": [found[p] for p in PARTS if p in found],
@@ -220,7 +222,7 @@ def rules_from(value, problems=None):
 
 @dataclass(frozen=True, eq=False)
 class Built(Ability):
-    data: dict = None         # as clean() keeps it
+    data: dict | None = None         # as clean() keeps it
     parts: tuple = ()         # its parts that work here, in the order they happen
     drawbacks: tuple = ()
     reason: str = ""          # why it can't be used here

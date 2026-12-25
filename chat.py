@@ -48,6 +48,7 @@ import math
 import re
 import secrets
 import time
+from typing import Any
 
 from characters import clean_text
 
@@ -106,32 +107,38 @@ class ChatService:
         now = time.monotonic()
         player.chat_times = [t for t in player.chat_times if now - t < RATE_SECONDS]
         if len(player.chat_times) >= RATE_COUNT:
-            return self.reply(player, f"Slow down: you can send {RATE_COUNT} messages every "
-                                      f"{RATE_SECONDS:g} seconds.")
+            self.reply(player, f"Slow down: you can send {RATE_COUNT} messages every "
+                       f"{RATE_SECONDS:g} seconds.")
+            return None
         raw = message.get("text")
         if not isinstance(raw, str):
-            return
+            return None
         player.chat_times.append(now)
         text = " ".join(clean_text(raw, MAX_CHAT * 4).split())
         if len(text) > MAX_CHAT:
-            return self.reply(player, f"That's too long ({len(text)} characters; the most is {MAX_CHAT}).")
+            self.reply(player, f"That's too long ({len(text)} characters; the most is {MAX_CHAT}).")
+            return None
         if not text:
-            return
+            return None
         if not player.agreed:
-            return self.reply(player, "Agree to the server's rules first.")
+            self.reply(player, "Agree to the server's rules first.")
+            return None
         face = message.get("face")
         face = face if player.portraits and face in player.portraits["faces"] else None
-        command = None
+        command: Any
+        command, rest = None, ""
         if text.startswith("/") and not text.startswith("//"):
             name, _, rest = text[1:].partition(" ")
             command = self.commands.get(name.lower())
             if command is None or not command.allowed(player):
-                return self.reply(player, f"There's no command /{name[:20]}. Type /help to see them "
-                                          "(poses like /sit are in the E menu, if your look has them).")
+                self.reply(player, f"There's no command /{name[:20]}. Type /help to see them "
+                           "(poses like /sit are in the E menu, if your look has them).")
+                return None
         if command is None or command.talk:
             muted = self.server.mod.mute_note(player)
             if muted:
-                return self.reply(player, muted)
+                self.reply(player, muted)
+                return None
             if player.afk is not None:
                 self.back(player)
         if command is not None:
@@ -142,98 +149,113 @@ class ChatService:
         if text.startswith("(("):
             ooc, text = True, text[2:].removesuffix("))").strip()
         if not text:
-            return
+            return None
         if ooc:
             self._ooc(player, text)
         else:
             self._say(player, text, face, "say")
+        return None
 
     # --- Kinds of line ---
 
-    def _say(self, player, text, face, kind):
+    def _say(self, player, text, face, kind: Any):
         box = text.startswith("*")
         if box:
             text = text[1:].strip()
             if not text:
                 return
             text = "* " + text
-        hearers = self._in_room(player) if kind == "shout" else self._near(player)
-        self._send(self._line(kind, player, text=text, box=box or None, **self._ic(player, face)), hearers)
+        hearers = self.in_room(player) if kind == "shout" else self.near(player)
+        self.send_to(self.line(kind, player, text=text, box=box or None, **self._ic(player, face)), hearers)
         self._log(f"{player.name}{' shouts' if kind == 'shout' else ''}: {text}")
 
     def _me(self, player, rest, face):
         if not rest:
-            return self.reply(player, "Type /me and then what you do, like /me waves.")
-        self._send(self._line("me", player, text=rest, **self._ic(player, face)), self._near(player))
+            self.reply(player, "Type /me and then what you do, like /me waves.")
+            return
+        self.send_to(self.line("me", player, text=rest, **self._ic(player, face)), self.near(player))
         self._log(f"* {player.name} {rest}")
 
     def _shout(self, player, rest, face):
         if not rest:
-            return self.reply(player, "Type /shout and then what to shout.")
+            self.reply(player, "Type /shout and then what to shout.")
+            return
         self._say(player, rest, face, "shout")
 
     def _whisper(self, player, rest, face):
         if not rest:
-            return self.reply(player, "Type /whisper, their name, then what to whisper.")
+            self.reply(player, "Type /whisper, their name, then what to whisper.")
+            return
         lowered = rest.lower()
         named = [p for p in self._joined() if p is not player
                  and (lowered == p.name.lower() or lowered.startswith(p.name.lower() + " "))]
         if not named:
             if lowered == player.name.lower() or lowered.startswith(player.name.lower() + " "):
-                return self.reply(player, "You can't whisper to yourself.")
-            return self.reply(player, "No one here goes by that name. Type /whisper, their name, "
-                                      "then what to whisper.")
+                self.reply(player, "You can't whisper to yourself.")
+                return
+            self.reply(player, "No one here goes by that name. Type /whisper, their name, "
+                               "then what to whisper.")
+            return
         longest = max(len(p.name) for p in named)
         named = [p for p in named if len(p.name) == longest]
         text = rest[longest:].strip()
         if not text:
-            return self.reply(player, f"What do you want to whisper to {named[0].name}?")
-        near = self._near(player)
+            self.reply(player, f"What do you want to whisper to {named[0].name}?")
+            return
+        near = self.near(player)
         close = [p for p in named if p in near]
         if not close:
-            return self.reply(player, f"{named[0].name} isn't close enough to whisper to.")
+            self.reply(player, f"{named[0].name} isn't close enough to whisper to.")
+            return
         target = min(close, key=lambda p: _distance(player, p))
         to = {"id": target.id, "name": target.name}
-        self._send(self._line("whisper", player, to=to, text=text, **self._ic(player, face)), [player, target])
-        self._send(self._line("whispered", player, to=to),
-                   [p for p in near if p is not player and p is not target])
+        self.send_to(self.line("whisper", player, to=to, text=text, **self._ic(player, face)), [player, target])
+        self.send_to(self.line("whispered", player, to=to),
+                     [p for p in near if p is not player and p is not target])
         self._log(f"{player.name} whispers to {target.name}")
 
     def _ooc_command(self, player, rest, _face):
         if not rest:
-            return self.reply(player, "Type /ooc and then what to say.")
+            self.reply(player, "Type /ooc and then what to say.")
+            return
         self._ooc(player, rest.removeprefix("((").removesuffix("))").strip() or rest)
 
     def _ooc(self, player, text):
-        line = self._line("ooc", player, text=text)
+        line = self.line("ooc", player, text=text)
         self.history.append(line)
-        self._send(line, self._joined())
+        self.send_to(line, self._joined())
         self._log(f"(OOC) {player.name}: {text}")
 
     def _msg(self, player, rest, _face):
         if not rest:
-            return self.reply(player, "Type /msg, their name, then your message.")
-        target, text = self._named(player, rest, self._joined())
+            self.reply(player, "Type /msg, their name, then your message.")
+            return
+        target, text = self.named(player, rest, self._joined())
         if target is None:
-            return self.reply(player, "No one on the server goes by that name.")
+            self.reply(player, "No one on the server goes by that name.")
+            return
         if not text:
-            return self.reply(player, f"What do you want to tell {target.name}?")
+            self.reply(player, f"What do you want to tell {target.name}?")
+            return
         self._private(player, target, text)
 
     def _reply(self, player, rest, _face):
         if not rest:
-            return self.reply(player, "Type /reply and then your answer.")
-        target = next((p for p in self._joined() if p.player_id == player.last_msg_from), None)
+            self.reply(player, "Type /reply and then your answer.")
+            return
+        target: Any = next((p for p in self._joined() if p.player_id == player.last_msg_from), None)
         if target is None:
-            return self.reply(player, "No one has sent you a private message (or they've left).")
+            self.reply(player, "No one has sent you a private message (or they've left).")
+            return
         self._private(player, target, rest)
 
     def _private(self, player, target, text):
         if target is player:
-            return self.reply(player, "That's you.")
+            self.reply(player, "That's you.")
+            return
         target.last_msg_from = player.player_id
-        self._send(self._line("msg", player, to={"id": target.id, "name": target.name}, text=text),
-                   [player, target])
+        self.send_to(self.line("msg", player, to={"id": target.id, "name": target.name}, text=text),
+                     [player, target])
         self._log(f"{player.name} messages {target.name}")
 
     def _roll(self, player, rest, _face):
@@ -243,28 +265,30 @@ class ChatService:
         count = int(match.group(1) or 1) if match else 0
         sides = int(match.group(2)) if match else 0
         if not match or not 1 <= count <= 20 or not 2 <= sides <= 1000:
-            return self.reply(player, "Roll like this: /roll, /roll d20, /roll 2d6 or /roll 1d8+2 "
-                                      "(up to 20 dice of up to 1000 sides).")
+            self.reply(player, "Roll like this: /roll, /roll d20, /roll 2d6 or /roll 1d8+2 "
+                               "(up to 20 dice of up to 1000 sides).")
+            return
         bonus = int(match.group(3).replace(" ", "")) if match.group(3) else 0
         dice = [secrets.randbelow(sides) + 1 for _ in range(count)]
         total = sum(dice) + bonus
         shown = " + ".join(map(str, dice)) + (f" {'+' if bonus > 0 else '-'} {abs(bonus)}" if bonus else "")
         name = f"{count}d{sides}" + (f"{bonus:+d}" if bonus else "")
         text = f"rolls {name}: {total}" if count == 1 and not bonus else f"rolls {name}: {shown} = {total}"
-        self._send(self._line("roll", player, text=text), self._near(player))
+        self.send_to(self.line("roll", player, text=text), self.near(player))
         self._log(f"{player.name} {text}")
 
     def _flip(self, player, _rest, _face):
         text = f"flips a coin: {'heads' if secrets.randbelow(2) else 'tails'}"
-        self._send(self._line("roll", player, text=text), self._near(player))
+        self.send_to(self.line("roll", player, text=text), self.near(player))
         self._log(f"{player.name} {text}")
 
     def _afk(self, player, rest, _face):
         if player.afk is not None:
-            return self.back(player)
+            self.back(player)
+            return
         player.afk = rest[:60]
         note = f"{player.name} is away" + (f": {player.afk}" if player.afk else ".")
-        self._send(self._line("system", text=note), self._in_room(player))
+        self.send_to(self.line("system", text=note), self.in_room(player))
         self.server.send_roster()
 
     def back(self, player):
@@ -272,11 +296,11 @@ class ChatService:
         if player.afk is None:
             return
         player.afk = None
-        self._send(self._line("system", text=f"{player.name} is back."), self._in_room(player))
+        self.send_to(self.line("system", text=f"{player.name} is back."), self.in_room(player))
         self.server.send_roster()
 
     def _who(self, player, _rest, _face):
-        everyone = sorted(self._joined(), key=lambda p: p.name.lower())
+        everyone = sorted(self._joined(), key=lambda q: q.name.lower())
         lines = []
         for p in everyone:
             role = self.server.mod.role(p)
@@ -298,15 +322,15 @@ class ChatService:
 
     def tell(self, player, text):
         """(17c fix 1) A line from the server to one player, not answering anything."""
-        self._send(self._line("system", text=text), [player])
+        self.send_to(self.line("system", text=text), [player])
 
     def reply(self, player, text, **extra):
         """A message from the server to one player, answering what they typed."""
-        self._send(self._line("system", text=text, reply=True, **extra), [player])
+        self.send_to(self.line("system", text=text, reply=True, **extra), [player])
 
     def announce(self, text, skip=None):
         """A message from the server to everyone (except `skip`)."""
-        self._send(self._line("system", text=text), [p for p in self._joined() if p is not skip])
+        self.send_to(self.line("system", text=text), [p for p in self._joined() if p is not skip])
 
     def joined(self, player):
         """Someone finished joining: catch them up, and tell the others."""
@@ -319,8 +343,8 @@ class ChatService:
 
     # --- Helpers ---
 
-    def _line(self, kind, player=None, **fields):
-        line = {"t": "chat", "kind": kind, "time": round(time.time(), 1)}
+    def line(self, kind, player=None, **fields):
+        line: Any = {"t": "chat", "kind": kind, "time": round(time.time(), 1)}
         if player is not None:
             line["from"] = {"id": player.id, "name": player.name}
             role = self.server.mod.role(player)
@@ -330,7 +354,7 @@ class ChatService:
         return line
 
     @staticmethod
-    def _named(player, rest, players):
+    def named(player, rest, players):
         """(the player whose name `rest` starts with, the rest) - the longest name wins,
         and the speaker's own name only if no one else's fits."""
         lowered = rest.lower()
@@ -345,14 +369,14 @@ class ChatService:
     def lines_for(self, reporter, target, count):
         """The last `count` chat lines the reporter saw or the target sent (player ids), as
         text, for a report."""
-        out = []
+        out: list = []
         for entry in reversed(self.recent):
             if entry["line"]["kind"] == "system":
                 continue   # (the server's own notes say nothing about what happened)
             if entry["from"] == target or reporter in entry["to"]:
                 line = entry["line"]
                 who = (line.get("from") or {}).get("name", "server")
-                to = (line.get("to") or {}).get("name")
+                to: Any = (line.get("to") or {}).get("name")
                 text = line.get("text", "")
                 out.append(f"{time.strftime('%H:%M:%S', time.localtime(line['time']))} [{line['kind']}] "
                            f"{who}{' to ' + to if to else ''}: {text}")
@@ -370,7 +394,7 @@ class ChatService:
                 extra["face"] = face
         return extra
 
-    def _send(self, line, players):
+    def send_to(self, line, players):
         sender = next((p.player_id for p in self._joined() if p.id == (line.get("from") or {}).get("id")), None)
         self.recent.append({"line": line, "from": sender, "to": {p.player_id for p in players}})
         for player in players:
@@ -380,17 +404,17 @@ class ChatService:
     def _joined(self):
         return [p for p in self.server.players.values() if p.status == "joined"]
 
-    def _in_room(self, player):
+    def in_room(self, player):
         """Everyone in the speaker's room who has agreed to the rules (and the speaker)."""
         if player.room is None:
             return [player]
         return [p for p in self._joined() if p.room == player.room and (p.agreed or p is player)]
 
-    def _near(self, player):
+    def near(self, player):
         """Those in the room close enough to hear the speaker talk."""
-        room = self.server.rooms.get(player.room) if player.room else None
+        room: Any = self.server.rooms.get(player.room) if player.room else None
         reach = SAY_TILES * (room.tile if room is not None else 20)
-        return [p for p in self._in_room(player) if p is player or _distance(player, p) <= reach]
+        return [p for p in self.in_room(player) if p is player or _distance(player, p) <= reach]
 
     def _log(self, text):
         try:

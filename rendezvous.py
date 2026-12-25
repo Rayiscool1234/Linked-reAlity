@@ -22,6 +22,7 @@ import select
 import socket
 import threading
 import time
+from typing import Any
 
 from netproto import (MASTER_PORT, MASTER_PREFIX, Connection, ProtocolError, encode, join_code,
                       parse_address)
@@ -80,7 +81,7 @@ class Line:
             raise ConnectError(f"{what[0].upper()}{what[1:]} didn't answer in time.")
         return message
 
-    def wait(self, deadline, what="the master server"):
+    def wait(self, deadline, what="the master server") -> Any:
         """The next message, or None if none came by `deadline`."""
         while not self.waiting:
             left = deadline - time.monotonic()
@@ -162,7 +163,7 @@ def meet_at_relay(relay, master_host, role, seconds=RELAY_WAIT):
         raise ConnectError("Couldn't reach the relay.") from None
     line = Line(sock, (host, relay.get("port")))
     line.send({"t": "pair", "token": relay.get("token"), "role": role})
-    message = line.next(time.monotonic() + seconds, "the relay")
+    message: Any = line.next(time.monotonic() + seconds, "the relay")
     if message["t"] != "paired":
         line.close()
         raise ConnectError("The relay answered oddly.")
@@ -338,12 +339,12 @@ class MasterLink:
             line.send({"t": "register", "key": self.key.public_hex, "info": info,
                        "listed": self.listed, "port": self.server.port,
                        "rules": self.server.rules_for_master()})
-            challenge = line.next(time.monotonic() + MASTER_TIMEOUT)
+            challenge: Any = line.next(time.monotonic() + MASTER_TIMEOUT)
             if challenge["t"] != "challenge":
                 raise ConnectError("the master server answered oddly")
-            nonce = bytes.fromhex(str(challenge.get("nonce")))
+            nonce: Any = bytes.fromhex(str(challenge.get("nonce")))
             line.send({"t": "prove", "signature": self.key.sign(MASTER_PREFIX + nonce)})
-            registered = line.next(time.monotonic() + MASTER_TIMEOUT)
+            registered: Any = line.next(time.monotonic() + MASTER_TIMEOUT)
             if registered["t"] != "registered":
                 raise ConnectError("the master server answered oddly")
             self.status, self.problem = "online", None

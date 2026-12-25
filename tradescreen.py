@@ -12,6 +12,8 @@ Keys as in the shop: arrows move, Z or Enter picks, X or Shift goes back (in the
 cancels the trade). Picking how many: left and right by one, up and down by ten. Money:
 the same, or type the amount. The mouse works too.
 """
+from typing import Any
+
 import pygame
 
 from gamestate import MAX_ITEM_COUNT
@@ -33,6 +35,29 @@ CHOICES = ("Add", "Take back", "Money", "Confirm", "Cancel")
 
 
 class TradeScreen:
+    trade_id: int
+    name: str
+    world: Any
+    state: Any
+    send: Any
+    items: Any
+    money_name: str
+    money_off: bool
+    mine: dict
+    theirs: dict
+    you_ok: bool
+    them_ok: bool
+    swapping: bool
+    wait: float
+    words: str
+    mode: str
+    index: int
+    top: int
+    kind: int
+    picked: Any
+    count: int
+    typed: str
+
     def __init__(self, font, small, panel):
         self.font, self.small = font, small
         self.side_back = panel.build(YOURS.size)
@@ -165,7 +190,7 @@ class TradeScreen:
 
     def _add(self, item_id, count):
         items = [list(line) for line in self.mine["items"]]
-        line = next((l for l in items if l[0] == item_id), None)
+        line = next((line for line in items if line[0] == item_id), None)
         if line is not None:
             line[1] = min(MAX_ITEM_COUNT, line[1] + count)
         else:
@@ -177,7 +202,7 @@ class TradeScreen:
         if key == "$money":
             self.mine = {"items": self.mine["items"], "money": 0}
         else:
-            self.mine = {"items": [l for l in self.mine["items"] if l[0] != key], "money": self.mine["money"]}
+            self.mine = {"items": [line for line in self.mine["items"] if line[0] != key], "money": self.mine["money"]}
         self._send_offer()
 
     def _set_money(self, amount):
@@ -277,7 +302,7 @@ class TradeScreen:
         play_sound("hover")
 
     def _most(self):
-        row = next((r for r in self._bag_rows() if r[0] == self.picked), None)
+        row: Any = next((r for r in self._bag_rows() if r[0] == self.picked), None)
         return max(1, row[2]) if row else 1
 
     def _money_most(self):
@@ -445,7 +470,7 @@ class TradeScreen:
             image = self.small.render(label, True, color)
             surface.blit(image, (x, BAG.y + 22))
             rect = pygame.Rect(x - 6, BAG.y + 16, image.get_width() + 12, 34)
-            self.hot.append((rect, "bag", None, lambda k=k: self._pick_kind(k)))
+            self.hot.append((rect, "bag", None, lambda each=k: self._pick_kind(each)))
             x += image.get_width() + 40
         hint = self.small.render("< >", True, GREY)
         surface.blit(hint, (BAG.right - 40 - hint.get_width(), BAG.y + 22))
@@ -465,7 +490,7 @@ class TradeScreen:
             if selected and self.mode == "bag":
                 _heart(surface, *ui.GLIDE.at((id(self), "bag"), BAG.x + 34, y + 8))
             self.hot.append((pygame.Rect(BAG.x + 30, y - 4, BAG.width - 60, ROW_H), "bag", index,
-                             lambda: self._pick() if self.mode == "bag" else None))
+                             lambda: self._pick_in("bag")))
         if self.top > 0:
             _arrow(surface, BAG.centerx, BAG.y + 58, up=True)
         if self.top + ROWS < len(rows):
@@ -502,7 +527,7 @@ class TradeScreen:
             if selected:
                 _heart(surface, *ui.GLIDE.at((id(self), "bag"), BAG.x + 34, y + 8))
             self.hot.append((pygame.Rect(BAG.x + 30, y - 4, BAG.width - 60, ROW_H), "take", index,
-                             lambda: self._pick() if self.mode == "take" else None))
+                             lambda: self._pick_in("take")))
         if self.top > 0:
             _arrow(surface, BAG.centerx, BAG.y + 58, up=True)
         if self.top + ROWS < len(rows):
@@ -518,7 +543,7 @@ class TradeScreen:
             if selected:
                 _heart(surface, *ui.GLIDE.at((id(self), "menu"), MENU.x + 34, y + 8))
             self.hot.append((pygame.Rect(MENU.x + 30, y - 4, MENU.width - 60, 44), "menu", i,
-                             lambda i=i: self._click_menu(i)))
+                             lambda n=i: self._click_menu(n)))
         money = self.small.render("Money off" if self.money_off else self._money(self.state.stat("money")), True, WHITE)
         surface.blit(money, (MENU.right - 30 - money.get_width(), MENU.bottom - 30 - money.get_height()))
 
@@ -527,6 +552,10 @@ class TradeScreen:
             self._to_menu()
         self.index = i
         self._pick()
+
+    def _pick_in(self, mode):
+        if self.mode == mode:
+            self._pick()
 
 
 def _offer(raw):

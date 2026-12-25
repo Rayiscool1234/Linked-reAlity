@@ -63,7 +63,7 @@ class WorldShare:
 
     # --- Asking ---
 
-    def getworld(self, player, message):
+    def getworld(self, _player, message):
         """None if this player may go on to prove who they are, else why not."""
         server = self.server
         if message.get("protocol") != PROTOCOL:
@@ -88,18 +88,19 @@ class WorldShare:
 
     def want(self, player, message):
         if player.status != "download" or getattr(player, "download", None) is not None:
-            return
+            return None
         paths = message.get("files")
         if not isinstance(paths, list) or not all(isinstance(p, str) and p in self.by_path for p in paths) \
                 or len(set(paths)) != len(paths):
-            return self.server._refuse(player, "That isn't a list of the world's files.")
+            return self.server.refuse(player, "That isn't a list of the world's files.")
         download = Download(player, list(paths))
         player.download = download
         if not paths:
             player.conn.send({"t": "sent"})
-            return
+            return None
         self.waiting.append(download)
         self._move_line()
+        return None
 
     def _move_line(self):
         while self.waiting and len(self.active) < MAX_ACTIVE:
@@ -128,7 +129,7 @@ class WorldShare:
             except OSError as err:
                 self.server.log(f"[world] couldn't read a world file to send ({err})")
                 self._finish(download)
-                self.server._refuse(download.player, "The server couldn't read one of its world's files.")
+                self.server.refuse(download.player, "The server couldn't read one of its world's files.")
                 continue
             if not download.paths:
                 conn.send({"t": "sent"})

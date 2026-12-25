@@ -51,6 +51,7 @@ import zlib
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
+from typing import Any
 
 import importer
 import placelib
@@ -137,7 +138,7 @@ class TS:
     """A tileset the room uses."""
     firstgid: int
     key: str
-    ts: object                  # tiled.Tileset
+    ts: Any                  # tiled.Tileset
     entry: dict                 # as in the map's "tilesets" list (inside the map: all of it)
     path: object = None         # the .tsj file; None when it's inside the map
 
@@ -220,19 +221,19 @@ class MapDoc:
         for ts in tmap.tilesets:
             entry = copy.deepcopy(entries[ts.firstgid])
             if "source" in entry:
-                path = tiled._safe_path(self.root, self.path.parent, entry["source"], "")
+                path = tiled.safe_path(self.root, self.path.parent, entry["source"], "")
                 self.tilesets.append(TS(ts.firstgid, key_of(path, self.root), ts, entry, path))
             else:
                 self.tilesets.append(TS(ts.firstgid, f"room:{ts.firstgid}", ts, entry, None))
         gids = [layer.gids for layer in tmap.layers if isinstance(layer, tiled.TileLayer)]
         gids.reverse()
         self.layers = self._read(data.get("layers") or [], gids)
-        self._spread_tilesets()
+        self.spread_tilesets()
         self.solid = copy.deepcopy(solid) if solid else {}    # key -> {tile: bool}: "always solid" changed here
         self.ops, self.pos = [], 0
         self.base = _next_serial()
         self.saved_mark = self.base
-        self.building = None
+        self.building: Any = None
         self.depth = 0
         self.version = 0            # goes up when layers, tilesets or the size change
         self.touched = set()        # (col, row) of cells changed since take_touched()
@@ -246,7 +247,7 @@ class MapDoc:
         root = Path(root)
         path = root / "rooms" / f"{room_id}.tmj"
         try:
-            data = tiled._read_json(path, root, f"rooms/{room_id}.tmj")
+            data = tiled.load_json(path, f"rooms/{room_id}.tmj")
         except TiledError as err:
             raise MapError(str(err)) from None
         return cls(root, room_id, data, read_only)
@@ -268,7 +269,7 @@ class MapDoc:
                 out.append(Layer(copy.deepcopy(raw)))
         return out
 
-    def _spread_tilesets(self):
+    def spread_tilesets(self):
         """(18b) A tileset that grew (tiles drawn onto it) can reach the next one's first
         tile ID: move the later ones up, and the tiles that use them."""
         order = sorted(self.tilesets, key=lambda t: t.firstgid)
@@ -298,22 +299,33 @@ class MapDoc:
 
     # --- What's there ---
 
-    width = property(lambda self: self.meta["width"])
-    height = property(lambda self: self.meta["height"])
-    tile_w = property(lambda self: self.meta["tilewidth"])
-    tile_h = property(lambda self: self.meta["tileheight"])
+    @property
+    def width(self):
+        return self.meta["width"]
+
+    @property
+    def height(self):
+        return self.meta["height"]
+
+    @property
+    def tile_w(self):
+        return self.meta["tilewidth"]
+
+    @property
+    def tile_h(self):
+        return self.meta["tileheight"]
 
     @property
     def background(self):
         try:
-            return tiled._color(self.meta.get("backgroundcolor"), "") or (0, 0, 0)
+            return tiled.read_color(self.meta.get("backgroundcolor"), "") or (0, 0, 0)
         except TiledError:
-            return (0, 0, 0)
+            return 0, 0, 0
 
     def refresh_map_tilesets(self):
         self.map_tilesets, self.problems = map_tilesets(self.root)
 
-    def tileset(self, key):
+    def tileset(self, key) -> Any:
         """The tiled.Tileset for a key: the room's, or one of the map's."""
         found = next((t.ts for t in self.tilesets if t.key == key), None)
         if found is None:
@@ -331,7 +343,7 @@ class MapDoc:
     def tileset_source(self, key):
         """(root, a .tsj path or the tileset's JSON, the folder its picture is relative to),
         for bring_tileset()."""
-        inside = next((t for t in self.tilesets if t.key == key and t.path is None), None)
+        inside: Any = next((t for t in self.tilesets if t.key == key and t.path is None), None)
         if inside is not None:
             entry = self._entry(inside)
             return self.root, entry, self.path.parent
@@ -342,13 +354,13 @@ class MapDoc:
         bare = gid & GID_MASK
         if not bare:
             return None
-        found = None
+        found: Any = None
         for t in self.tilesets:
             if t.firstgid <= bare:
                 found = t
         if found is None or bare - found.firstgid >= found.ts.tilecount:
             return None
-        return (found.key, bare - found.firstgid, gid & ~GID_MASK & 0xFFFFFFFF)
+        return found.key, bare - found.firstgid, gid & ~GID_MASK & 0xFFFFFFFF
 
     def solid_tile(self, key, local):
         """Is this tile "always solid"?"""
@@ -400,7 +412,7 @@ class MapDoc:
     def solid_layer(self):
         return next((layer for layer in self.layers if layer.is_solid_layer), None)
 
-    def parent_of(self, target, layers=None):
+    def parent_of(self, target, layers=None) -> Any:
         layers = self.layers if layers is None else layers
         for layer in layers:
             if layer is target:
@@ -509,19 +521,19 @@ class MapDoc:
         key, local, flags = cell
         found = next((t for t in self.tilesets if t.key == key), None)
         if found is None:
-            ts = next((ts for k, ts in self.map_tilesets if k == key), None)
+            ts: Any = next((ts for k, ts in self.map_tilesets if k == key), None)
             if ts is None or key.startswith("room:"):
                 return None
             self._check()
             if len(self.tilesets) >= tiled.MAX_TILESETS:
                 raise MapError(f"A room can use up to {tiled.MAX_TILESETS} tilesets.")
-            firstgid = max((t.firstgid + t.ts.tilecount for t in self.tilesets), default=1)
+            firstgid: Any = max((t.firstgid + t.ts.tilecount for t in self.tilesets), default=1)
             source = os.path.relpath(self.root / key, self.path.parent).replace(os.sep, "/")
             path = (self.root / key).resolve()
             found = TS(firstgid, key, tiled.Tileset(firstgid=firstgid, name=ts.name, tile_w=ts.tile_w,
-                                                     tile_h=ts.tile_h, columns=ts.columns, tilecount=ts.tilecount,
-                                                     margin=ts.margin, spacing=ts.spacing, image=ts.image,
-                                                     tile_properties=ts.tile_properties),
+                                                    tile_h=ts.tile_h, columns=ts.columns, tilecount=ts.tilecount,
+                                                    margin=ts.margin, spacing=ts.spacing, image=ts.image,
+                                                    tile_properties=ts.tile_properties),
                        {"firstgid": firstgid, "source": source}, path)
             self._structural(lambda: self.tilesets.append(found))
         if not 0 <= local < found.ts.tilecount:
@@ -542,8 +554,12 @@ class MapDoc:
     def rect(self, layer, c0, r0, c1, r1, w, h, gids, origin=None):
         """Fill the cells from (c0, r0) to (c1, r1) with the brush, repeated from origin."""
         ox, oy = origin or (min(c0, c1), min(r0, r1))
-        for row in range(max(0, min(r0, r1)), min(self.height, max(r0, r1) + 1)):
-            for col in range(max(0, min(c0, c1)), min(self.width, max(c0, c1) + 1)):
+        top: int = max(0, min(r0, r1))
+        bottom: int = max(r0, r1)
+        left: int = max(0, min(c0, c1))
+        right: int = max(c0, c1)
+        for row in range(top, min(self.height, bottom + 1)):
+            for col in range(left, min(self.width, right + 1)):
                 gid = gids[((row - oy) % h) * w + (col - ox) % w]
                 if gid is not None:
                     self.set_gid(layer, col, row, gid)
@@ -574,11 +590,11 @@ class MapDoc:
     # --- Layers, size, tilesets: kept whole for undo ---
 
     def _snap(self):
-        return (copy.deepcopy(self.meta), list(self.tilesets), self._snap_layers(self.layers))
+        return copy.deepcopy(self.meta), list(self.tilesets), self._snap_layers(self.layers)
 
     def _snap_layers(self, layers):
-        return [(copy.deepcopy(l.raw), l.cells, None if l.children is None else self._snap_layers(l.children))
-                for l in layers]
+        return [(copy.deepcopy(line.raw), line.cells, None if line.children is None else self._snap_layers(line.children))
+                for line in layers]
 
     def _restore(self, snap):
         meta, tilesets, layers = snap
@@ -614,7 +630,7 @@ class MapDoc:
                 self.solid.pop(key, None)
 
     def _next_layer_id(self):
-        used = [l.raw.get("id") for l in self.all_layers() if isinstance(l.raw.get("id"), int)]
+        used = [line.raw.get("id") for line in self.all_layers() if isinstance(line.raw.get("id"), int)]
         layer_id = max([self.meta.get("nextlayerid") or 1] + [u + 1 for u in used])
         self.meta["nextlayerid"] = layer_id + 1
         return layer_id
@@ -822,7 +838,7 @@ class MapDoc:
                 data["tilesets"] = None
         data["layers"] = [layer_json(layer) for layer in self.layers]
         data["tilesets"] = [self._entry(t) for t in sorted(self.tilesets, key=lambda t: t.firstgid)]
-        used = [l.raw.get("id") for l in self.all_layers() if isinstance(l.raw.get("id"), int)]
+        used = [line.raw.get("id") for line in self.all_layers() if isinstance(line.raw.get("id"), int)]
         data["nextlayerid"] = max([data.get("nextlayerid") or 1] + [u + 1 for u in used])
         return (data, tokens) if rows else data
 
@@ -932,7 +948,7 @@ def dumps(data, tokens=None, width=1):
         if isinstance(cells, dict):   # (packed: "data" plus how it's packed)
             inner = json.dumps(cells["data"])
             text = text.replace(f'"data": "{token}"', f'"compression": "zlib",\n   "data": {inner},\n'
-                                                     f'   "encoding": "base64"')
+                                f'   "encoding": "base64"')
             continue
         values = cells.tolist()
         lines = [",".join(str(v) for v in values[i:i + width]) for i in range(0, len(values), width)]
@@ -985,9 +1001,10 @@ class Template:
 
 def templates(places):
     """[Template] of every room in these places (each place's rooms, by name)."""
-    out = []
+    out: list = []
     for place in places:
         root = place.world_root
+        path: Path
         for path in sorted((root / "rooms").glob("*.tmj")):
             if not _ID.fullmatch(path.stem):
                 continue
@@ -1037,7 +1054,7 @@ def room_from_template(src_root, room_id, root):
     path = src_root / "rooms" / f"{room_id}.tmj"
     try:
         tiled.load_map(path, src_root)   # (only a room the game can read)
-        data = tiled._read_json(path, src_root, f"rooms/{room_id}.tmj")
+        data = tiled.load_json(path, f"rooms/{room_id}.tmj")
     except TiledError as err:
         raise MapError(str(err)) from None
     data = copy.deepcopy(data)
@@ -1046,7 +1063,7 @@ def room_from_template(src_root, room_id, root):
     entries = []
     for entry in sorted((e for e in data.get("tilesets") or [] if isinstance(e, dict)), key=lambda e: e["firstgid"]):
         if "source" in entry:
-            source = tiled._safe_path(src_root, path.parent, entry["source"], "")
+            source = tiled.safe_path(src_root, path.parent, entry["source"], "")
             key = bring_tileset(src_root, source, root)
         else:
             key = bring_tileset(src_root, entry, root, base_dir=path.parent)
@@ -1102,7 +1119,7 @@ def bring_tileset(src_root, source, root, base_dir=None):
         raise MapError(str(err)) from None
     if check is None:
         raise MapError(f"The tileset {stem} has no picture.")
-    image = tiled._safe_path(src_root, base, data["image"], stem)
+    image = tiled.safe_path(src_root, base, data["image"], stem)
     suffix = image.suffix.lower() or ".png"
     blob = image.read_bytes()
     folder = root / "tilesets"
@@ -1328,14 +1345,14 @@ def doc_from_draft(place, room_id, draft):
 
 # --- Exporting and importing room templates and tilesets (.zip) ---
 
-def _zip(target, files, kind):
+def zip_up(target, files, kind):
     target = Path(target)
     target.parent.mkdir(parents=True, exist_ok=True)
     temp = target.with_name(target.name + ".tmp")
     with zipfile.ZipFile(temp, "w", zipfile.ZIP_DEFLATED) as archive:
         archive.writestr(importer.LABEL, importer.label(kind))
-        for name, blob in sorted(files.items()):
-            archive.writestr(name, blob)
+        for name in sorted(files):
+            archive.writestr(name, files[name])
     os.replace(temp, target)
     return target
 
@@ -1352,7 +1369,7 @@ def export_room(place, room_id, folder=EXPORTS):
         data = room_from_template(place.world_root, room_id, temp)
         (temp / "rooms").mkdir(parents=True, exist_ok=True)
         write_text(temp / "rooms" / f"{room_id}.tmj", dumps(data))
-        return _zip(Path(folder) / f"{room_id} room.zip", _folder_files(temp), "room")
+        return zip_up(Path(folder) / f"{room_id} room.zip", _folder_files(temp), "room")
     finally:
         shutil.rmtree(temp, ignore_errors=True)
 
@@ -1364,7 +1381,7 @@ def export_tileset(source, folder=EXPORTS):
     temp = Path(tempfile.mkdtemp(prefix="lr-tileset-"))
     try:
         new_key = bring_tileset(root, tileset, temp, base_dir=base)
-        return _zip(Path(folder) / f"{PurePosixPath(new_key).stem} tileset.zip", _folder_files(temp), "tileset")
+        return zip_up(Path(folder) / f"{PurePosixPath(new_key).stem} tileset.zip", _folder_files(temp), "tileset")
     finally:
         shutil.rmtree(temp, ignore_errors=True)
 

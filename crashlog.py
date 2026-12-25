@@ -24,16 +24,18 @@ TEST_FLAG = "--crash-test"
 def write(exc_type, exc, tb, where="the game"):
     """Add one crash to the log. Never raises (a crash report mustn't cause another)."""
     try:
-        from versions import VERSION
-    except Exception:
-        VERSION = "?"
+        import versions
+    except ImportError:
+        versions = None
+    version = versions.VERSION if versions is not None else "?"
+    # noinspection PyBroadException
     try:
         USER_DIR.mkdir(parents=True, exist_ok=True)
         if LOG.is_file() and LOG.stat().st_size > MAX_BYTES:
             LOG.write_text("", encoding="utf-8")   # (too large: starts over)
         lines = "".join(traceback.format_exception(exc_type, exc, tb))
         with open(LOG, "a", encoding="utf-8") as log:
-            log.write(f"=== {time.strftime('%Y-%m-%d %H:%M:%S')}  Linked Reality {VERSION}  ({where}) ===\n"
+            log.write(f"=== {time.strftime('%Y-%m-%d %H:%M:%S')}  Linked Reality {version}  ({where}) ===\n"
                       f"{lines}\n")
     except Exception:
         pass

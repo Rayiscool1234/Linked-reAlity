@@ -64,6 +64,7 @@ import json
 import re
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 import pygame
 
@@ -240,6 +241,7 @@ def discover_worlds():
         if not base.is_dir():
             continue
         found_here = {}
+        folder: Path
         for folder in sorted(base.iterdir()):
             if (not folder.is_dir() or folder.name.startswith(".")  # .importing-... etc.
                     or not (folder / "manifest.json").is_file()):
@@ -313,16 +315,26 @@ class World:
         self._battles = None
         self._transitions = None   # (19b)
         self.placed = {}     # room id -> a placed layer to use instead of placed/<room>.json
-                             # (the room editor's Walk around: what it has now, unsaved)
+        # (the room editor's Walk around: what it has now, unsaved)
         self.live = {}       # (16c.5) room id -> the server's live layer, laid over the room too
         self.text_filter = None    # (16c.5) clean(text) for what live things say (the word filter)
         self.shared_look = None    # (16c.5) find(fingerprint) -> a shared look's .json, or None
         self._shops = None
         self.server_shops = {}     # (16d) shop id -> a server's own shop (live/shops/ there), checked
         self.maps = {}             # (18a) room id -> its map's JSON to use instead of rooms/<room>.tmj
-                                   # (the room editor's unsaved tiles, for Walk around)
+        # (the room editor's unsaved tiles, for Walk around)
         self.tileset_data = {}     # (18a) a .tsj's resolved path -> its JSON (unsaved changes to it)
         self._atlas = None         # (19f.3) its areas and travel doors, read when they're asked for
+
+    def forget_sheet(self, name):
+        """Load a sprite sheet afresh next time (a look was changed, or copied in)."""
+        self._sheets.pop(name, None)
+
+    def forget_tiles(self, image):
+        """Load a tileset's picture afresh next time (it was drawn on)."""
+        self._images.pop(image, None)
+        for k in [k for k in self._tiles if k[0] == image]:
+            self._tiles.pop(k, None)
 
     def forget(self, room_id):
         """Load a room afresh next time (16c.5: its live layer changed)."""
@@ -373,7 +385,7 @@ class World:
 
     def check(self):
         """Load every room and follow every warp. Returns a list of problems (empty = fine)."""
-        problems = []
+        problems: list = []
         rooms = {}
         for room_id in self.room_ids():
             try:
@@ -381,7 +393,7 @@ class World:
             except WorldError as err:
                 problems.append(str(err))
 
-        start = rooms.get(self.info.start_room)
+        start: Any = rooms.get(self.info.start_room)
         if start is None and self.info.start_room not in self.room_ids():
             problems.append(f"manifest.json: start_room '{self.info.start_room}' doesn't exist "
                             f"(expected rooms/{self.info.start_room}.tmj)")
@@ -391,7 +403,7 @@ class World:
 
         for room in rooms.values():
             for warp in room.warps:
-                target = rooms.get(warp.room)
+                target: Any = rooms.get(warp.room)
                 if target is None:
                     problems.append(f"rooms/{room.id}.tmj: warp '{warp.name}' goes to room "
                                     f"'{warp.room}', which doesn't exist")
@@ -505,7 +517,7 @@ class World:
     def _check_transitions(self):
         """(19b) Problems with the manifest's "transitions", the battles' picks, and the world's
         own transitions/ (their files, and the sounds they play)."""
-        problems = []
+        problems: list = []
         book = self.transition_book()
         raw = self.info.transitions
         if raw is not None and not isinstance(raw, dict):
@@ -526,6 +538,7 @@ class World:
                                     "(the world's is used)")
         folder = self.root / "transitions"
         if folder.is_dir():
+            path: Path
             for path in sorted(folder.glob("*.json")):
                 transition = book.get(path.stem)
                 for sound in transition.sounds if transition is not None else ():
@@ -756,7 +769,7 @@ class World:
         key = (tileset.image, local_id, flags)
         image = self._tiles.get(key)
         if image is None:
-            sheet = self._sheet(tileset)
+            sheet = self.tile_sheet(tileset)
             image = sheet.subsurface(tileset.source_rect(local_id))
             if flags & FLIP_D:  # Tiled order: diagonal flip (transpose) first, then H, then V
                 image = pygame.transform.flip(pygame.transform.rotate(image, 90), False, True)
@@ -765,7 +778,7 @@ class World:
             self._tiles[key] = image
         return image
 
-    def _sheet(self, tileset):
+    def tile_sheet(self, tileset) -> Any:
         sheet = self._images.get(tileset.image)
         if sheet is not None:
             return sheet
@@ -835,7 +848,7 @@ class Room:
 
         # Load every tileset image now, so a broken one fails here, not mid-game
         for ts in tmap.tilesets:
-            world._sheet(ts)
+            world.tile_sheet(ts)
 
     def _add_tile_layer(self, layer):
         if layer.visible and layer.opacity > 0:

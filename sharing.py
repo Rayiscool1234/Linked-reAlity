@@ -31,6 +31,7 @@ import secrets
 import shutil
 import time
 from pathlib import Path
+from typing import Any
 
 from assets import (LOOK, PORTRAITS, VOICE, list_looks, list_voices, look_fingerprint,
                     voice_fingerprint, world_assets)
@@ -54,12 +55,13 @@ class ShareError(Exception):
 
 class TooBig(ShareError):
     """(17c fix 1) Content too big for the limit it was packed for; .size is its bytes."""
+
     def __init__(self, text, size):
         super().__init__(text)
         self.size = size
 
 
-def size_text(size):
+def size_text(size: float):
     """Bytes as people read them: "310 KB", "1.3 MB"."""
     return f"{size / (1024 * 1024):.1f} MB" if size >= 1024 * 1024 else f"{max(1, round(size / 1024))} KB"
 
@@ -114,7 +116,7 @@ class Exchange:
 
     def __init__(self, store, world_root, own):
         self.store = store
-        self.own = dict(own)
+        self.own: Any = dict(own)
         self.known = {a.fingerprint for a in list_looks() + list_voices() if a.fingerprint}
         self.known |= {a.fingerprint for kind in (LOOK, VOICE) for a in world_assets(world_root, kind)
                        if a.fingerprint}
@@ -129,7 +131,7 @@ class Exchange:
         """The content message for something of ours the server asked for, or None.
         (17c fix 1) limits: what the server takes (LIMITS, or OLD_LIMITS for one older
         than 17c fix 1); when it's too big, None and the size is in .too_big[(kind, fp)]."""
-        path = self.own.get((kind, fingerprint))
+        path: Any = self.own.get((kind, fingerprint))
         if path is None:
             return None
         try:
@@ -231,7 +233,8 @@ class ContentStore:
 
     def _trim(self):
         """Keep the cache under max_bytes, forgetting what was used longest ago."""
-        entries, total = [], 0
+        entries: list = []
+        total = 0
         for kind in LIMITS:
             base = self.folder / kind
             if not base.is_dir():
@@ -240,7 +243,8 @@ class ContentStore:
                 size = sum(p.stat().st_size for p in folder.iterdir() if p.is_file())
                 entries.append((folder.stat().st_mtime, size, folder))
                 total += size
-        for _mtime, size, folder in sorted(entries):
+        entries.sort()
+        for _mtime, size, folder in entries:
             if total <= self.max_bytes:
                 break
             shutil.rmtree(folder, ignore_errors=True)
@@ -362,7 +366,7 @@ class Incoming:
                 or not isinstance(data, str) or len(data) > PIECE:
             raise ShareError("a part that doesn't fit")
         key = (kind, fingerprint)
-        entry = self.parts.get(key)
+        entry: Any = self.parts.get(key)
         if entry is None or entry["of"] != of:
             while len(self.parts) >= MAX_ASSEMBLING:
                 del self.parts[min(self.parts, key=lambda k: self.parts[k]["at"])]

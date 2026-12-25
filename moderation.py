@@ -31,6 +31,7 @@ import json
 import re
 import time
 from pathlib import Path
+from typing import Any
 
 from characters import clean_text
 from chat import Command
@@ -76,7 +77,8 @@ class Moderation:
         self.file_owners = [p for p in _list(staff.get("owner")) if isinstance(p, str) and _PID.fullmatch(p)]
         self.owners = set(self.file_owners) | ({owner} if owner else set())
         self.staff = {}
-        for pid, entry in (staff.get("staff") if isinstance(staff.get("staff"), dict) else {}).items():
+        listed: Any = staff.get("staff") if isinstance(staff.get("staff"), dict) else {}
+        for pid, entry in listed.items():
             if _PID.fullmatch(str(pid)) and isinstance(entry, dict) and entry.get("role") in ("admin", "moderator"):
                 self.staff[pid] = {"role": entry["role"], "name": clean_text(entry.get("name") or "", 20)}
         if not (self.folder / "staff.json").exists():
@@ -92,11 +94,11 @@ class Moderation:
 
     # --- Roles ---
 
-    def role(self, who):
+    def role(self, who) -> Any:
         pid = who if isinstance(who, str) else who.player_id
         if pid in self.owners:
             return "owner"
-        entry = self.staff.get(pid)
+        entry: Any = self.staff.get(pid)
         return entry["role"] if entry else None
 
     def can(self, who, permission):
@@ -114,7 +116,7 @@ class Moderation:
             for pid in sorted(self.seen, key=lambda p: self.seen[p]["at"])[:len(self.seen) - MAX_SEEN]:
                 del self.seen[pid]
         self._write("seen.json", self.seen)
-        entry = self.staff.get(player.player_id)
+        entry: Any = self.staff.get(player.player_id)
         if entry and entry["name"] != player.name:
             entry["name"] = player.name
             self._save_staff()
@@ -194,7 +196,7 @@ class Moderation:
         self._record("ban", staff, target, reason, until)
         if target.player is not None:
             self.server.drop(target.player, f"You were banned by {staff.name} {_how_long(until, 'for good')}. "
-                                            f"Reason: {reason}")
+                             f"Reason: {reason}")
         return f"Banned {target.name} {_how_long(until, 'for good')}."
 
     def unban(self, staff, target):
@@ -207,7 +209,7 @@ class Moderation:
         self._record("unban", staff, target)
         return f"Unbanned {target.name}: they can join again."
 
-    def set_role(self, staff, target, role):
+    def set_role(self, staff, target, role: Any):
         """role: "admin", "moderator" or None (an ordinary player)."""
         current = self.role(target.pid)
         if current == "owner":
@@ -224,7 +226,7 @@ class Moderation:
         else:
             self.staff[target.pid] = {"role": role, "name": target.name}
         self._save_staff()
-        change = f"{ROLE_NAMES.get(current, 'Player')} to {ROLE_NAMES.get(role, 'Player')}"
+        change = f"{ROLE_NAMES.get(current, 'Player')} to {ROLE_NAMES.get(role or '', 'Player')}"
         self._record("role", staff, target, change)
         if target.player is not None:
             target.player.conn.send({"t": "role", "role": role, "can": self.permissions(target.pid)})
@@ -309,7 +311,7 @@ class Moderation:
         staff = [p for p in self._online() if self.can(p, "reports")]
         for member in staff:
             self.server.chat.reply(member, f"Report from {player.name} about {entry['target_name']}'s {kind} "
-                                           f"in {room_id}: {reason}", staff=True)
+                                   f"in {room_id}: {reason}", staff=True)
         self._refresh_staff()
         self.server.log(f"[staff] {player.name} reported a placed {kind} in {room_id}: {reason}")
         return "Thanks. Your report was sent to the staff." if staff else "Thanks. Your report was saved for the staff."
@@ -320,7 +322,7 @@ class Moderation:
         role = self.role(player)
         if role is None:
             return None
-        players = []
+        players: list = []
         for p in self._online():
             mute = self._active(self.mutes, "mutes.json", p.player_id)
             players.append({"id": p.id, "pid": p.player_id, "name": p.name, "role": self.role(p),
@@ -353,16 +355,16 @@ class Moderation:
             info = self.staff_info(player)
             if info is not None:
                 player.conn.send(info)
-            return
+            return None
         reason = clean_text(message.get("reason") or "", MAX_REASON) if isinstance(message.get("reason"), str) else ""
         reason = " ".join(reason.split())
         if action == "unban":
             pid = message.get("target")
-            entry = self.bans.get(pid) if isinstance(pid, str) else None
+            entry: Any = self.bans.get(pid) if isinstance(pid, str) else None
             if entry is None:
                 return self.server.chat.reply(player, "That ban is gone already.")
             return self.server.chat.reply(player, self.unban(player, Target(pid, entry["name"])))
-        target = next((p for p in self._online() if p.id == message.get("target")), None)
+        target: Any = next((p for p in self._online() if p.id == message.get("target")), None)
         if target is None:
             return self.server.chat.reply(player, "They aren't on the server any more.")
         target = Target(target.player_id, target.name, target)
@@ -384,13 +386,15 @@ class Moderation:
             role = message.get("role") if message.get("role") in ("admin", "moderator") else None
             result = self.set_role(player, target, role)
         else:
-            return
+            return None
         self.server.chat.reply(player, result)
+        return None
 
     # --- Commands typed in chat ---
 
     def _commands(self):
-        staff = lambda permission: (lambda player: self.can(player, permission))
+        def staff(permission):
+            return lambda player: self.can(player, permission)
         return [
             Command("report", self._report_command, "/report Name what happened",
                     "tell the staff about someone", talk=False),
@@ -417,6 +421,7 @@ class Moderation:
         if target is None:
             return self.server.chat.reply(player, "Who? Type /report, their name, then what happened.")
         self.server.chat.reply(player, self.report(player, target, reason[:MAX_REASON]))
+        return None
 
     def _mute_command(self, player, rest, _face):
         target, rest = self._find(rest, offline=True)
@@ -424,18 +429,21 @@ class Moderation:
             return self.server.chat.reply(player, "Who? Type /mute, their name, then 10m, 1h or forever.")
         seconds, reason = _duration(rest, default=600)
         self.server.chat.reply(player, self.mute(player, target, seconds, reason[:MAX_REASON]))
+        return None
 
     def _unmute_command(self, player, rest, _face):
         target, _rest = self._find(rest, pool=self.mutes)
         if target is None:
             return self.server.chat.reply(player, "No one muted goes by that name.")
         self.server.chat.reply(player, self.unmute(player, target))
+        return None
 
     def _kick_command(self, player, rest, _face):
         target, reason = self._find(rest)
         if target is None:
             return self.server.chat.reply(player, "Who? Type /kick, their name, then why.")
         self.server.chat.reply(player, self.kick(player, target, reason[:MAX_REASON]))
+        return None
 
     def _ban_command(self, player, rest, _face):
         target, rest = self._find(rest, offline=True)
@@ -443,12 +451,14 @@ class Moderation:
             return self.server.chat.reply(player, "Who? Type /ban, their name, how long, then why.")
         seconds, reason = _duration(rest, default=None)
         self.server.chat.reply(player, self.ban(player, target, seconds, reason[:MAX_REASON]))
+        return None
 
     def _unban_command(self, player, rest, _face):
         target, _rest = self._find(rest, pool=self.bans)
         if target is None:
             return self.server.chat.reply(player, "No one banned goes by that name.")
         self.server.chat.reply(player, self.unban(player, target))
+        return None
 
     def _role_command(self, player, rest, _face):
         target, rest = self._find(rest, offline=True)
@@ -457,6 +467,7 @@ class Moderation:
         if target is None or role not in ("admin", "moderator", None):
             return self.server.chat.reply(player, "Type /role, their name, then admin, moderator or none.")
         self.server.chat.reply(player, self.set_role(player, target, role))
+        return None
 
     def _reports_command(self, player, _rest, _face):
         reports = self._tail("reports.jsonl", 5)
@@ -465,6 +476,7 @@ class Moderation:
         lines = [f"{_when(r['time'])}: {r['from_name']} about {r['target_name']}: {r['reason']}"
                  for r in reversed(reports)]
         self.server.chat.reply(player, "\n".join(["Latest reports (more in Pause > Players):"] + lines))
+        return None
 
     def _adminlog_command(self, player, _rest, _face):
         entries = self._tail("adminlog.jsonl", 10)
@@ -472,6 +484,7 @@ class Moderation:
             return self.server.chat.reply(player, "Nothing in the admin log yet.")
         self.server.chat.reply(player, "\n".join(["Latest staff actions:"]
                                                  + [f"{_when(e['time'])}: {describe(e)}" for e in reversed(entries)]))
+        return None
 
     def _find(self, rest, offline=False, pool=None):
         """(Target, the rest of the line) for a name at the start of `rest` (the longest
@@ -546,7 +559,7 @@ class Moderation:
     def _online(self):
         return [p for p in self.server.players.values() if p.status == "joined"]
 
-    def _active(self, table, name, pid):
+    def _active(self, table, name, pid) -> Any:
         """A ban or mute that's still in force (one that has run out is removed)."""
         entry = table.get(pid)
         if entry is not None and entry.get("until") is not None and entry["until"] <= time.time():

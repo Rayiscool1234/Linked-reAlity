@@ -73,6 +73,7 @@ import math
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any
 
 import pygame
 
@@ -136,7 +137,7 @@ class Layer:
 
     def value(self, name, t):
         """A value at t seconds (see the module's doc)."""
-        track = self.tracks.get(name)
+        track: Any = self.tracks.get(name)
         if not track:
             return PROPS[name][0]
         if t <= track[0][0]:
@@ -159,7 +160,7 @@ class Transition:
     swap: float
     layers: list
     sounds: list                        # [(at, sound name)] in time order
-    folder: Path = None                 # where its pictures are (a world's transitions/)
+    folder: Path | None = None                 # where its pictures are (a world's transitions/)
     builtin: bool = False
     problems: list = field(default_factory=list)
     _images: dict = field(default_factory=dict, repr=False)
@@ -169,10 +170,13 @@ class Transition:
         """Does it show the party, the enemies or the SOUL (so it's meant for battles)?"""
         return any(layer.kind in SPECIAL for layer in self.layers)
 
+    def forget_picture(self, name):
+        """Load a picture afresh next time."""
+        self._images.pop(name, None)
+
     def image(self, name):
         """A picture of its own (cached), or None (said once in the console) if it can't be used."""
         if name not in self._images:
-            image = None
             path = self.folder / name if self.folder is not None else None
             try:
                 if path is None or not path.is_file():
@@ -223,7 +227,7 @@ def parse(data, name, folder=None, builtin=False):
         problems.append(f"{where}: at most {MAX_LAYERS} layers; the rest are left out")
     layers, pictures = [], set()
     for i, raw in enumerate(raw_layers[:MAX_LAYERS]):
-        layer = _layer(raw, f"{where}: layer {i + 1}", length, folder, problems)
+        layer = read_layer(raw, f"{where}: layer {i + 1}", length, folder, problems)
         if layer is not None:
             layer.seed = i   # (19d: two effect layers don't look the same)
         if layer is None:
@@ -253,11 +257,11 @@ def parse(data, name, folder=None, builtin=False):
     return Transition(name, title, length, swap, layers, sounds, folder, builtin, problems)
 
 
-def _layer(raw, where, length, folder, problems):
+def read_layer(raw: Any, where, length, folder, problems):
     if not isinstance(raw, dict):
         problems.append(f"{where}: must be an object")
         return None
-    kind = raw.get("kind")
+    kind: Any = raw.get("kind")
     if kind not in KINDS:
         problems.append(f"{where}: \"kind\" must be one of {', '.join(KINDS)}; it's left out")
         return None
@@ -269,7 +273,7 @@ def _layer(raw, where, length, folder, problems):
             layer.shape = "full"
         layer.hole = raw.get("hole") is True and layer.shape in ("rect", "circle")
         layer.count = _whole(raw.get("count"), 8, 1, MAX_COUNT)
-        layer.dir = raw.get("dir") if raw.get("dir") in DIRS else "left"
+        layer.dir = raw["dir"] if raw.get("dir") in DIRS else "left"
         layer.sweep = max(0.0, min(1.0, _number(raw.get("sweep"), 0.0)))
     elif kind == "picture":
         picture = raw.get("picture")
@@ -284,7 +288,7 @@ def _layer(raw, where, length, folder, problems):
         layer.jump = max(0.0, min(400.0, _number(raw.get("jump"), 0.0))) if kind == "party" else 0.0
         layer.stagger = max(0.0, min(1.0, _number(raw.get("stagger"), 0.0)))
     elif kind == "soul":
-        layer.to = raw.get("to") if raw.get("to") in TARGETS else "fight"
+        layer.to = raw["to"] if raw.get("to") in TARGETS else "fight"
     elif kind == "effect":   # (19d)
         if raw.get("effect") not in effects.EFFECTS:
             problems.append(f"{where}: \"effect\" must be one of {', '.join(effects.EFFECTS)}; it's left out")
@@ -368,10 +372,11 @@ class TransitionBook:
 
     def _paths(self):
         """{name: (path, built in?)}: the world's own replace the game's of the same name."""
-        found = {}
+        found: dict = {}
         for folder, builtin in ((self.builtin_dir, True), (self.root / "transitions" if self.root else None, False)):
             if folder is None or not folder.is_dir():
                 continue
+            path: Path
             for path in sorted(folder.glob("*.json")):
                 if _ID.fullmatch(path.stem):
                     found[path.stem] = (path, builtin)
@@ -385,11 +390,11 @@ class TransitionBook:
     def has(self, name):
         return isinstance(name, str) and name in self._paths()
 
-    def get(self, name):
+    def get(self, name) -> Any:
         if not isinstance(name, str) or not _ID.fullmatch(name):
             return None
         if name not in self._cache:
-            entry = self._paths().get(name)
+            entry: Any = self._paths().get(name)
             transition = None
             if entry is not None:
                 try:
@@ -423,8 +428,8 @@ class Piece:
     origin: tuple
     to: tuple
     to_scale: float = 3.0
-    start: tuple = None
-    start_scale: float = None
+    start: tuple | None = None
+    start_scale: float | None = None
 
 
 @dataclass
@@ -433,7 +438,7 @@ class Stage:
     foes: list = field(default_factory=list)        # Piece
     soul_colour: object = "red"
     soul_flip: bool = False                         # (19f.1) a monster's SOUL is upside down
-    soul_start: tuple = None                        # your middle in the room (None: your battle spot)
+    soul_start: tuple | None = None                        # your middle in the room (None: your battle spot)
     soul_targets: dict = field(default_factory=dict)   # "fight", "box", "center" -> (x, y)
 
 
@@ -449,10 +454,10 @@ def make_stage(view, room, actor=None, room_zoom=3, size=(1280, 720)):
     from bullets import CENTER as BOX_CENTER
     stage = Stage(soul_colour=view.soul_fill, soul_flip=getattr(view, "soul_flip", False), soul_start=room.player_middle(),
                   soul_targets={"fight": view.fight_heart_spot(), "box": BOX_CENTER, "center": middle})
-    hidden = {"player"}
+    hidden: set = {"player"}
     for member in view.fight.party:
         frame = view.member_frame(member)
-        start = None
+        start: Any = None
         if member.player and not member.remote:
             start = room.player_spot()
         elif member.player and member.pid is not None:
@@ -543,7 +548,6 @@ class Run:
 
     def _draw_shape(self, surface, layer, v):
         alpha, colour = v["alpha"], tuple(v["color"])
-        width, height = self.size
         if layer.shape == "full":
             if alpha >= 0.998:
                 surface.fill(colour)
@@ -622,12 +626,14 @@ class Run:
         _blit_alpha(surface, image, (round(v["x"] - image.get_width() / 2), round(v["y"] - image.get_height() / 2)),
                     v["alpha"])
 
-    def _draw_screen(self, surface, layer, v):
+    def _draw_screen(self, surface, _layer, v):
         image = self.old
         if image is None:
             return
-        block = max(1, min(64, round(v["pixel"])))
+        block: Any = max(1, min(64, round(v["pixel"])))
         if block > 1:
+            w: Any
+            h: Any
             w, h = image.get_size()
             image = pygame.transform.scale(pygame.transform.scale(image, (max(1, w // block), max(1, h // block))), (w, h))
         image = _scaled(image, v["scale"])
@@ -638,7 +644,7 @@ class Run:
         _blit_alpha(surface, image, (round(v["x"] - image.get_width() / 2), round(v["y"] - image.get_height() / 2)),
                     v["alpha"])
 
-    def _draw_party(self, surface, layer, v):
+    def _draw_party(self, surface, layer, _v):
         for i, piece in enumerate(self.stage.party):
             t = self.time - i * layer.stagger
             start = piece.start if piece.start is not None else (LEFT_EDGE, piece.to[1])
@@ -660,7 +666,7 @@ class Run:
         effects.draw(surface, layer.effect, v["x"], v["y"], t, loop=loop, scale=effects.SCREEN * v["scale"],
                      alpha=v["alpha"], seed=layer.seed)
 
-    def _draw_enemies(self, surface, layer, v):
+    def _draw_enemies(self, surface, layer, _v):
         for i, piece in enumerate(self.stage.foes):
             t = self.time - i * layer.stagger
             move, alpha = layer.value("move", t), layer.value("alpha", t)
@@ -669,7 +675,8 @@ class Run:
             else:
                 self._piece(surface, piece, piece.start, move, alpha, 0.0)
 
-    def _piece(self, surface, piece, start, move, alpha, jump):
+    @staticmethod
+    def _piece(surface, piece, start, move, alpha, jump):
         if alpha <= 0.002 or piece.image is None:
             return
         x = tween.lerp(start[0], piece.to[0], move)

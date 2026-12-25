@@ -23,6 +23,7 @@ import shutil
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any
 
 import paths
 import versions
@@ -73,12 +74,14 @@ def looks_like_data(folder):
     return folder.is_dir() and ((folder / "settings.json").is_file() or (folder / "characters").is_dir())
 
 
-def _last_used(folder):
+def _last_used(folder: Any):
     newest = 0.0
+    name: Any
     for name in ("settings.json", "identity.json"):
         path = folder / name
         if path.is_file():
             newest = max(newest, path.stat().st_mtime)
+    sub: Any
     for sub in ("characters", "saves"):
         base = folder / sub
         if base.is_dir():

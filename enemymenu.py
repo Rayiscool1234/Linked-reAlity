@@ -31,6 +31,7 @@ a simple one or a copy of one in the same world, and nothing is written until th
 saves it.
 """
 import time
+from typing import Any
 
 import pygame
 
@@ -47,7 +48,7 @@ ERROR = (255, 110, 110)
 OK = (130, 230, 130)
 WARN = (255, 200, 120)
 WIDTH = 900
-COMING = ()
+COMING: tuple = ()
 
 
 class Kind:
@@ -94,7 +95,9 @@ class CreateHub:
                  on_items=None, on_shops=None, on_import=None, on_looks=None, on_voices=None, on_portraits=None,
                  on_library=None, on_transitions=None, on_souls=None, on_parts=None):
         self.on_close = on_close
-        nothing = lambda: None
+
+        def nothing():
+            return None
         self.menu = ScrollMenu(panel, center, (640, 660), small, spacing=8)
         self.menu.add(Label("Create", font))
         self.menu.add(Label("Make things, keep them, share them", small, color=GREY))
@@ -121,6 +124,7 @@ class CreateHub:
         self.menu.add(Label("What players share (through your master server)", small, color=GREY), space_before=8)
         self.menu.add(self.library_button)
         self.coming = []
+        name: Any
         for name, step in COMING:
             button = Button(name, font, (0, 0), lambda: None)
             button.enabled = False
@@ -207,7 +211,7 @@ class ListScreen:
         self.prompt.add(self.prompt_text)
         self.prompt.add(self.prompt_row, space_before=8)
         self.prompt_choices = []
-        self.prompt_back = None
+        self.prompt_back: Any = None
         self.last_question = ""
 
     @property
@@ -300,7 +304,7 @@ class ListScreen:
         self._enable()
 
     @property
-    def entry(self):
+    def entry(self) -> Any:
         if self.selected is None or self.selected >= len(self.entries):
             return None
         return self.entries[self.selected]
@@ -351,9 +355,13 @@ class ListScreen:
         if draft is not None:
             data, when = draft
             name = data.get("name") or f"a new {self.kind.noun}"
+
+            def start_new():
+                self.kind.lib.drop_draft(self.place, None)
+                self._choose_start()
             self.ask(f"There's an unsaved new {self.kind.noun}, {name}, from {_when(when)}. Open it?", [
                 ("Open it", lambda: self._edit(None, data)),
-                ("Start new", lambda: (self.kind.lib.drop_draft(self.place, None), self._choose_start())),
+                ("Start new", start_new),
                 ("Cancel", None)], back=self.menu)
             return
         self._choose_start()
@@ -388,9 +396,13 @@ class ListScreen:
         draft = self.kind.lib.load_draft(self.place, entry.id)
         if draft is not None:
             data, when = draft
+
+            def saved_one():
+                self.kind.lib.drop_draft(self.place, entry.id)
+                self._edit(entry.id, entry.data)
             self.ask(f"{entry.name} has unsaved changes from {_when(when)}. Open them?", [
                 ("Open them", lambda: self._edit(entry.id, data, saved=entry.data)),
-                ("Open the saved one", lambda: (self.kind.lib.drop_draft(self.place, entry.id), self._edit(entry.id, entry.data))),
+                ("Open the saved one", saved_one),
                 ("Cancel", None)], back=self.menu)
             return
         self._edit(entry.id, entry.data)
@@ -410,7 +422,7 @@ class ListScreen:
         except (OSError, ValueError) as err:
             self.note.set_text(f"Couldn't copy it: {err}", ERROR)
             return
-        self.open(select=enemy_id, place_key=place.key, note=((note or "Copied.") , OK))
+        self.open(select=enemy_id, place_key=place.key, note=((note or "Copied."), OK))
 
     def rename(self):
         entry = self.entry
@@ -453,8 +465,8 @@ class ListScreen:
             def change():
                 try:
                     count = placelib.rename_refs(self.place, self.kind.placed, entry.id, enemy_id)
-                except OSError as err:
-                    self._refresh(select=enemy_id, note=(f"Couldn't change them: {err}", ERROR))
+                except OSError as why:
+                    self._refresh(select=enemy_id, note=(f"Couldn't change them: {why}", ERROR))
                     return
                 rest = [u for u in self.kind.lib.users(self.place, entry.id) if "placed/" not in u]
                 self._refresh(select=enemy_id, note=(f"Renamed to {name}; {count} placed thing{'s' if count != 1 else ''} "
@@ -622,7 +634,7 @@ class MapList:
         self.menu.open()
 
     @property
-    def place(self):
+    def place(self) -> Any:
         index = self.list.selected
         return self.places[index] if index is not None and index < len(self.places) else None
 
@@ -654,7 +666,7 @@ class RoomList(ListScreen):
     def __init__(self, panel, center, font, small, on_edit, on_close):
         super().__init__(panel, center, font, small, ROOMS, on_edit, on_close)
         self.list.empty_text = "This map has no rooms yet. New room makes one."
-        self.hosting = lambda: False
+        self.hosting: Any = lambda: False
         self.new_room = None    # (18a) the room just made: the editor opens on its Tiles tab
         self.from_server_button = Button("From your server", small, (0, 0), self.from_server)
         self.new_button.set_text("New room")
@@ -757,7 +769,7 @@ class RoomList(ListScreen):
         self.templates = maplib.templates(placelib.places())
         first = maplib.first_tileset(root)
         rows = [("Empty", "Floor, Walls (solid), Props and Above" + (f", with the tileset {first[1].name or first[0]}"
-                                                                      if first else "; add a tileset on its Tiles tab"),
+                                                                     if first else "; add a tileset on its Tiles tab"),
                  WHITE)]
         for t in self.templates:
             same = maplib.same_world(t.root, root)
@@ -867,7 +879,7 @@ class RoomList(ListScreen):
             ("Open them", lambda: self._edit(entry.id, data, saved=entry.data)),
             ("Open the saved one", saved_one), ("Cancel", None)], back=self.menu)
 
-    def _live_file(self):
+    def _live_file(self) -> Any:
         """(16c.5) The selected room's live things on your server, if there are any."""
         entry = self.entry
         if entry is None or self.place is None:
@@ -894,8 +906,8 @@ class RoomList(ListScreen):
         def copy_in():
             try:
                 copied = placelib.merge_live(self.place, entry.id, layer)
-            except OSError as err:
-                self._refresh(select=entry.id, note=(f"Couldn't copy them: {err}", ERROR))
+            except OSError as why:
+                self._refresh(select=entry.id, note=(f"Couldn't copy them: {why}", ERROR))
                 return
             self._refresh(select=entry.id, note=(f"Copied {copied} thing{'s' if copied != 1 else ''} into the "
                                                  f"world's placed/{entry.id}.json.", OK))
@@ -903,8 +915,8 @@ class RoomList(ListScreen):
             def clear():
                 try:
                     path.unlink()
-                except OSError as err:
-                    self._refresh(select=entry.id, note=(f"Couldn't remove them from the server: {err}", ERROR))
+                except OSError as problem:
+                    self._refresh(select=entry.id, note=(f"Couldn't remove them from the server: {problem}", ERROR))
                     return
                 self._refresh(select=entry.id, note=("Copied into the world and removed from your server.", OK))
             self.ask("Remove them from your server now that the world has them? (Otherwise they show twice "

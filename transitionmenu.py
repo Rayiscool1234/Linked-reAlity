@@ -12,7 +12,7 @@ walking into the world (manifest.json's "transitions"; a battle can still pick i
 the battle editor): its own screen, a < choice > for each.
 """
 import transitionlib
-import transitions as T
+import transitions as trans
 from enemymenu import ERROR, OK, WARN, Kind, ListScreen
 from ui import GREY, Button, Cycle, Label, Menu, TextBlock
 
@@ -46,8 +46,8 @@ class TransitionList(ListScreen):
         self.uses_menu.add(Label("Which transition the world plays when (right-click goes back one)", small,
                                  color=GREY))
         self.uses = {}
-        for moment in T.MOMENTS:
-            self.uses[moment] = Cycle(T.MOMENT_NAMES[moment], font, [T.DEFAULTS[moment]], T.DEFAULTS[moment],
+        for moment in trans.MOMENTS:
+            self.uses[moment] = Cycle(trans.MOMENT_NAMES[moment], font, [trans.DEFAULTS[moment]], trans.DEFAULTS[moment],
                                       on_change=lambda name, m=moment: self._use(m, name))
             self.uses_menu.add(self.uses[moment])
         self.uses_note = TextBlock(small, 900, lines=2, align="center")
@@ -85,7 +85,7 @@ class TransitionList(ListScreen):
                 names[entry.id] = entry.name
                 usable.append(entry.id)
         for moment, cycle in self.uses.items():
-            picked = transitionlib.chosen(place, moment) if place is not None else T.DEFAULTS[moment]
+            picked = transitionlib.chosen(place, moment) if place is not None else trans.DEFAULTS[moment]
             options = usable if picked in usable else usable + [picked]
             shown = dict(names)
             if picked not in names:
@@ -103,7 +103,7 @@ class TransitionList(ListScreen):
             return
         self.uses_menu.layout()
         self.uses_note.set_text(f"{self.place.name} uses {self.uses[moment].names.get(name, name)} for "
-                                f"{T.MOMENT_NAMES[moment].lower()}.", OK)
+                                f"{trans.MOMENT_NAMES[moment].lower()}.", OK)
 
     # --- The game's are read-only ---
 

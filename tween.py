@@ -5,8 +5,8 @@
     lerp_colour((0, 0, 0), (255, 255, 255), 0.5)
 
     tweens = Tweens()
-    tweens.to(menu, "y", 120, time=0.3, ease="back")         menu.y glides to 120
-    tweens.to(bar, "shown", 42, time=0.5, ease="out", then=done, delay=0.1)
+    tweens.to(menu, "y", 120, time=0.3, curve="back")        menu.y glides to 120
+    tweens.to(bar, "shown", 42, time=0.5, curve="out", then=done, delay=0.1)
     every frame: tweens.update(dt)            (then() runs once it arrives)
     tweens.busy(menu)                         is anything still moving it?
     tweens.cancel(menu)                       stop (where it is now); cancel(menu, "y") for one
@@ -101,9 +101,9 @@ class Tweens:
     def __init__(self):
         self.moves = []
 
-    def to(self, target, attr, value, time=0.3, ease="out", then=None, delay=0.0, steps=STEPS):
+    def to(self, target, attr, value, time=0.3, curve="out", then=None, delay=0.0, steps=STEPS):
         self.cancel(target, attr)
-        move = _Move(target, attr, value, time, ease, then, delay, steps)
+        move = _Move(target, attr, value, time, curve, then, delay, steps)
         self.moves.append(move)
         if move.time <= 0 and move.delay <= 0:
             self.update(0.0)

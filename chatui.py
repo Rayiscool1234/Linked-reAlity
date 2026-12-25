@@ -40,6 +40,7 @@ keeps a copy in UserData/chatlogs/.
 import collections
 import re
 import time
+from typing import Any
 
 import pygame
 
@@ -312,7 +313,7 @@ class Chat:
 
     def _show(self, m, earlier=False):
         kind = m.get("kind")
-        sender = m.get("from") if isinstance(m.get("from"), dict) else {}
+        sender: Any = m.get("from") if isinstance(m.get("from"), dict) else {}
         speaker = sender.get("id")
         name = clean_text(sender.get("name") or "?", 20) or "?"
         badge = BADGES.get(sender.get("role"))
@@ -414,7 +415,7 @@ class Chat:
             own = character_voice(self.character) if self.character is not None else None
             if own is not None:
                 known.append(own)
-            found = next((a for a in known if a.fingerprint == fingerprint and a.usable), None)
+            found: Any = next((a for a in known if a.fingerprint == fingerprint and a.usable), None)
             path = found.path if found is not None else (
                 self.store.find(VOICE, fingerprint) if self.store is not None else None)
         if path is not None or not fingerprint:   # (a voice still on its way isn't remembered)
@@ -512,6 +513,8 @@ class ChatInput:
     FACE = 44
     FACE_GAP = 10
     MAX_FACES_SHOWN = 10
+    rect: pygame.Rect
+    strip_area: pygame.Rect
 
     def __init__(self, font_obj, small_font, screen_size, on_send):
         self.font, self.small = font_obj, small_font
@@ -523,7 +526,7 @@ class ChatInput:
         self.top = False
         self.sent = []              # lines sent, for Up and Down
         self.recall = None
-        self.swallow = None         # (letter, until): the letter typed by the key that opened it
+        self.swallow: Any = None         # (letter, until): the letter typed by the key that opened it
         self.draft = ""             # what was being typed when a battle's attack closed the box
         self.frames = 0
         self.faces = None
@@ -705,7 +708,7 @@ class Bubbles:
     each lasting 3 to 8 seconds depending on its length."""
 
     MAX_WIDTH = 300
-    PAD = 8
+    PAD: Any = 8
     ICON = 40
     MAX_LINES = 4
     TAIL = 8
@@ -762,14 +765,16 @@ class Bubbles:
             rect = image.get_rect(midbottom=(x, y - self.TAIL))
             tags = [tag for tag in keep_clear if rect.colliderect(tag)]
             if tags:                 # over someone's name tag: go above it
-                rect.bottom = min(tag.top for tag in tags) - 6
+                highest: int = min(tag.top for tag in tags)
+                rect.bottom = highest - 6
             for other in placed:     # side by side: move over, clear of the one on the left
                 if rect.colliderect(other):
                     rect.left = other.right + 8
             rect.x = min(max(rect.x, 4), width - 4 - rect.width)
             crowded = [other for other in placed if rect.colliderect(other)]
             if crowded:              # no room beside it: go above
-                rect.bottom = min(other.top for other in crowded) - 8
+                highest: int = min(other.top for other in crowded)
+                rect.bottom = highest - 8
             rect.y = min(max(rect.y, 4), height - 4 - rect.height)
             placed.append(rect)
             tip_x = min(max(x, rect.x + 10), rect.right - 10)
@@ -812,8 +817,8 @@ class Bubbles:
             lines[-1] = fit_text(self.small, lines[-1] + " ...", self.MAX_WIDTH)
         line_h = self.small.get_height()
         icon = _fit(icon, self.ICON) if icon is not None else None
-        icon_w = self.ICON + self.PAD if icon is not None else 0
-        text_w = max(self.small.size(line)[0] for line in lines)
+        icon_w: Any = self.ICON + self.PAD if icon is not None else 0
+        text_w: Any = max(self.small.size(line)[0] for line in lines)
         w = 2 * self.PAD + icon_w + text_w
         h = 2 * self.PAD + max(line_h * len(lines), self.ICON if icon is not None else 0)
         image = pygame.Surface((w, h))
