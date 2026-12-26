@@ -664,5 +664,60 @@
                 }
             ]
         }
+    ],
+    "dot_hello": [
+        {
+            "if": "met_dot",
+            "then": [
+                {
+                    "face": "dot",
+                    "voice": "dot",
+                    "text": "* You're back.[pause] My legs are warm.[pause] Shall we?"
+                }
+            ],
+            "else": [
+                {
+                    "do": "set",
+                    "flag": "met_dot"
+                },
+                {
+                    "face": "dot",
+                    "voice": "dot",
+                    "text": "* Hello.[pause] I'm Dot.[pause] Pip built me out of what was left of Pip."
+                },
+                {
+                    "text": "* I got legs last week.[pause] So far I've used them to stand here."
+                },
+                {
+                    "text": "* Can I come with you?[pause] I'd like to see a second place."
+                }
+            ]
+        },
+        {
+            "face": "dot",
+            "voice": "dot",
+            "text": "* (Take Dot along?)",
+            "choices": [
+                {
+                    "text": "Come on, then",
+                    "then": [
+                        {
+                            "face": "dot_happy",
+                            "text": "* I'll walk behind you![pause] That way I can't get it wrong."
+                        },
+                        {
+                            "do": "recruit",
+                            "who": "dot"
+                        }
+                    ]
+                },
+                {
+                    "text": "Not now",
+                    "then": [
+                        "* Okay.[pause] I'll be standing."
+                    ]
+                }
+            ]
+        }
     ]
 }

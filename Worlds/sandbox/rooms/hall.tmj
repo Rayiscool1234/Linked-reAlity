@@ -2122,6 +2122,34 @@
      "id": 6,
      "rotation": 0,
      "visible": true
+    },
+    {
+     "name": "dot",
+     "type": "npc",
+     "x": 502,
+     "y": 84,
+     "width": 16,
+     "height": 10,
+     "properties": [
+      {
+       "name": "sprite",
+       "type": "string",
+       "value": "dot"
+      },
+      {
+       "name": "dialogue",
+       "type": "string",
+       "value": "dot_hello"
+      },
+      {
+       "name": "if",
+       "type": "string",
+       "value": "!companion:dot"
+      }
+     ],
+     "id": 7,
+     "rotation": 0,
+     "visible": true
     }
    ],
    "opacity": 1,
@@ -2132,7 +2160,7 @@
   }
  ],
  "nextlayerid": 6,
- "nextobjectid": 7,
+ "nextobjectid": 8,
  "orientation": "orthogonal",
  "properties": [
   {

@@ -443,6 +443,7 @@ class LiveRooms:
             return None, "Players can place people, signs and decorations."
         for page in (thing.get("talk") or {}).get("pages", []):
             page.pop("effects", None)
+            page.pop("companion", None)   # (20b: nor someone's companion's words)
         sprite = thing.get("sprite")
         if sprite and sprite.startswith("~") and sprite[1:] != player.own.get("look_fp"):
             return None, "Players' things can look like the world's looks, the game's, or your own character."

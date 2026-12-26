@@ -32,7 +32,8 @@ from characters import (MAX_BIO, MAX_CHARACTERS, MAX_NAME, OWN, CharacterImportE
                         save_character, DEFAULT_SPRITE, DEFAULT_VOICE)
 from battle import SPELLS, BattleDef, BattleError, EnemyAttack, EnemyDef, Fight, Member
 import battlescreen   # (19d: COLOUR_NUMBERS, a Settings switch)
-from coop import ASK_TIME as JOIN_ASK_TIME, MAX_PLAYERS, Coop, CoopBattleScreen, joiner, joiner_stats
+from coop import (ASK_TIME as JOIN_ASK_TIME, MAX_PLAYERS, Coop, CoopBattleScreen, companion_member, companion_stats,
+                  companions_from, joiner, joiner_stats)
 from duel import Duel, DuelScreen, side_from
 from patterns import PatternBook
 from ownattacks import OWN as OWN_ATTACK, Limits, pack as pack_own, unpack as unpack_own
@@ -120,6 +121,7 @@ from partseditor import PartsEditor
 from parties import MAX_PARTY   # (20a)
 from partsmenu import PartsScreen, sheet_kind
 from partyplay import PartyPlay   # (20a)
+from companionplay import CompanionPlay   # (20b)
 from vesselmaker import VesselMaker
 from vesselset import SetError
 from vesselsteps import VesselSteps
@@ -379,6 +381,7 @@ players_screen = PlayersScreen(panel, screen_center, font, small_font)   # Pause
 emote_menu = EmoteMenu(panel, screen_center, font, small_font, on_pick=lambda name: play_pose(name),
                        on_form=lambda form: pick_form(form))  # E (17c: and forms)
 party_play = PartyPlay(toast, small_font, lambda: free_for_party())   # (20a) your side of a party
+companion_play = CompanionPlay(toast, small_font, lambda: free_to_comment())   # (20b) companions in rooms
 games_play = GamesPlay(panel, screen_center, font, small_font, WINDOW_SIZE, audio, SimpleNamespace(   # (19f.3)
     session=lambda: game.session if not game.walk_test else None, overworld=lambda: game.overworld,
     soul=lambda: soul_now(), flip=lambda: kind_now()[0] == "monster", won=lambda flag: won_game(flag),
@@ -786,6 +789,7 @@ def begin_world(world_id, character, online=None):
         party_play.attach(game.session, overworld)   # (20a)
         chat.start(game.session, character, world, shared_store(), faces=game.joining_faces)
         world.text_filter = live_text   # (16c.5: what live things say goes through your word filter)
+    companion_play.attach(overworld, game.session, party_play if game.session is not None else None)   # (20b)
     game.overworld = overworld
     game.character = character
     game.last_saved = progress
@@ -803,6 +807,7 @@ def leave_online(reason="The host left the game."):
         game.session = None
     game.soul_here = game.kind_here = None   # (19a, 19f.1)
     char_menu.session = None
+    companion_play.detach()   # (20b)
     party_play.detach()   # (20a)
     chat.stop()
     for client in (game.joining, game.asking, game.pending_join, game.rules_query):
@@ -855,11 +860,15 @@ def start_battle(args, done, joins=None):
                  player=True, lv=state.stat("lv"), kind=kind, elements=elements)
     you.form = overworld.player.form   # (17c: a form's battle poses, if it has them)
     party = [you] + (party_joining(joins) if joins else [])   # (20a)
-    for ally in fight_def.party[:MAX_PLAYERS - len(party)] if joins else fight_def.party:
+    crew = battle_crew(joins or [])   # (20b)
+    along = crew[:max(0, MAX_PLAYERS - len(party))]
+    party += along
+    for ally in fight_def.party[:max(0, MAX_PLAYERS - len(party))] if joins or along else fight_def.party:
         sheet = world.sheet(ally.sprite)[0] if ally.sprite else None
         party.append(Member(ally.name, ally.hp, ally.hp, ally.at, ally.df, ally.spells, sheet, rogue=ally.rogue,
                             sprite=ally.sprite))
     fight = Fight(fight_def, enemies, party, flee=fight_def.flee, items=world.items(), state=state)
+    fight.crew = crew
     fight.old_spells, fight.off = magic_here(rules, book)   # (19f.1)
     you.built, fight.built_rules = built_now(), built_rules_here(rules)   # (19f.2)
     if rules is not None and rules.game_over is not None:
@@ -911,6 +920,20 @@ def party_joining(joins):
     return members
 
 
+def battle_crew(joins):
+    """(20b) The companions who came to a battle that starts here, as Members, in the party's
+    order: yours, and those of the party members who come in at its start."""
+    world = game.overworld.world
+
+    def sheet_for(_pid, sprite):
+        return world.sheet(sprite)[0]
+    crew = [companion_member(m.who, companion_play.you, companion_stats(m), sheet_for) for m in companion_play.along()]
+    for pid, me in joins:
+        crew += companions_from(pid, me, world.companions(), sheet_for)
+    order: Any = [list(slot) for slot in party_play.party.get("slots", ())] if party_play.party is not None else []
+    return sorted([m for m in crew if m is not None], key=lambda m: order.index(m.companion) if m.companion in order else len(order))
+
+
 def pulled_into_battle(message):
     """(20a) Someone in your party starts a battle here: your game goes along at once."""
     sender = message.get("from") if isinstance(message.get("from"), dict) else {}
@@ -926,6 +949,9 @@ def joining_me():
     """Your character as it is now, for someone else's battle."""
     me = joiner_stats(game.overworld.state, game.character.name, game.character.spells, *kind_now(), built_now())
     me["soul"] = soulstates.clean(soul_now())   # (19d: older games ignore it)
+    along = companion_play.along()   # (20b: likewise)
+    if along:
+        me["companions"] = [companion_stats(m) for m in along]
     return me
 
 
@@ -1038,8 +1064,15 @@ def coop_setup():
         other = overworld.others.get(pid)
         return other.form if other is not None else None
 
+    def chooser_for(owner):   # (20b) the party's mode: their own player, or (Authoritative) its leader
+        party = party_play.party
+        if party is None or party.get("mode") == "vote" or owner not in party_ids():
+            return owner
+        leader = party["leader"]
+        return leader if leader == session.you or versions_has(session.version_of(leader), "companions") else owner
+
     return Coop(session.send_coop, session.you, session.rules.choose_time, sheet_for, world.battles().patterns,
-                session.version_of, form_for)
+                session.version_of, form_for, world.companions(), chooser_for)
 
 
 def handle_coop(message):
@@ -1226,6 +1259,11 @@ def offer_player(other):
         why = trade_why_not(other)
         buttons.append((f"Trade ({why})" if why else "Trade", ask_trade, why is None))
     buttons += party_buttons(other)   # (20a)
+
+    def then(what):   # (20b)
+        close_menu()
+        what()
+    buttons += [(label, lambda do=what: then(do), True) for label, what in companion_play.choices_about(other)]
     buttons += [("Challenge", challenge, True),
                 ("Back", close_menu, True)]
     if shop:
@@ -1258,6 +1296,7 @@ def party_buttons(other):
 
 
 char_menu.play, char_menu.invite_why = party_play, lambda pid: party_why_not(pid)
+char_menu.crew_play = companion_play   # (20b)
 
 
 def party_ids():
@@ -2184,6 +2223,7 @@ def show_session_rules():
                    built=session.server_has("built_abilities"),   # (19f.2: nor limits for built ones)
                    people=session.server_has("rp"), players=people_choices(),   # (19f.3)
                    parties=session.server_has("parties"),   # (20a)
+                   companions=session.server_has("companions"),   # (20b)
                    live="Sent. Everyone online gets the new rules once the server has them.")
     else:
         open_rules("view", session.rules, world, f"Rules of {name}", back_to=pause_menu)
@@ -5895,6 +5935,7 @@ def walk_room(layer, party, start):
     game.walk_test = True
     if live is not None:   # (16c.5: online, the real overworld and character wait; the server sees nothing)
         game.walk_back = (game.overworld, game.character)
+    companion_play.attach(overworld)   # (20b)
     game.overworld = overworld
     game.character = SimpleNamespace(id=None, name=member.name, spells=list(member.spells), attacks=[],
                                      kind=member.kind, elements=member.elements, soul=member.soul,   # (19f.1)
@@ -5921,11 +5962,13 @@ def end_walk():
     textbox.close()
     if game.overworld is not None:
         game.overworld.stop_scripts()
+    companion_play.detach()   # (20b)
     game.overworld = None
     game.character = None
     if game.walk_back is not None:   # (16c.5: back to the world you're in on the server)
         game.overworld, game.character = game.walk_back
         game.walk_back = None
+        companion_play.attach(game.overworld, game.session, party_play)   # (20b)
         music = game.overworld.world.music_for(game.overworld.room)
         if music:
             audio.play_music(music)
@@ -6363,6 +6406,9 @@ def handle_party_events():
             party_play.handle(message)
     chat.input.party_on = party_play.party is not None
     party_play.update(dt)
+    if not game.walk_test:   # (20b)
+        for message in session.take_companions():
+            companion_play.handle(message)
 
 
 def offer_party_ask():
@@ -6385,6 +6431,12 @@ def free_for_party():
     """(20a) Nothing else is on screen, so a talk can start here or a question be asked."""
     return not (game.state != "overworld" or any_submenu_open() or rules_screen.visible or shop_setup.visible
                 or trade_screen.visible or game.transition is not None or games_play.contest is not None or game.walk_test)
+
+
+def free_to_comment():
+    """(20b) Nothing is on screen that a companion's comment would get in the way of."""
+    return not (any_submenu_open() or shop_setup.visible or trade_screen.visible or game.transition is not None
+                or chat.typing or game.state != "overworld")
 
 
 def save_real():
@@ -7077,6 +7129,8 @@ def handle_overworld_event(evt):
     if evt.type == pygame.KEYDOWN and evt.key == pygame.K_ESCAPE:
         if any_submenu_open():
             go_back()
+        elif companion_play.acting is not None:
+            companion_play.act_as(None)   # (20b)
         elif game.walk_test:
             end_walk()   # (16c: back to the room editor)
         else:
@@ -7310,6 +7364,7 @@ while running:
             game.overworld.animate_others(dt)   # other players keep walking
         game.overworld.draw(screen)
         party_play.draw(screen)   # (20a: who wants which choice)
+        companion_play.draw(screen)   # (20b: what companions say)
         chat.draw_world(screen, game.overworld)   # speech bubbles and "*" boxes
         games_play.draw(screen)   # (19f.3)
         if shop_setup.visible:   # (16d: /shop's screen, over the world, which goes on)

@@ -109,10 +109,11 @@ EFFECT_NAMES = {"set": "Set a flag", "clear": "Clear a flag", "give": "Give an i
                 # (19e) cutscenes
                 "move": "Walk", "camera": "Camera", "fade": "Fade", "flash": "Flash", "shake": "Shake",
                 "transition": "Transition", "effect": "Sparkles etc.", "wait": "Wait",
-                "party": "Party stands"}   # (20a)
+                "party": "Party stands",   # (20a)
+                "recruit": "Someone joins", "dismiss": "Someone leaves"}   # (20b)
 COLOR_NAMES = {c: c.title() for c in lib.CUTSCENE_COLORS}
 FACING_NAMES = {"down": "Down", "left": "Left", "right": "Right", "up": "Up"}
-_CONDITION = re.compile(r"[^A-Za-z0-9_!-]")
+_CONDITION = re.compile(r"[^A-Za-z0-9_!:-]")   # (: for companion:dot, 20b)
 
 
 def _unsigned(layer):
@@ -174,6 +175,7 @@ class Offer:
         self.enemies = sorted(book.enemies)
         self.battles = sorted(book.battles)
         self.rooms = world.room_ids()
+        self.companions = sorted(((c.id, c.name) for c in world.companions()), key=lambda p: p[1].lower())   # (20b)
         self.scripts = sorted(n for n in world.dialogue().scripts if not n.startswith("placed-"))
         self.shops = sorted(((k, v["name"]) for k, v in world.shops().shops.items()), key=lambda p: p[1].lower())
         root = world.root
@@ -1387,7 +1389,9 @@ class RoomEditor(TilesTab, FormEditor):
 
     def _condition_row(self, path):
         return self._flag_row("Only when", path + ("if",), "A flag: it's only there while the flag is set. Start with ! "
-                              "for while it isn't (!gate_open). Empty: always there.", kind="condition")
+                              "for while it isn't (!gate_open). Empty: always there."
+                              + (" !companion:" + self.offer.companions[0][0] + " is until " + self.offer.companions[0][1]
+                                 + " comes along." if self.offer.companions else ""), kind="condition")   # (20b)
 
     def _look_row(self, path, default, tip):
         def draw(surface, x, y):
@@ -1783,6 +1787,10 @@ class RoomEditor(TilesTab, FormEditor):
             self._choice(surface, pygame.Rect(x + half + 8, y, half, 30), path + ("voice",), voices,
                          "The voice its letters make (voices/).")
         rows.append((ROW, face_voice))
+        if self.offer.companions and self.staff or page.get("companion"):   # (20b)
+            rows.append(self._choice_row("Said by", path + ("companion",), [(None, "The one talked to")] + self.offer.companions,
+                                         "A companion can say it, with their own face and voice. When they aren't there, the "
+                                         "page is passed over (what happens after it still does)."))
         choices = page.get("choices") or []
         targets = [(None, "Ends")] + [(k, f"Page {k + 1}") for k in range(count)]
         for c in range(len(choices)):
@@ -1836,7 +1844,7 @@ class RoomEditor(TilesTab, FormEditor):
         do = effect["do"]
 
         def set_kind(direction):
-            kinds = list(self.TALK_EFFECTS)
+            kinds = [k for k in self.TALK_EFFECTS if self.offer.companions or k not in ("recruit", "dismiss") or k == do]
             new = kinds[(kinds.index(do) + direction) % len(kinds)]
             fresh = {"do": new}
             if new in ("set", "clear"):
@@ -1875,6 +1883,8 @@ class RoomEditor(TilesTab, FormEditor):
                 fresh.update(effect="sparkles", on="player")
             elif new == "wait":
                 fresh["seconds"] = 1.0
+            elif new in ("recruit", "dismiss"):   # (20b)
+                fresh["who"] = effect["who"] if do in ("recruit", "dismiss") else self.offer.companions[0][0]
             elif new == "party":   # (20a) on both sides of where the thing stands
                 thing = self.model["things"][self.selected[1]] if self.selected and self.selected[0] == "placed" else {}
                 x, y = round(thing.get("x", 100)), round(thing.get("y", 100))
@@ -1915,6 +1925,9 @@ class RoomEditor(TilesTab, FormEditor):
                 spawns = [(s, s) for s in self.offer.spawns_of(effect.get("room"), self.model)]
                 self._choice(surface, pygame.Rect(ax + half + 4, y, half, 30), path + ("spawn",), spawns,
                              "Where you come out.")
+            elif do in ("recruit", "dismiss"):   # (20b)
+                self._choice(surface, pygame.Rect(ax, y, width, 30), path + ("who",), self.offer.companions,
+                             "The companion who comes along with the player, or leaves (companions/).")
             elif do in ("move", "camera", "fade", "flash", "shake", "transition", "effect", "wait", "party"):   # (19e, 20a)
                 self._draw_cutscene_effect(surface, ax, y, width, path, effect)
             else:
@@ -1929,7 +1942,8 @@ class RoomEditor(TilesTab, FormEditor):
         names = [t.get("name") or t["id"] for t in self.model["things"]
                  if t["kind"] in ("person", "shop", "enemy", "decoration")]
         names += [o.name for o in self.tiled if o.name and "sprite" in o.properties]
-        return [("player", "You")] + [(n, n) for n in dict.fromkeys(names)]
+        return [("player", "You")] + [(n, n) for n in dict.fromkeys(names)] \
+            + [(cid, name) for cid, name in self.offer.companions if cid not in names]   # (20b)
 
     def _spot_fields(self, surface, ax, y, path, word, which=""):
         """(19e) A spot in the room, x and y, on its own line under an effect. which: "2" for a second one."""

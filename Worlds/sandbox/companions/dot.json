@@ -1,0 +1,36 @@
+{
+    "name": "Dot",
+    "sprite": "dot",
+    "face": "dot",
+    "voice": "dot",
+    "start": {"hp": 16, "at": 8, "df": 9},
+    "per_level": {"hp": 3, "at": 2, "df": 1},
+    "spells": ["heal_prayer"],
+    "talk": [
+        {"text": "* Yes?", "choices": [
+            {"text": "How is it?", "then": [
+                {"if": "stat:hp < 10", "then": [
+                    "* You're leaking.[pause] That's the red stuff,[pause] right?",
+                    "* Pip says to keep that inside."
+                ], "else": [
+                    {"text": "* Walking is great.[pause] You just keep almost falling over.", "face": "dot_happy"}
+                ]}
+            ]},
+            {"text": "Go home, Dot", "then": [
+                "* Okay.[pause] I'll be in the hall.[pause] I'll keep my legs warm.",
+                {"do": "dismiss", "who": "dot"}
+            ]},
+            {"text": "Nothing"}
+        ]}
+    ],
+    "comments": [
+        {"room": "hall", "text": "I counted the tiles in here. There are tiles."},
+        {"room": "hall", "text": "My spot looks smaller from outside it."},
+        {"room": "entrance", "text": "That's a lot of ceiling with no ceiling."},
+        {"room": "entrance", "if": "!pip_scared", "text": "Pip taught me walls. I'm not there yet."},
+        {"room": "closet", "text": "There's a crate in that crate. I can tell."},
+        {"room": "vault", "text": "Why does he get a statue?", "once": true},
+        {"text": "Left foot. Right foot. Left foot."},
+        {"if": "item:battery", "text": "I can smell a battery on somebody."}
+    ]
+}

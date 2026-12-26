@@ -683,6 +683,14 @@ class Member(Buffed):
         self.built_used = False   # ...and used already, when it works once per battle
         self.drawing = None       # Draw: the index of the only enemy that attacks (and only them)
         self.charging = None      # Charge: the index of the enemy they hit after its turn
+        self.companion: Any = None   # (20b) [their player's id, companion's id]; None: not a companion
+        self.chooser: Any = None  # (20b) the player who picks for a companion, in another game (None: this one)
+        self.away = False         # (20b) a companion whose player is in another game
+
+    @property
+    def elsewhere(self):
+        """(20b) Whether another game picks for them."""
+        return self.remote or self.chooser is not None
 
     @property
     def down(self):
@@ -746,6 +754,7 @@ class Fight:
         self.flee_allowed = flee
         self.rng = random.Random(seed)
         self.items = items
+        self.crew = []            # (20b) every companion who came: those there's room for are in the party
         self.state = state
         self.tp = 0
         self.flee_tries = 0
@@ -830,12 +839,13 @@ class Fight:
             elif kind == "mercy":
                 for other in self.foes_left:
                     other.mercy = max(0, min(100, other.mercy + value))
-            elif member.remote:
+            elif member.remote or member.away:
                 theirs.append((kind, value))
-            elif member.player:
+            elif member.player or member.companion is not None:
                 lines += apply_effect(self.state, self.items, kind, value)
-        if theirs and member.pid is not None:
-            self.remote_effects.append((member.pid, theirs))
+        pid = member.pid if member.companion is None else member.companion[0]   # (20b: a companion's are their player's)
+        if theirs and pid is not None:
+            self.remote_effects.append((pid, theirs))
         return lines
 
     @staticmethod
@@ -852,7 +862,7 @@ class Fight:
     def own_abilities(self, member):
         """(19f.1) The ids of a player's SOUL ability and Unleash, or a monster's magic, less what
         the server turned off."""
-        if not member.player:
+        if not member.player and member.companion is None:
             return []
         ids = abilities_of(member.kind, member.soul or "red", member.elements, self.built_of(member) is not None)
         return [a for a in ids if a not in self.off and (a == ba.BUILT_ID or ABILITIES[a].element not in self.off)]
@@ -1090,20 +1100,22 @@ class Fight:
                         + ([defeated] if defeated else [])))
         return out
 
-    def usable_items(self):
-        """[(item id, Item, count)] that can be used in a battle (consumables that heal)."""
+    def usable_items(self, planned=()):
+        """[(item id, Item, count)] that can be used in a battle (consumables that heal). planned:
+        (20b) the items others will use this turn, picked before."""
         if self.items is None or self.state is None:
             return []
         out = []
         for item_id, count in self.state.items.items():
             item: Any = self.items.get(item_id) if item_id in self.items else None
+            count -= list(planned).count(item_id)
             if item is not None and item.type == "consumable" and count > 0:
                 out.append((item_id, item, count))
         return out
 
     def use_item(self, member, item_id, target):
         item = self.items.get(item_id)
-        if not member.remote and not self.state.take(item_id):
+        if not member.elsewhere and not self.state.take(item_id):
             return [f"* There's no {item.name} left."]
         lines = [f"* {member.name} used the {item.name}."]
         # (another player's item: their own game takes it from their bag)

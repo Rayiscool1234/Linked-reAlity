@@ -78,6 +78,7 @@ class ChatService:
         self.history = collections.deque(maxlen=OOC_HISTORY)
         self.recent = collections.deque(maxlen=RECENT)
         self.commands = {}
+        self.speaking: Any = None   # (20b) the companionrelay.Acted a line is said as, while it's read
         self.order = []
         for command in (
                 Command("me", self._me, "/me action", "an action those near you see"),
@@ -106,6 +107,14 @@ class ChatService:
     # --- From players ---
 
     def on_chat(self, player, message):
+        """A line typed into someone's chat box. (20b) "as": the companion they say it as."""
+        self.speaking = self.server.companions.acted(player, message.get("as"))
+        try:
+            return self._on_chat(player, message)
+        finally:
+            self.speaking = None
+
+    def _on_chat(self, player, message):
         now = time.monotonic()
         player.chat_times = [t for t in player.chat_times if now - t < RATE_SECONDS]
         if len(player.chat_times) >= RATE_COUNT:
@@ -169,14 +178,14 @@ class ChatService:
             text = "* " + text
         hearers = self.in_room(player) if kind == "shout" else self.near(player)
         self.send_to(self.line(kind, player, text=text, box=box or None, **self._ic(player, face)), hearers)
-        self._log(f"{player.name}{' shouts' if kind == 'shout' else ''}: {text}")
+        self._log(f"{self._speaker(player)}{' shouts' if kind == 'shout' else ''}: {text}")
 
     def _me(self, player, rest, face):
         if not rest:
             self.reply(player, "Type /me and then what you do, like /me waves.")
             return
         self.send_to(self.line("me", player, text=rest, **self._ic(player, face)), self.near(player))
-        self._log(f"* {player.name} {rest}")
+        self._log(f"* {self._speaker(player)} {rest}")
 
     def _shout(self, player, rest, face):
         if not rest:
@@ -352,6 +361,9 @@ class ChatService:
             role = self.server.mod.role(player)
             if role:
                 line["from"]["role"] = role
+            if self.speaking is not None and kind in ("say", "shout", "me"):   # (20b)
+                line["from"].update(name=self.speaking.name, by=player.name)
+                line["companion"] = [self.speaking.owner.id, self.speaking.who.id]
         line.update({k: v for k, v in fields.items() if v is not None})
         return line
 
@@ -378,6 +390,8 @@ class ChatService:
             if entry["from"] == target or reporter in entry["to"]:
                 line = entry["line"]
                 who = (line.get("from") or {}).get("name", "server")
+                if (line.get("from") or {}).get("by"):   # (20b: as a companion)
+                    who = f"{line['from']['by']} as {who}"
                 to: Any = (line.get("to") or {}).get("name")
                 text = line.get("text", "")
                 out.append(f"{time.strftime('%H:%M:%S', time.localtime(line['time']))} [{line['kind']}] "
@@ -386,9 +400,13 @@ class ChatService:
                     break
         return list(reversed(out))
 
-    @staticmethod
-    def _ic(player, face):
+    def _speaker(self, player):
+        return player.name if self.speaking is None else f"{player.name} as {self.speaking.name}"
+
+    def _ic(self, player, face) -> dict:
         """What an IC line carries about the speaker: their face, portraits and voice."""
+        if self.speaking is not None:   # (20b: a companion's face and voice are the world's)
+            return {"voice": {"name": self.speaking.who.voice, "fp": None}}
         extra = {"voice": {"name": player.voice, "fp": player.voice_fp}}
         if player.portraits:
             extra["portraits"] = player.portraits["fp"]
@@ -416,7 +434,8 @@ class ChatService:
         """Those in the room close enough to hear the speaker talk."""
         room: Any = self.server.rooms.get(player.room) if player.room else None
         reach = SAY_TILES * (room.tile if room is not None else 20)
-        return [p for p in self.in_room(player) if p is player or _distance(player, p) <= reach]
+        speaker = player if self.speaking is None else self.speaking   # (20b)
+        return [p for p in self.in_room(player) if p is player or _distance(speaker, p) <= reach]
 
     def _log(self, text):
         try:

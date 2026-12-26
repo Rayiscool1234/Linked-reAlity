@@ -26,7 +26,7 @@ import people   # (19f.3)
 import ui   # (19d fix 1: ui.ANIMATIONS)
 from areas import NO_BATTLES, been_flag, clean_area, clean_side
 from dialogue import DEFAULT_VOICE, pages_from_text
-from events import Action, Page, ScriptRunner, color_rgb, is_party
+from events import CURVES, Action, Page, ScriptRunner, color_rgb, is_party
 from tween import ease, lerp
 from sprites import FACINGS, load_look, load_look_file
 from transitions import Run
@@ -152,6 +152,7 @@ class RemotePlayer:
         self.shop = False         # (16d) their shop is open ("(shop)"), or they're in someone's
         self.shopping = False
         self.trading = False      # (16e) in a trade ("(trading)")
+        self.crew = []            # (20b) companions behind them: [[id, how far behind], ...]
         self.playing = None       # (19f.3) "dodge", "chairs" or "hide" ("(playing)")
         self.hiding = False       # (19f.3) hiding, in hide and seek: no name tag, no Z
         self.disguise = None      # (19f.3) ...as an object: its look's name
@@ -182,6 +183,13 @@ class RemotePlayer:
             if key in data:
                 setattr(self, key, data[key] is True)
         self.apply_game(data)
+        self.apply_crew(data)
+
+    def apply_crew(self, data):
+        """(20b) Who walks behind them."""
+        if isinstance(data.get("crew"), list):
+            self.crew = [c for c in data["crew"][:4] if isinstance(c, list) and len(c) == 2 and isinstance(c[0], str)
+                         and type(c[1]) is int and 1 <= c[1] <= 8]
 
     def apply_game(self, data):
         """(19f.3) What a game at a sign makes of them."""
@@ -289,7 +297,9 @@ class Overworld:
         self.flash_fx = None      # (19e) (rgb, start, seconds)
         self.shake_fx = None      # (19e) (strength, start, seconds)
         self.last_flash = -10.0
+        self.later = []           # (20b) [[seconds left, what to call], ...]
         self.party: Any = None    # (20a) partyplay.PartyPlay while in a party (online)
+        self.companions: Any = None   # (20b) companionplay.CompanionPlay
         self.unseen = set()       # (20a) party members a cutscene doesn't show: like `hidden`
         self.on_npc_move = None   # (19e) online: on_npc_move(name, path, seconds, run, curve, facing)
         if start is None or not self.resume(start):
@@ -360,6 +370,8 @@ class Overworld:
         self.others = {}          # the server sends who's in the new room
         if self.party is not None:
             self.party.arrived()   # (20a)
+        if self.companions is not None:
+            self.companions.arrived()   # (20b)
         # Arriving on top of a warp or trigger mustn't set it off: leave it first
         self.warp_lock = {id(w) for w in self._touching_warps()}
         self.trigger_lock = {id(t) for t in self._touching_triggers()}
@@ -452,6 +464,8 @@ class Overworld:
         """Keys and clicks while in the world. Returns True if something used it."""
         if self.runner is not None:
             return self.textbox.handle_event(evt) if self.textbox is not None else False
+        if self.companions is not None and self.companions.acting is not None:   # (20b: only walking and words)
+            return False
         if (evt.type == pygame.KEYDOWN and evt.key in TALK_KEYS
                 and self.textbox is not None and not self.busy):
             other = self.facing_player()
@@ -462,6 +476,10 @@ class Overworld:
             target = self.facing_object()
             if target is not None:
                 return self.talk_to(target)
+            if self.companions is not None:   # (20b)
+                walker = self.companions.facing_one()
+                if walker is not None:
+                    return self.companions.talk(walker)
         return False
 
     def run(self, steps):
@@ -474,9 +492,10 @@ class Overworld:
         item = self.world.items().get(item_id)
         return self.state.count(item_id) > 0 and (item.type == "consumable" or bool(item.use))
 
-    def use_item(self, item_id):
+    def use_item(self, item_id, who: Any = None):
         """Use a carried item (see items.py for what each type does). Its script or
-        message plays out in the world. Returns True if something happened."""
+        message plays out in the world. who: (20b) the companion (a CompanionState) it's for;
+        None: you. Returns True if something happened."""
         item = self.world.items().get(item_id)
         if not self.can_use(item_id):
             return False
@@ -486,14 +505,16 @@ class Overworld:
             return False
         if item.type == "consumable":
             self.state.take(item_id)
-            healed = self.state.heal(item.heal) if item.heal else 0
+            state = who if who is not None else self.state
+            healed = state.heal(item.heal) if item.heal else 0
             if steps is None:
                 name = item.name.replace("[", "[[").replace("{", "{{")
-                text = f"* You used the {name}."
+                text = f"* You used the {name}." if who is None else f"* {who.name} used the {name}."
                 if item.heal:
-                    full = self.state.stat("hp") >= self.state.stat("max_hp")
-                    text += ("\n* Your HP was maxed out." if full
-                             else f"\n* You recovered {healed} HP!")
+                    full = state.stat("hp") >= state.stat("max_hp")
+                    whose, one = ("Your", "You") if who is None else (f"{who.name}'s", who.name)
+                    text += (f"\n* {whose} HP was maxed out." if full
+                             else f"\n* {one} recovered {healed} HP!")
                 steps = [Page(text)]
         self.queue.append(steps)
         return True
@@ -621,6 +642,8 @@ class Overworld:
         if self.textbox is None:
             done(None)
             return
+        if self.companions is not None:
+            page = self.companions.said_by(page)   # (20b)
         face = self.world.face(page.face) if page.face else None
         voice_path = self.world.voice(page.voice) if page.voice else None
         voice = (lambda: self.audio.play_sfx(voice_path)) if voice_path else None
@@ -631,12 +654,43 @@ class Overworld:
         self.textbox.say(text, face=face, voice=voice, choices=labels,
                          on_done=done, top=feet_on_screen > TEXTBOX_TOP_BELOW, **more)
 
+    def do_recruit(self, args):
+        """(20b) A script's {"do": "recruit"}: a companion comes along (companionplay.py)."""
+        if self.companions is not None:
+            self.companions.recruit(args)
+        else:
+            self.state.crew.recruit(args["who"], args.get("back"))
+
+    def do_dismiss(self, args):
+        if self.companions is not None:
+            self.companions.dismiss(args)
+        else:
+            self.state.crew.dismiss(args["who"], args.get("back"))
+
+    def companion_here(self, cid):
+        """(20b) Whether a companion can say a page: they're in the room with you."""
+        return self.companions is not None and self.companions.here(cid)
+
+    def standing_as(self, *names) -> Any:
+        """(20b) (x, y, facing) of the character with one of these names in this room, or None."""
+        actor: Any = next((a for a in self.actors.values() if a.obj.name in names and self.present(a.obj)), None)
+        return self._spot_of(actor) + (actor.facing,) if actor is not None else None
+
     def do_party(self, args, done):
         """(20a) A script's {"do": "party"}: from here on it's the whole party's."""
-        if self.party is None:
+        if self.party is not None:
+            self.party.begin(args, done)
+        elif args.get("spots") and self.companions is not None:   # (20b: on your own, they're your companions')
+            self.after(self.companions.take_spots(args["spots"], args.get("facing")), done)
+        else:
+            done()
+
+    def after(self, seconds, done):
+        """(20b) Call done() so many seconds from now (at once for 0)."""
+        if seconds <= 0:
             done()
         else:
-            self.party.begin(args, done)
+            self.later.append([seconds + 0.1, done])
 
     def party_step(self, name, args):
         """(20a) A script is about to do something: the rest of the party sees it too."""
@@ -819,6 +873,9 @@ class Overworld:
         for actor in self.actors.values():
             if actor.obj.name == name and self.present(actor.obj):
                 return actor
+        walker = self.companions.named(name) if self.companions is not None else None   # (20b)
+        if walker is not None:
+            return walker
         if people.key(name) in self.gone:   # (19f.3: not a mistake in the world)
             return None
         self.report(f"There's no one called '{name}' in this room")
@@ -850,6 +907,10 @@ class Overworld:
             self._update_camera()
             return
         step = min(dt, MAX_STEP)
+        if self.companions is not None and self.companions.drive(step, keys):   # (20b: you act as one)
+            self.player.walking = False
+            self._update_camera()
+            return
         if self.party is not None and self.hop is None and not self.held and self.party.walk(dt, keys):
             self._update_camera()   # (20a: behind the leader; doors and triggers are the leader's)
             return
@@ -862,6 +923,11 @@ class Overworld:
         """Animation clocks run even during scripts, so cutscenes can animate."""
         self.clock = getattr(self, "clock", 0.0) + dt   # (19d: the room's effects)
         self._walk_movers(dt)   # (19e)
+        for wait in list(self.later):   # (20b)
+            wait[0] -= dt
+            if wait[0] <= 0:
+                self.later.remove(wait)
+                wait[1]()
         self._tick_screen_fx()
         if self.cam is not None:
             self._update_camera()
@@ -889,6 +955,8 @@ class Overworld:
             if running and not self.others_ran.get(other.id):
                 self.burst("dust", other.draw_x, other.draw_y, "under")
             self.others_ran[other.id] = running
+        if self.companions is not None:
+            self.companions.update(dt)   # (20b: once everyone has moved)
 
     # --- (19d fix 1) One-off effects, and the Z over what you can talk to ---
 
@@ -904,11 +972,15 @@ class Overworld:
         The one in front of you first, else the nearest close one. None while something
         else is going on."""
         if self.playing or self.runner is not None or self.transition is not None or self.textbox is None or self.busy \
-                or self.cutscene_busy():
+                or self.cutscene_busy() or (self.companions is not None and self.companions.acting is not None):
             return None
         facing = self.facing_object()
         if facing is not None and self._hint_shown(facing):
             return facing
+        if facing is None and self.companions is not None:   # (20b)
+            walker = self.companions.facing_one()
+            if walker is not None and walker.by is None and self.companions.script_of(walker):
+                return walker.obj
         left, top, right, bottom = self.player.box()
         best = None
         for obj in self.room.talkables:
@@ -938,6 +1010,8 @@ class Overworld:
         top: Any
         left, top, right, bottom = _object_box(obj, point_size=0)
         actor: Any = self.actors.get(id(obj))
+        if obj.layer == "companion":   # (20b)
+            actor = next(w for w in self.companions.walkers() if w.obj is obj)
         if actor is not None:   # over the top of its picture, not its feet
             top = min(top, bottom - actor.frame().origin[1])
         bob = round(3 * math.sin(getattr(self, "clock", 0.0) * 5)) if ui.ANIMATIONS else 0
@@ -990,6 +1064,12 @@ class Overworld:
             p.x = self._slide(p.x, p.y, dx * distance, 0)
         if dy:
             p.y = self._slide(p.x, p.y, 0, dy * distance)
+
+    def walk_body(self, dt, keys):
+        """(20b) One step of whoever .player is now (companionplay.py lends it a companion)."""
+        hop, held, self.hop, self.held = self.hop, self.held, None, False
+        self._move(dt, keys)
+        self.hop, self.held = hop, held
 
     def _slide(self, x, y, dx, dy):
         """Move along one axis, stopping flush against anything solid. Returns the new x or y."""
@@ -1076,8 +1156,8 @@ class Overworld:
     def _update_camera(self):
         view_w, view_h = self.view.get_size()
         room, p = self.room, self.player
-        target_x = round(p.x)
-        target_y = round(p.y - p.sprite.size[1] / 2)
+        middle: Any = self._cam_target(("player",))
+        target_x, target_y = round(middle[0]), round(middle[1])
         if self.cam is not None:   # (19e) a script's camera: panning, or on a spot or someone
             target_x, target_y = self._cam_point()
         self.camera = (_axis(target_x, view_w, room.width), _axis(target_y, view_h, room.height))
@@ -1094,6 +1174,9 @@ class Overworld:
         if target[0] == "follow":
             x, y = self._spot_of(target[1])
             return x, y - self._height_of(target[1]) / 2
+        acting = self.companions.acting if self.companions is not None else None   # (20b)
+        if acting is not None:
+            return acting.x, acting.y - acting.sheet.size[1] / 2
         return p.x, p.y - p.sprite.size[1] / 2
 
     def _cam_point(self):
@@ -1121,6 +1204,8 @@ class Overworld:
         """"player" (or nothing) for you, else the Actor of that name here, else None (said why)."""
         if name in (None, "player"):
             return "player"
+        if isinstance(name, Actor):   # (20b: one of the companions)
+            return name
         return self._actor(name)
 
     def _spot_of(self, who: Any):
@@ -1128,7 +1213,7 @@ class Overworld:
         if who == "player":
             return self.player.x, self.player.y
         left, _top, right, bottom = _object_box(who.obj, point_size=0)
-        return (left + right) / 2, bottom
+        return (left + right) / 2, float(bottom)
 
     def _height_of(self, who: Any):
         if who == "player":
@@ -1143,6 +1228,11 @@ class Overworld:
                 self.player.facing = facing
             return
         obj = who.obj
+        if obj.layer == "companion":   # (20b: they don't have a place to go home to)
+            obj.x, obj.y = x, y
+            if facing in FACINGS:
+                who.facing = facing
+            return
         if id(obj) not in self.moved:
             fx, fy = self._spot_of(who)
             self.moved[id(obj)] = (obj, fx, fy)
@@ -1195,7 +1285,9 @@ class Overworld:
                 for x, y in path]
         self._start_mover(who, path, args.get("seconds"), args.get("run", False), args.get("curve", "linear"),
                           args.get("facing"), done, local=True)
-        if who != "player" and self.on_npc_move is not None:   # (online: everyone here sees them walk)
+        if who != "player" and who.obj.layer == "companion":   # (20b)
+            self.companions.told_walk(who, path, args)
+        elif who != "player" and self.on_npc_move is not None:   # (online: everyone here sees them walk)
             self.on_npc_move(who.obj.name, path, args.get("seconds"), args.get("run", False),
                              args.get("curve", "linear"), args.get("facing"))
 
@@ -1204,6 +1296,12 @@ class Overworld:
         actor = self._named(name)
         if actor is not None and path:
             self._start_mover(actor, path, seconds, run, curve, facing, None, local=False)
+
+    def walk_actor(self, actor, path, data):
+        """(20b) Online: another player's script walks a companion here."""
+        seconds, curve = data.get("seconds"), data.get("curve")
+        self._start_mover(actor, path, seconds if isinstance(seconds, (int, float)) and not isinstance(seconds, bool) else None,
+                          data.get("run") is True, curve if curve in CURVES else "linear", data.get("facing"), None, local=False)
 
     def _start_mover(self, who, path, seconds, run, curve, facing, done, local):
         self.movers.append(Mover(who, path, seconds, run, curve, facing, done, local))
@@ -1311,6 +1409,8 @@ class Overworld:
             self.do_camera({"back": True, "seconds": 0.4})
         if self.fade_fx is not None and self.fade_fx[2] > 0:
             self.do_fade({"back": True, "seconds": 0.4})
+        if self.companions is not None:
+            self.companions.script_over()   # (20b)
 
     def _tick_screen_fx(self):
         fx = self.fade_fx
@@ -1494,6 +1594,14 @@ class Overworld:
                 order = -10 ** 9 if layer == "under" else 10 ** 9 if layer == "over" else round(bottom)
                 standing.append((order, round(bottom), round((left + right) / 2), actor.frame()))
         tags = []
+        crew = self.companions.walkers() if self.companions is not None else ()   # (20b)
+        acting = self.companions.acting if self.companions is not None else None
+        for walker in crew:
+            if ("companion",) + walker.key not in hidden:
+                frame = walker.frame()
+                standing.append((round(walker.y) - 0.5, round(walker.y), round(walker.x), frame))
+                if walker.by is not None and walker is not acting:
+                    tags.append((walker.who.name, round(walker.x), round(walker.y) - frame.origin[1]))
         for other in self.others.values():
             if ("other", other.id) in hidden:
                 continue
@@ -1569,6 +1677,11 @@ class Overworld:
         x, y = self.player_spot()
         return x, y - self.player.frame().origin[1] * ZOOM / 2
 
+    def companion_spot(self, key):
+        """(20b) Where a companion's feet are on screen: key is (their player's id, companion's id); or None."""
+        walker: Any = self.companions.present.get(key) if self.companions is not None else None
+        return self.actor_spot(walker) if walker is not None else None
+
     def actor_spot(self, actor):
         """A character of the room's feet on screen."""
         left, top, right, bottom = _object_box(actor.obj, point_size=0)
@@ -1591,6 +1704,10 @@ class Overworld:
                 continue
             top = round(other.draw_y) - other.frame().origin[1]
             heads[other.id] = ((round(other.draw_x) - cam_x) * ZOOM, (top - cam_y) * ZOOM - 4 - tag)
+        if self.companions is not None:   # (20b: someone speaks as one)
+            for key, (x, y) in self.companions.heads().items():
+                walker = self.companions.present[key]
+                heads[("companion",) + key] = (x, y - (tag if walker.by is not None and walker is not self.companions.acting else 0))
         return heads
 
     def name_tags(self):
@@ -1624,10 +1741,16 @@ class Overworld:
         self.others = {data.get("id"): RemotePlayer(data, sheet) for data, sheet in entries}
         for other in self.others.values():
             self.dress(other)
+        if self.companions is not None:   # (20b)
+            for data, _sheet in entries:
+                if data.get("acting"):
+                    self.companions.others_acting(data.get("id"), data["acting"])
 
     def add_other(self, data, sheet):
         self.others[data.get("id")] = other = RemotePlayer(data, sheet)
         self.dress(other)
+        if self.companions is not None and data.get("acting"):   # (20b)
+            self.companions.others_acting(other.id, data["acting"])
 
     def dress(self, other):
         """(19f.3) Someone hiding as an object: its look, from the world or the game."""

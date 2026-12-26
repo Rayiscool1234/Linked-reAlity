@@ -16,6 +16,7 @@ Conditions, used by scripts and by an object's "if" property in Tiled:
                            equipment), or weapon / armor ("stat:weapon == sword", "!stat:armor")
   and in script files, also:
     {"not": ...}   {"all": [...]}   {"any": [...]}   {"chance": 0.25}
+    "companion:susie"      (20b) that companion is with you (companions.py)
 A flag that was never set counts as 0 (false).
 
 Text can show values: {coins} is a flag's value, {item:battery} how many you have,
@@ -49,7 +50,7 @@ DEFAULT_START = {"lv": 1, "max_hp": 20, "at": 10, "df": 10, "exp": 0, "money": 0
 
 _ID = re.compile(r"[A-Za-z0-9_-]{1,64}")
 _CONDITION = re.compile(
-    r"\s*(!)?\s*(item:|stat:)?([A-Za-z0-9_-]{1,64})\s*(?:(==|!=|>=|<=|>|<)\s*(\S(?:.*\S)?))?\s*")
+    r"\s*(!)?\s*(item:|stat:|companion:)?([A-Za-z0-9_-]{1,64})\s*(?:(==|!=|>=|<=|>|<)\s*(\S(?:.*\S)?))?\s*")
 _FILL = re.compile(r"\{\{|\{(item:|stat:)?([A-Za-z0-9_-]{1,64})}")
 
 
@@ -70,6 +71,37 @@ class _NoRules:
     @staticmethod
     def name(item):
         return item
+
+
+class _NoCrew:
+    """(20b) The companions of someone in a world without any (or of a companion)."""
+    here = ()
+    members: dict = {}
+    off = False
+
+    def __bool__(self):
+        return False
+
+    @staticmethod
+    def get(_cid) -> Any:
+        return None
+
+    has = recruit = dismiss = bring = to_reserve = get
+
+    @staticmethod
+    def active(_places) -> list:
+        return []
+
+    waiting = gain = active
+
+    def heal(self):
+        pass
+
+    def limit(self, limits):
+        pass
+
+    def read(self, data):
+        pass
 
 
 class ConditionError(Exception):
@@ -93,6 +125,8 @@ class GameState:
             item: Any = start.get(slot)
             if item and self.rules.slot(item) == slot:
                 self.equipped[slot] = item
+        book = getattr(self.rules, "companions", None)
+        self.crew: Any = book.crew(self) if book is not None else _NoCrew()   # (20b: companions.py)
 
     # --- Flags ---
 
@@ -251,6 +285,7 @@ class GameState:
             _off, cap = limits.flag_limit(flag)
             if cap is not None and isinstance(value, (int, float)) and not isinstance(value, bool):
                 self.flags[flag] = min(value, cap)
+        self.crew.limit(limits)   # (20b)
 
     # --- Conditions and text ---
 
@@ -282,7 +317,8 @@ class GameState:
 
     def to_dict(self):
         return {"flags": dict(self.flags), "items": dict(self.items), "once": sorted(self.once),
-                "stats": dict(self.stats), "equipped": dict(self.equipped)}
+                "stats": dict(self.stats), "equipped": dict(self.equipped),
+                **({"companions": self.crew.to_list()} if self.crew else {})}   # (20b)
 
     @classmethod
     def from_dict(cls, data, rules=None):
@@ -315,6 +351,7 @@ class GameState:
                                       and state.rules.slot(item) == slot)
                 if ok:
                     state.equipped[slot] = item
+        state.crew.read(data.get("companions"))   # (20b)
         return state
 
 
@@ -369,6 +406,8 @@ def _compile_text(text):
             current = state.count(name)
         elif prefix == "stat:":
             current = state.stat(name)
+        elif prefix == "companion:":   # (20b)
+            current = state.crew.has(name) is True
         else:
             current = state.get(name)
         if op is None:

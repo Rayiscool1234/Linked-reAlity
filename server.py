@@ -89,6 +89,7 @@ from assets import LOOK, PORTRAITS, VOICE, Checker, list_looks, list_voices, wor
 from characters import MAX_BIO, MAX_NAME, clean_text
 from gamestate import GameState
 from games import Games   # (19f.3)
+from companionrelay import CompanionRelay   # (20b)
 from parties import Parties   # (20a)
 from liveplace import LiveRooms
 from playershops import PlayerShops
@@ -180,6 +181,7 @@ class Player:
         self.chat_times = []       # times of recent chat lines (chat.py)
         self.afk = None            # away (/afk): the reason ("" for none), or None
         self.last_msg_from = None  # who sent them a private message last (for /reply)
+        self.crew = []             # (20b) companions behind them: [[id, how far behind], ...]
         self.battle = False        # in a battle (others see it on their name tag)
         self.editing = None        # (16c.5) the room they're editing live (name tag: "(editing)")
         self.shop = None           # (16d) their open shop's setup (name tag: "(shop)"), playershops.py
@@ -200,7 +202,8 @@ class Player:
                 "facing": self.facing, "walking": self.walking, "running": self.running,
                 "action": self.action, "form": self.form, "battle": self.battle, "editing": self.editing is not None,
                 "shop": self.shop is not None, "shopping": self.shopping is not None,
-                "trading": self.trading is not None, **self.server.games.show(self)}
+                "trading": self.trading is not None, **self.server.games.show(self),
+                **self.server.companions.shown(self)}   # (20b)
 
     def motion(self):
         return {"id": self.id, "x": self.x, "y": self.y, "facing": self.facing,
@@ -287,6 +290,7 @@ class Server:
         self.shops = PlayerShops(self)   # (16d) players' own shops (/shop)
         self.trades = Trades(self)       # (16e) trades between two players (/trade)
         self.games = Games(self, self.data_dir)   # (19f.3) games at signs
+        self.companions = CompanionRelay(self)   # (20b)
         self.parties = Parties(self)   # (20a) players who stay together (/party)
 
     # --- Starting and stopping ---
@@ -573,6 +577,7 @@ class Server:
             self.games.leaving(player)              # (19f.3: nor are they in a game any more)
             self.parties.leaving(player)            # (20a: out of their party)
             self._leave_room(player)
+            self.companions.leaving(player)   # (20b)
             self.log(f"[server] {player.name} left" + (f" ({reason})" if reason else ""))
             self._send_roster()
             self.chat.left(player)
@@ -671,6 +676,7 @@ class Server:
         self.log(f"[server] the rules changed ({len(rules.rules)} written rules)")
         self._send_roster()   # (19f.3: who steps aside)
         self.parties.rules_changed()   # (20a)
+        self.companions.rules_changed()   # (20b)
         for player in [p for p in self.players.values() if p.status == "joined"]:
             status, reasons, wear = self._judge(player.own)
             if status == "blocked":
@@ -1177,6 +1183,8 @@ class Server:
         battle = message.get("battle") is True
         if battle != player.battle:
             player.battle = battle
+            if battle:
+                self.companions.battle(player)   # (20b)
             self.send_status(player)
 
     def send_status(self, player):
@@ -1215,6 +1223,11 @@ class Server:
         """(19f.3) Games at a sign: the dodge contest, musical chairs, hide and seek (games.py)."""
         if player.agreed and player.room is not None:
             self.games.on_message(player, message)
+
+    def _on_companion(self, player, message):
+        """(20b) Companions: who has whom, and acting as them (companionrelay.py)."""
+        if player.agreed:
+            self.companions.on_message(player, message)
 
     def _on_party(self, player, message):
         """(20a) Parties: invites, following, and the talks they share (parties.py)."""
@@ -1264,6 +1277,7 @@ class Server:
     def _leave_room(self, player):
         if player.room is None:
             return
+        self.companions.left_room(player)   # (20b: nobody acts as theirs any more, nor they as anyone's)
         for other in self._in_room(player.room):
             if other is not player:
                 other.conn.send({"t": "vanish", "id": player.id})

@@ -88,6 +88,10 @@ class OnlineSession:
         self.shop_events = []  # (16d) player shops: for the game (playershop.py; the server's is playershops.py)
         self.game_events = []    # (19f.3) games at signs: for gamesplay.py (the server's is games.py)
         self.party_events = []   # (20a) parties: for the game (partyplay.py; the server's is parties.py)
+        self.companion_events = []   # (20b) for companionplay.py (the server's is companionrelay.py)
+        self.lent = set()        # (20b) companions others let you act as: (their player's id, companion's id)
+        self.given = set()       # (20b) ...and yours that others may act as: (that player's id, companion's id)
+        self.speaking_as = None  # (20b) [their player's id, companion's id] while you act as one
         self.trade_events = []   # (16e) trades: for the game (tradescreen.py; the server's is trades.py)
         world = overworld.world
         world.live = self.live
@@ -211,6 +215,8 @@ class OnlineSession:
             self.trade_events.append(message)
         elif kind == "party":   # (20a)
             self.party_events.append(message)
+        elif kind == "companion":   # (20b)
+            self._on_companion(message)
         elif kind == "game":   # (19f.3) games at signs (gamesplay.py)
             self.game_events.append(message)
         elif kind == "moves":
@@ -290,6 +296,21 @@ class OnlineSession:
                     self.retry_at = time.monotonic() + RETRY_SAVE
             else:
                 self.report(error[:200])
+
+    def _on_companion(self, message):
+        """(20b) Who walks behind whom, who lent you theirs; the rest is companionplay.py's."""
+        action, who = message.get("do"), message.get("id")
+        if action == "crew":
+            other = self.overworld.others.get(who)
+            if other is not None:
+                other.apply_crew(message)
+        elif action == "lent":
+            by_you = message.get("owner") == self.you
+            which, pid = (self.given, message.get("to")) if by_you else (self.lent, message.get("owner"))
+            if type(pid) is int:
+                (which.add if message.get("on") is True else which.discard)((pid, str(who)))
+        else:
+            self.companion_events = (self.companion_events + [message])[-200:]
 
     def _content(self, message):
         """Another player's look, voice or portraits came: kept, and shown."""
@@ -431,6 +452,14 @@ class OnlineSession:
         events, self.party_events = self.party_events, []
         return events
 
+    def send_companion(self, action, **fields):
+        """(20b) Tell the server something about companions (companionrelay.py lists the actions)."""
+        self.client.send(dict(fields, t="companion", do=action))
+
+    def take_companions(self):
+        events, self.companion_events = self.companion_events, []
+        return events
+
     @property
     def key(self):
         """(16d) This server, for remembering things about it: its name and world."""
@@ -447,7 +476,10 @@ class OnlineSession:
 
     def send_chat(self, text, ooc=False, face=None):
         """A line typed into the chat box, as typed (the server works out what it is)."""
-        self.client.send({"t": "chat", "text": text, "ooc": bool(ooc), "face": face})
+        message = {"t": "chat", "text": text, "ooc": bool(ooc), "face": face}
+        if self.speaking_as is not None:   # (20b)
+            message["as"] = self.speaking_as
+        self.client.send(message)
 
     def send_status(self, battle):
         """Tell the server (and so the room) you're in a battle, or out of it."""

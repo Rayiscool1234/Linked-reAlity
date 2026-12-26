@@ -61,6 +61,7 @@ class StatRules:
 
     def __init__(self, items=None):
         self.items = items
+        self.companions: Any = None      # (20b) the world's companions.CompanionBook, set by worlds.py
         self.start = dict(DEFAULT_START)
         self.levels = list(DEFAULT_LEVELS)
         self.growth = dict(DEFAULT_GROWTH)

@@ -207,11 +207,17 @@ class PartyPlay:
         if isinstance(party, dict) and isinstance(party.get("members"), list):
             members = [{"id": m["id"], "name": str(m.get("name") or "?")[:20], "following": m.get("following") is True,
                         "place": m["place"] if type(m.get("place")) is int else 0,
-                        **{k: m[k] if type(m.get(k)) is int else 0 for k in ("lv", "hp", "max_hp")}}
+                        **{k: m[k] if type(m.get(k)) is int else 0 for k in ("lv", "hp", "max_hp")},
+                        "crew": [{"id": c["id"], "reserve": c.get("reserve") is True,   # (20b) their companions
+                                  **{k: c[k] if type(c.get(k)) is int else 0 for k in ("lv", "hp", "max_hp")}}
+                                 for c in (m["crew"][:12] if isinstance(m.get("crew"), list) else ())
+                                 if isinstance(c, dict) and isinstance(c.get("id"), str)]}
                        for m in party["members"][:8] if isinstance(m, dict) and type(m.get("id")) is int]
             if any(m["id"] == self.session.you for m in members):
                 checked = {"leader": party.get("leader"), "mode": "vote" if party.get("mode") == "vote" else "leader",
-                           "members": members}
+                           "members": members,   # (20b: "slots": the companions who come along)
+                           "slots": [s for s in (party["slots"][:8] if isinstance(party.get("slots"), list) else ())
+                                     if isinstance(s, list) and len(s) == 2 and type(s[0]) is int and isinstance(s[1], str)]}
         was = self.following, self.party["leader"] if self.party is not None else None
         self.party = checked
         if checked is None:
@@ -403,6 +409,8 @@ class PartyPlay:
         self._share("spots", spots=[list(s) for s in spots], facing=args.get("facing"), ids=self.sharing or [])
         walks = [math.dist((self.ow.others[pid].x, self.ow.others[pid].y), spot) / WALK_SPEED
                  for pid, spot in zip(self.sharing or [], spots) if pid in self.ow.others]
+        if self.ow.companions is not None:   # (20b: what's left over is the companions')
+            walks.append(self.ow.companions.take_spots([tuple(s) for s in spots[len(self.sharing or []):]], args.get("facing")))
         if walks:
             self.timers.append([min(4.0, max(walks) + 0.3), done])
         else:
@@ -636,7 +644,12 @@ class PartyPlay:
         self.ow.unseen = set()
         ids, spots = data.get("ids"), data.get("spots")
         you = self.session.you
-        if not isinstance(ids, list) or you not in ids or not isinstance(spots, list) or ids.index(you) >= len(spots):
+        if not isinstance(ids, list) or not isinstance(spots, list):
+            return
+        if self.ow.companions is not None:   # (20b)
+            left = [tuple(s) for s in spots[len(ids):8] if isinstance(s, list) and len(s) == 2 and all(_is_number(v) for v in s)]
+            self.ow.companions.take_spots(left, data.get("facing") if data.get("facing") in FACINGS else None)
+        if you not in ids or ids.index(you) >= len(spots):
             return
         spot = spots[ids.index(you)]
         if isinstance(spot, list) and len(spot) == 2 and all(_is_number(v) for v in spot):

@@ -21,8 +21,8 @@ Tiled map is never written to.
 A thing is {"id": "t3", "kind": ..., "name": "Pip", "x": 120, "y": 96, "if": "met_pip", ...}.
 (x, y) is where its feet stand (people, signs, chests, enemies, decorations, spawns), or a
 rectangle's top-left corner with "w" and "h" (doors, triggers, walls). "if" is a condition
-(gamestate.py): while it's false the thing isn't there. "name" is how scripts and the
-editor's list call it.
+(gamestate.py): while it's false the thing isn't there ("!companion:dot": it's there until Dot
+comes along, 20b). "name" is how scripts and the editor's list call it.
 
     person      "sprite" (a look), "facing", "solid" (default true) and TALK
     sign        TALK; "sprite" is optional (a sign drawn in the map needs none)
@@ -82,7 +82,10 @@ TALK is "talk": {"pages": [...]} or "script": "<one of the world's scripts>":
     {"do": "shake", "strength": 6}   {"do": "transition", "name": "circle"}
     {"do": "effect", "effect": "sparkles", "on": "pip"}   {"do": "wait", "seconds": 1}
     (20a) {"do": "party", "x": 80, "y": 120, "x2": 160, "y2": 120}   where the rest of a party
-    stands (the second and third of them). Up to 12 a page
+    stands (the second and third of them)
+    (20b) {"do": "recruit", "who": "dot"}  {"do": "dismiss", "who": "dot"}   a companion joins or
+    leaves (companions/dot.json). Up to 12 a page
+(20b) "companion": "dot" in a page: Dot says it, if she's there; without her it's passed over.
 (20a) "party": true beside "pages" makes the talk the whole party's (events.py's "party" step).
 
 In the game, placed things become map objects like the ones made in Tiled (worlds.py) and
@@ -120,7 +123,8 @@ TALKERS = ("person", "sign", "trigger")
 FACINGS = ("down", "left", "right", "up")
 LAYERS = ("under", "over")
 EFFECTS = ("set", "clear", "give", "take", "money", "heal", "battle", "warp",
-           "move", "camera", "fade", "flash", "shake", "transition", "effect", "wait", "party")   # (19e: cutscenes; 20a: party)
+           "move", "camera", "fade", "flash", "shake", "transition", "effect", "wait", "party",   # (19e: cutscenes; 20a: party)
+           "recruit", "dismiss")   # (20b: companions)
 CUTSCENE_COLORS = ("black", "white", "red", "orange", "yellow", "green", "cyan", "blue", "purple", "pink")
 CUTSCENE_EFFECTS = ("sparkles", "dust", "smoke")
 MAX_WAIT = 10
@@ -145,7 +149,7 @@ SIGN_BOX = (16, 16)
 POINT_BOX = (14, 8)
 MAX_NAME_ID = 64
 _ID = re.compile(r"[A-Za-z0-9_-]{1,64}")
-FLAG_TEXT = re.compile(r"!?[A-Za-z0-9_-]{1,64}")
+FLAG_TEXT = re.compile(r"!?(companion:)?[A-Za-z0-9_-]{1,64}")   # (companion: 20b)
 _SHARED_LOOK = re.compile(r"~[0-9a-f]{64}")   # (16c.5) a look shared by fingerprint, not in the world
 _PLAYER_ID = re.compile(r"[0-9a-f]{24}")
 _PLACED_KEY = re.compile(r"p:[A-Za-z0-9_-]{1,64}")   # (16c.5) the live layer's changes to a world's placed thing
@@ -373,6 +377,8 @@ def check_talk(raw, where, problems):
             cleaned["face"] = page["face"]
         if isinstance(page.get("voice"), str) and (page["voice"] == "" or _ID.fullmatch(page["voice"])):
             cleaned["voice"] = page["voice"]
+        if isinstance(page.get("companion"), str) and _ID.fullmatch(page["companion"]):   # (20b)
+            cleaned["companion"] = page["companion"]
         choices = []
         for choice in (page.get("choices") or [])[:MAX_CHOICES] if isinstance(page.get("choices"), list) else []:
             if isinstance(choice, dict) and isinstance(choice.get("text"), str):
@@ -457,6 +463,10 @@ def _check_effect(raw):
     elif do == "effect":
         out["effect"] = raw.get("effect") if raw.get("effect") in CUTSCENE_EFFECTS else "sparkles"
         out["on"] = _who(raw.get("on"))
+    elif do in ("recruit", "dismiss"):   # (20b)
+        if not (isinstance(raw.get("who"), str) and _ID.fullmatch(raw["who"])):
+            return None
+        out["who"] = raw["who"]
     elif do == "party":   # (20a) spots for the others of a party
         spots = {k: to_number(raw.get(k)) for k in ("x", "y", "x2", "y2")}
         if any(v is None for v in spots.values()):
@@ -962,6 +972,8 @@ def effect_steps(effect):
         return [{"do": "effect", "effect": effect["effect"], "on": effect.get("on", "player")}]
     if do == "wait":
         return [{"do": "wait", "seconds": effect["seconds"]}]
+    if do in ("recruit", "dismiss"):   # (20b)
+        return [{"do": do, "who": effect["who"]}]
     if do == "party":   # (20a)
         return [{"do": "party", "spots": [[effect["x"], effect["y"]], [effect["x2"], effect["y2"]]]}]
     return []
@@ -978,6 +990,8 @@ def talk_scripts(base, talk):
             shown["face"] = page["face"]
         if "voice" in page:
             shown["voice"] = page["voice"]
+        if page.get("companion"):   # (20b)
+            shown["companion"] = page["companion"]
         if page.get("choices"):
             shown["choices"] = []
             for choice in page["choices"]:

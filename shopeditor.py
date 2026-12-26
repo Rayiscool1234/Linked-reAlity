@@ -192,7 +192,7 @@ class ShopEditor(FormEditor):
             items=[(i, n) for i, n, _k, _w in offer["items"]], sprites=offer["sprites"],
             backgrounds=offer["backgrounds"], music=offer["music"],
             voices=[n for n, _w in wf.audio_names(root / "voices", VOICES_DIR, wf.SOUND_SUFFIXES)],
-            faces=root_faces, battles=[], enemies=[], rooms=[], scripts=[],
+            faces=root_faces, battles=[], enemies=[], rooms=[], scripts=[], companions=[],
             spawns_of=lambda room, model: [])
 
     def back(self):

@@ -21,9 +21,11 @@ From games ({"t": "party", "do": ...}):
     leave / kick {id} / lead {id} / mode {mode}    the last three: the leader only
     follow {on}              behind the leader, or walking by yourself
     vitals {lv, hp, max_hp}  yours, for the party screen
+    slot {owner, id, on}     (20b, the leader) this companion comes along, or waits in reserve
 To games:
     state {party}            the party as it is now ({leader, mode, members: [{id, name,
-                             following, lv, hp, max_hp}]}), or null: in none
+                             following, lv, hp, max_hp, crew}]}), or null: in none; (20b)
+                             "slots": [[player, companion], ...] come along, in the places left
     asked {invite, from: {id, name}, party} / dropped {invite}
     sent {name} / declined {name, why} / refused {why} / note {text}
     come {room, x, y, facing}   the leader you follow went to another room: go there too
@@ -63,6 +65,8 @@ class Party:
         self.coming = set()         # those following who haven't come through the leader's last door yet
         self.mode = "leader"
         self.talk: Any = None       # a shared talk going on: (who runs it, [the others in it])
+        self.picks = []             # (20b) companions the leader wants along, newest first: [(owner, id)]
+        self.benched = set()        # (20b) ...and those they put in reserve
 
     def line(self):
         """Those who follow, in their order behind the leader."""
@@ -239,6 +243,46 @@ class Parties:
             party.following.add(player)
             self._changed(party)
 
+    def _on_slot(self, player, message):
+        """(20b) The leader says which companions take the places left."""
+        party = self._led(player)
+        owner = next((p for p in party.members if p.id == message.get("owner")), None) if party else None
+        cid = message.get("id")
+        if owner is None or not self.server.companions.has(owner, cid):
+            return
+        key = (owner, cid)
+        party.picks = [k for k in party.picks if k != key]
+        party.benched.discard(key)
+        if message.get("on") is True:
+            party.picks.insert(0, key)
+        else:
+            party.benched.add(key)
+        self._changed(party)
+
+    def slots(self, party):
+        """(20b) [(player, companion's id)] who come along: the leader's picks first, then the
+        leader's own, then the others', while there's room. The same one twice only if the
+        world (or the server's rules) shows both."""
+        crews, book, rules = self.server.companions.crews, self.server.companions.book, self.server.rules
+        if not rules.companions:
+            return []
+        order = [k for k in party.picks if k[0] in party.members]
+        for player in [party.leader] + [p for p in party.members if p is not party.leader]:
+            order += [(player, c["id"]) for c in crews.get(player, ()) if not c["reserve"] and (player, c["id"]) not in order]
+        out = []
+        for player, cid in order:
+            twice = rules.companion_twice if rules.companion_twice is not None else book.get(cid).twice
+            if (player, cid) in party.benched or not self.server.companions.has(player, cid) \
+                    or (not twice and cid in [c for _p, c in out]):
+                continue
+            out.append((player, cid))
+        return out[:max(0, MAX_PARTY - len(party.members))]
+
+    def crew_changed(self, player):
+        """(20b) A player's companions changed: the party screen, and who comes along."""
+        if player in self.of:
+            self._changed(self.of[player])
+
     def _on_vitals(self, player, message):
         values = tuple(message.get(k) for k in ("lv", "hp", "max_hp"))
         if all(type(v) is int and -999_999 <= v <= 999_999 for v in values) and self.vitals.get(player) != values:
@@ -306,8 +350,10 @@ class Parties:
         for p in party.members:
             lv, hp, max_hp = self.vitals.get(p, (1, 0, 0))
             members.append({"id": p.id, "name": p.name, "following": p in party.following,
-                            "place": line.index(p) + 1 if p in line else 0, "lv": lv, "hp": hp, "max_hp": max_hp})
-        state = {"leader": party.leader.id, "mode": party.mode, "members": members}
+                            "place": line.index(p) + 1 if p in line else 0, "lv": lv, "hp": hp, "max_hp": max_hp,
+                            "crew": self.server.companions.crews.get(p, [])})   # (20b)
+        state = {"leader": party.leader.id, "mode": party.mode, "members": members,
+                 "slots": [[p.id, cid] for p, cid in self.slots(party)]}   # (20b)
         for member in party.members:
             self._send(member, "state", party=state)
 
@@ -401,6 +447,8 @@ class Parties:
     def rules_changed(self):
         """Parties were turned off: they end."""
         if self.server.rules.parties:
+            for party in set(self.of.values()):
+                self._changed(party)   # (20b: companions may have been turned off, or on)
             return
         for party in set(self.of.values()):
             for member in party.members:

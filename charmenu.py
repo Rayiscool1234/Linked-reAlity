@@ -11,6 +11,10 @@ the world's stats.json adds); ITEMS lists what you carry, with USE / EQUIP and D
 PARTY (20a, on a server) is the party screen: its members with LV, HP, room and FOLLOWING or
 DETACHED, then everyone else online, and what can be done with whoever the heart is on.
 
+Companions (20b): on SELF, left and right switch whose menu it is (yours, or a companion's:
+their stats, what they wear, and whom ITEMS uses and equips things for). PARTY lists them too,
+offline as well: those who come along under the players, then those in reserve.
+
 Keys, as in Undertale: arrows or WASD move the heart, Z / Enter picks, X / Shift goes
 back, C closes. The mouse works too: pointing moves the heart, clicking picks,
 right-click goes back.
@@ -76,6 +80,8 @@ class CharacterMenu:
         self.session: Any = None    # online.OnlineSession when on a server: PARTY lists who's on
         self.play: Any = None       # (20a) partyplay.PartyPlay, and invite_why(id): why someone can't be
         self.invite_why: Any = lambda _pid: None   # invited, or None (main.py sets both)
+        self.crew_play: Any = None  # (20b) companionplay.CompanionPlay (main.py sets it)
+        self.who: Any = None        # (20b) the companion whose menu this is, or None: yours
         self.visible = False
 
         self.card_rect = pygame.Rect(LEFT_X, TOP, LEFT_W, CARD_H)
@@ -107,6 +113,7 @@ class CharacterMenu:
         self.drop_armed = self.status = None
         self.pick = self.party_armed = None
         self.party_action = self.party_scroll = 0
+        self.who = None
         self.refresh()
         self.visible = True
 
@@ -144,7 +151,7 @@ class CharacterMenu:
         elif evt.type == pygame.MOUSEWHEEL and self.focus in ("items", "actions", "tabs") \
                 and TABS[self.tab] == "ITEMS" and self.item_ids:
             self._move_item(-evt.y)
-        elif evt.type == pygame.MOUSEWHEEL and TABS[self.tab] == "PARTY" and self.has_parties:
+        elif evt.type == pygame.MOUSEWHEEL and TABS[self.tab] == "PARTY" and self.has_screen:
             self._move_pick(-evt.y)
 
     # --- The party (20a) ---
@@ -154,23 +161,71 @@ class CharacterMenu:
         return self.session is not None and self.play is not None and self.session.server_has("parties") \
             and self.session.rules.parties
 
-    def party_rows(self):
-        """The ids PARTY lists: the party's members, then everyone else online ("you" first without a party)."""
-        party = self.play.party
-        members = [m["id"] for m in party["members"]] if party is not None else [self.session.you]
-        return members, [p["id"] for p in self.session.roster if p.get("id") not in members]
+    @property
+    def has_screen(self):
+        """(20b) Whether PARTY is the party screen: on a server with parties, or with companions."""
+        return self.has_parties or bool(self._crew_rows())
 
-    def picked(self):
+    @property
+    def you(self) -> Any:
+        return self.session.you if self.session is not None else 0
+
+    @property
+    def party(self) -> Any:
+        return self.play.party if self.play is not None and self.session is not None else None
+
+    def _crew_rows(self):
+        """(20b) companionplay's rows(), by key: (their player's id, companion's id)."""
+        play = self.crew_play
+        return {row["key"]: row for row in play.rows()} if play is not None and play.ow is self.overworld and play.ow is not None else {}
+
+    def party_rows(self):
+        """What PARTY lists: the ids of the party's members ("you" without a party), and then everyone
+        else online. (20b) A companion is a pair: those who come along are after the members, those
+        in reserve before the others."""
+        party, crew = self.party, self._crew_rows()
+        players = [m["id"] for m in party["members"]] if party is not None else [self.you]
+        roster = self.session.roster if self.has_parties else []
+        return players + [k for k, row in crew.items() if row["along"]], \
+            [k for k, row in crew.items() if not row["along"]] + [p["id"] for p in roster if p.get("id") not in players]
+
+    def picked(self) -> Any:
         """The id the heart is on (the first if it's gone)."""
         members, others = self.party_rows()
         if self.pick not in members + others:
-            self.pick, self.party_action, self.party_armed = self.session.you, 0, None
+            self.pick, self.party_action, self.party_armed = self.you, 0, None
         return self.pick
+
+    def _companion_actions(self, key):
+        """(20b) Bringing a companion along or not, and being them."""
+        play, row = self.crew_play, self._crew_rows()[key]
+        out: list = []
+        if play.may_bring():
+            out.append(("TO RESERVE" if row["along"] else "BRING ALONG", True, lambda: play.bring(key[0], key[1], not row["along"])))
+        if play.acts(key):
+            out.append(("STOP ACTING", True, lambda: play.act_as(None)))
+        elif play.could_act(key):
+            out.append(("ACT AS", True, lambda: self._act_as(key)))
+        return out
+
+    def _act_as(self, key):
+        self.crew_play.act_as(key)
+        if self.on_close:
+            self.on_close()
+
+    def _companion_note(self, key):
+        play, row = self.crew_play, self._crew_rows()[key]
+        whose = f"{row['whose']}'s companion. " if row["whose"] else ""
+        if not play.may_bring():
+            return whose + ("Comes along." if row["along"] else "In reserve.") + " The leader picks who comes along."
+        return whose + ("Walks along, and is in every battle." if row["along"] else "Waits in reserve. BRING ALONG takes a place that's left.")
 
     def party_actions(self):
         """[(label, enabled, what it does)] for who the heart is on: two at most."""
         play, pid = self.play, self.picked()
-        party, you = play.party, self.session.you
+        if isinstance(pid, tuple):   # (20b)
+            return self._companion_actions(pid)
+        party, you = self.party, self.you
         if party is None and pid == you:
             return []
         members = self.party_rows()[0]
@@ -201,13 +256,17 @@ class CharacterMenu:
     def party_note(self):
         """A line about who the heart is on."""
         play, pid = self.play, self.picked()
-        party: Any = play.party
-        you = self.session.you
+        if isinstance(pid, tuple):   # (20b)
+            return self._companion_note(pid)
+        party: Any = self.party
+        you = self.you
         if self.party_armed is not None and self.party_armed[0] == pid:
             return {"leave": "Pick LEAVE again to leave the party.", "lead": "Pick it again to hand over the lead.",
                     "kick": "Pick REMOVE again to do it."}[self.party_armed[1]]
         if party is None and pid == you:
-            others = self.party_rows()[1]
+            others = [p for p in self.party_rows()[1] if not isinstance(p, tuple)]
+            if not self.has_parties:   # (20b: only here for the companions)
+                return "Up to two companions come along."
             return "Not in a party. Pick someone online to invite them." if others else "Nobody else is online yet."
         if pid not in self.party_rows()[0]:
             why = self.invite_why(pid)
@@ -246,8 +305,26 @@ class CharacterMenu:
     # --- Items ---
 
     @property
-    def state(self):
-        return self.overworld.state
+    def state(self) -> Any:
+        """Whose menu it is: yours, or (20b) the companion's picked on SELF."""
+        companion = self.overworld.state.crew.get(self.who) if self.who is not None else None
+        return companion if companion is not None else self.overworld.state
+
+    @property
+    def companion(self) -> Any:
+        """(20b) The CompanionState this is the menu of, or None."""
+        state = self.state
+        return state if state is not self.overworld.state else None
+
+    def _switch(self, step):
+        """(20b) Left and right on SELF: the next one's menu."""
+        crew = self.overworld.state.crew
+        people = [None] + ([m.id for m in crew.here] if not crew.off else [])
+        if len(people) > 1:
+            at = people.index(self.who) if self.who in people else 0
+            self.who = people[(at + step) % len(people)]
+            self.status = self.drop_armed = None
+            play_sound("hover")
 
     def refresh(self):
         """Re-read the bag (after using, equipping or dropping something)."""
@@ -284,12 +361,14 @@ class CharacterMenu:
         play_sound("click")
         if label == "USE":
             self.drop_armed = None
-            if self.overworld.use_item(item.id) and self.on_close:
+            if self.overworld.use_item(item.id, self.companion) and self.on_close:
                 self.on_close()   # its script or message plays out in the world
         elif label == "EQUIP":
             self.drop_armed = None
             if self.state.equip(item.id):
-                self.status = (f"Equipped the {item.name}.", STATUS_COLOR)
+                self.status = (f"Equipped the {item.name}." if self.companion is None else
+                               f"{self.companion.name} equipped the {item.name}.", STATUS_COLOR)
+                self.overworld.save_wanted = True
                 self.focus = "items"
                 self.refresh()
         elif self.drop_armed != item.id:
@@ -341,6 +420,8 @@ class CharacterMenu:
         if self.focus == "tabs":
             if key in UP_KEYS or key in DOWN_KEYS:
                 self._set_tab((self.tab + (-1 if key in UP_KEYS else 1)) % len(TABS))
+            elif TABS[self.tab] == "SELF" and (key in LEFT_KEYS or key in RIGHT_KEYS):   # (20b)
+                self._switch(-1 if key in LEFT_KEYS else 1)
             elif confirm or key in RIGHT_KEYS:
                 self._enter_tab()
         elif self.focus == "items":
@@ -402,7 +483,7 @@ class CharacterMenu:
         if name == "ITEMS" and self.item_ids:
             self.focus = "items"
             play_sound("click")
-        elif name == "PARTY" and self.has_parties:   # (20a)
+        elif name == "PARTY" and self.has_screen:   # (20a)
             self.focus = "party"
             self.picked()
             play_sound("click")
@@ -418,6 +499,10 @@ class CharacterMenu:
             if self._tab_rect(i).collidepoint(pos):
                 return "tab", i
         name = TABS[self.tab]
+        if name == "SELF" and self.overworld.state.crew.here:   # (20b)
+            for i in range(2):
+                if self._switch_rect(i).collidepoint(pos):
+                    return "switch", i
         if name == "ITEMS":
             for row in range(min(ITEM_ROWS, len(self.item_ids) - self.scroll)):
                 if self._item_rect(row).collidepoint(pos):
@@ -426,7 +511,7 @@ class CharacterMenu:
                 for i in range(2):
                     if self._action_rect(i).collidepoint(pos):
                         return "action", i
-        elif name == "PARTY" and self.has_parties:   # (20a)
+        elif name == "PARTY" and self.has_screen:   # (20a)
             for pid, rect in self._party_rects():
                 if rect.collidepoint(pos):
                     return "party", pid
@@ -476,6 +561,8 @@ class CharacterMenu:
             self.focus = "tabs"
             self._set_tab(index)
             play_sound("click")
+        elif kind == "switch":   # (20b)
+            self._switch(1 if index else -1)
         elif kind == "item":
             if index != self.item_index:
                 self.item_index = index
@@ -505,6 +592,10 @@ class CharacterMenu:
         x = self.tabs_rect.x + self.edge
         y = self.tabs_rect.y + self.edge + 24 + i * TAB_GAP
         return pygame.Rect(x, y - 8, self.tabs_rect.width - 2 * self.edge, TAB_GAP - 8)
+
+    def _switch_rect(self, i):
+        """(20b) SELF's two arrows, at its top right."""
+        return pygame.Rect(self.right_rect.right - self.edge - 28 - 76 + i * 42, self.right_rect.y + self.edge + 16, 34, 34)
 
     def _content_x(self):
         return self.right_rect.x + self.edge + 28
@@ -559,12 +650,16 @@ class CharacterMenu:
         surface.blit(image, pos)
         return image.get_width()
 
+    @property
+    def shown_name(self):
+        return self.companion.name if self.companion is not None else self.name
+
     def _draw_card(self, surface):
         state, rules = self.state, self.overworld.world.stat_rules()
         x = self.card_rect.x + self.edge + 22
         y = self.card_rect.y + self.edge + 12
         inner = self.card_rect.width - 2 * self.edge - 44
-        self._text(surface, self.name, (x, y), max_width=inner)
+        self._text(surface, self.shown_name, (x, y), max_width=inner)
         y += 50
         hidden = state.limits.hidden if state.limits is not None else (lambda _key: False)
         rows = (("LV", str(state.stat("lv")), "lv"),
@@ -607,7 +702,15 @@ class CharacterMenu:
         x, y = self._content_x(), self.right_rect.y + self.edge + 16
         col2 = x + 340
         width = self.right_rect.right - self.edge - 28 - x
-        self._text(surface, f'"{self.name}"', (x, y), max_width=width)
+        crew, companion = self.overworld.state.crew, self.companion
+        self._text(surface, f'"{self.shown_name}"', (x, y), max_width=width - 330 if crew.here else width)
+        if crew.here and not crew.off:   # (20b) whose it is, and the arrows to switch
+            for i in range(2):
+                rect = self._switch_rect(i)
+                _draw_side_arrow(surface, rect, bool(i), YELLOW if rect.collidepoint(pygame.mouse.get_pos()) else WHITE)
+            if companion is not None:
+                word = "In reserve" if (self.you, companion.id) in self.party_rows()[1] else "Companion"
+                self._text(surface, word, (self._switch_rect(0).x - 16 - self.small.size(word)[0], y + 6), GREY, small=True)
         y += 56
         if not hidden("lv"):
             self._text(surface, f"LV {state.stat('lv')}", (x, y))
@@ -636,7 +739,7 @@ class CharacterMenu:
             y += LINE
         y += 16
         cells = [] if hidden("money") else [(rules.money_name, str(state.stat("money")))]
-        for line in rules.extra:
+        for line in rules.extra if companion is None else ():
             if state.check(line.condition) and not hidden(line.label):
                 cells.append((line.label, plain_text(state.fill(line.text))))
         for i, (label, value) in enumerate(cells):
@@ -697,13 +800,16 @@ class CharacterMenu:
             self._text(surface, label, (rect.x + 36, ty), WHITE if enabled else DISABLED)
             if self.focus == "actions" and i == self.action:
                 _draw_heart(surface, rect.x, ty + (self.font.get_height() - 20) // 2)
+        if self.companion is not None:   # (20b)
+            word = fit_text(self.small, f"For {self.companion.name}", right - self._action_rect(1).right - 10)
+            self._text(surface, word, (right - self.small.size(word)[0], self._action_rect(0).y + 10), YELLOW, small=True)
 
     def _draw_party(self, surface):
         x, y = self._content_x(), self.right_rect.y + self.edge + 16
         width = self.right_rect.right - self.edge - 28 - x
         self._text(surface, "PARTY", (x, y))
         y += 56
-        if self.session is not None and self.has_parties:
+        if self.has_screen:
             self._draw_party_screen(surface, x, width)
             return
         if self.session is not None:
@@ -717,13 +823,15 @@ class CharacterMenu:
 
     def _draw_party_screen(self, surface, x, width):
         """(20a) The party's members, everyone else online, and what can be done."""
-        play, session, party = self.play, self.session, self.play.party
-        you, pick = session.you, self.picked()
-        rooms = {p.get("id"): str(p.get("room") or "").replace("_", " ").title() for p in session.roster}
-        names = {p.get("id"): str(p.get("name", "?")) for p in session.roster}
+        play, party = self.play, self.party
+        session: Any = self.session
+        you, pick, crew = self.you, self.picked(), self._crew_rows()
+        roster = session.roster if session is not None else []
+        rooms = {p.get("id"): str(p.get("room") or "").replace("_", " ").title() for p in roster}
+        names = {p.get("id"): str(p.get("name", "?")) for p in roster}
         right = x + width
         heading = {"vote": "Democratic", "leader": "Authoritative"}[play.mode] if party is not None else \
-            " - ".join([str(session.server_info.get("name", ""))] + session.status_lines()[:1])
+            " - ".join([str(session.server_info.get("name", ""))] + session.status_lines()[:1]) if session is not None else "Playing offline"
         shown = fit_text(self.small, heading, width - 180)
         self._text(surface, shown, (right - self.small.size(shown)[0], self.right_rect.y + self.edge + 24), GREY, small=True)
         members, others = self.party_rows()
@@ -732,12 +840,17 @@ class CharacterMenu:
             color = YELLOW if heart and pid == pick else WHITE
             if heart and pid == pick and self.focus == "party":
                 _draw_heart(surface, rect.x, rect.y + 10 if pid in members else rect.y + 5)
-            if pid in members:
+            if pid in crew:   # (20b)
+                self._draw_companion(surface, crew[pid], rect, color, big=pid in members)
+            elif pid in members:
                 self._draw_member(surface, pid, rect, color, party, names, rooms)
             else:
                 self._text(surface, names.get(pid, "?"), (rect.x + 36, rect.y), color, small=True, max_width=300)
                 self._text(surface, rooms.get(pid) or "Somewhere", (rect.x + 360, rect.y), GREY, small=True, max_width=width - 360)
-        self._text(surface, f"Others online: {len(others)}" if others else "Nobody else is online.", (x, self.online_y), GREY, small=True)
+        reserve = len([k for k in others if k in crew])   # (20b)
+        online = f"Others online: {len(others) - reserve}" if len(others) > reserve else "Nobody else is online."
+        words = ([f"In reserve: {reserve}"] if reserve else []) + ([online] if self.has_parties else [])
+        self._text(surface, "    ".join(words), (x, self.online_y), GREY, small=True)
         if len(others) > ONLINE_ROWS:
             top = self.online_y + 32
             if self.party_scroll > 0:
@@ -747,7 +860,7 @@ class CharacterMenu:
         y = self._party_action_rect(0).y
         surface.fill(DISABLED, (x, y - 44, width, 2))
         self._text(surface, self.party_note(), (x, y - 34), YELLOW if self.party_armed else GREY, small=True, max_width=width)
-        if party is None and pick != you and session.version_of(pick) is None:
+        if party is None and pick != you and pick not in crew and not self._known(pick):
             return
         for i, (label, enabled, _do) in enumerate(self.party_actions()):
             rect = self._party_action_rect(i)
@@ -756,23 +869,23 @@ class CharacterMenu:
             if self.focus == "partyact" and i == self.party_action:
                 _draw_heart(surface, rect.x, ty + (self.font.get_height() - 20) // 2)
 
-    def _draw_member(self, surface, pid, rect, color, party: Any, names, rooms):
-        you = self.session.you
-        member: Any = next((m for m in party["members"] if m["id"] == pid), None) if party is not None else None
-        leads = party is not None and party["leader"] == pid
-        role = "  LEADS" if leads else ""
-        used = self._text(surface, names.get(pid) or (member["name"] if member else self.name), (rect.x + 36, rect.y), color,
-                          max_width=300)
-        if pid == you or role:
-            self._text(surface, ("(you)" if pid == you else "") + role, (rect.x + 36 + used + 12, rect.y + 6), GREY, small=True)
-        x, y = rect.x + 36, rect.y + 34
-        if member is None:
-            self._text(surface, rooms.get(pid) or "", (x, y), GREY, small=True, max_width=rect.width - 40)
+    def _known(self, pid):
+        """Whether the server says which version another player has."""
+        return self.session is not None and self.session.version_of(pid) is not None
+
+    def _draw_companion(self, surface, row, rect, color, big):
+        """(20b) A companion's row: like a player's when they come along, a line when they're in reserve."""
+        whose = f"{row['whose']}'s companion" if row["whose"] else "Companion"
+        if not big:
+            self._text(surface, row["name"], (rect.x + 36, rect.y), color, small=True, max_width=300)
+            self._text(surface, f"{whose}, LV {row['lv']}", (rect.x + 360, rect.y), GREY, small=True, max_width=rect.width - 360)
             return
-        if not leads:
-            word = "FOLLOWING" if member["following"] else "DETACHED"
-            self._text(surface, word, (rect.right - self.small.size(word)[0], rect.y + 6),
-                       YELLOW if member["following"] else GREY, small=True)
+        used = self._text(surface, row["name"], (rect.x + 36, rect.y), color, max_width=300)
+        self._text(surface, whose, (rect.x + 36 + used + 12, rect.y + 6), GREY, small=True, max_width=rect.width - used - 60)
+        self._draw_vitals(surface, row, rect.x + 36, rect.y + 34)
+
+    def _draw_vitals(self, surface, member, x, y):
+        """LV, HP and its bar; returns how wide."""
         hidden = self.state.limits.hidden if self.state.limits is not None else (lambda _key: False)
         parts = [] if hidden("lv") else [f"LV {member['lv']}"]
         if member["max_hp"] > 0 and not hidden("hp"):
@@ -783,6 +896,30 @@ class CharacterMenu:
             surface.fill(HP_BACK, bar)
             surface.fill(HP_FILL, (bar.x, bar.y, round(bar.width * max(0, min(1, member["hp"] / member["max_hp"]))), bar.height))
             used += 104
+        return used
+
+    def _draw_member(self, surface, pid, rect, color, party: Any, names, rooms):
+        you = self.you
+        member: Any = next((m for m in party["members"] if m["id"] == pid), None) if party is not None else None
+        leads = party is not None and party["leader"] == pid
+        role = "  LEADS" if leads else ""
+        used = self._text(surface, names.get(pid) or (member["name"] if member else self.name), (rect.x + 36, rect.y), color,
+                          max_width=300)
+        if pid == you or role:
+            self._text(surface, ("(you)" if pid == you else "") + role, (rect.x + 36 + used + 12, rect.y + 6), GREY, small=True)
+        x, y = rect.x + 36, rect.y + 34
+        if member is None and self.session is None:   # (20b: offline, with companions)
+            state = self.overworld.state
+            self._draw_vitals(surface, {k: state.stat(k) for k in ("lv", "hp", "max_hp")}, x, y)
+            return
+        if member is None:
+            self._text(surface, rooms.get(pid) or "", (x, y), GREY, small=True, max_width=rect.width - 40)
+            return
+        if not leads:
+            word = "FOLLOWING" if member["following"] else "DETACHED"
+            self._text(surface, word, (rect.right - self.small.size(word)[0], rect.y + 6),
+                       YELLOW if member["following"] else GREY, small=True)
+        used = self._draw_vitals(surface, member, x, y)
         self._text(surface, rooms.get(pid) or "", (max(x + used + 20, rect.x + 360), y), GREY, small=True,
                    max_width=rect.right - max(x + used + 20, rect.x + 360))
 
@@ -847,6 +984,13 @@ def _draw_heart(surface, x, y, size=4):
         for col, cell in enumerate(pattern):
             if cell == "X":
                 surface.fill(HEART_RED, (x + col * size, y + row * size, size, size))
+
+
+def _draw_side_arrow(surface, rect, right, color, size=4):
+    """(20b) A triangle pointing left or right, in the middle of rect."""
+    for col in range(4):
+        height = (3 - col if right else col) * 2 + 1
+        surface.fill(color, (rect.centerx - 8 + col * size, rect.centery - height * size // 2, size, height * size))
 
 
 def _draw_arrow(surface, x, y, up, size=3):

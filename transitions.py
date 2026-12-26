@@ -464,6 +464,10 @@ def make_stage(view, room, actor=None, room_zoom=3, size=(1280, 720)):
             start = room.other_spot(member.pid)
             if start is not None:
                 hidden.add(("other", member.pid))
+        elif member.companion is not None:   # (20b)
+            start = room.companion_spot(tuple(member.companion))
+            if start is not None:
+                hidden.add(("companion", *member.companion))
         stage.party.append(Piece(frame.image, frame.origin, view.member_spot(member), 3, start, room_zoom))
     if actor is not None:
         hidden.add(id(actor.obj))

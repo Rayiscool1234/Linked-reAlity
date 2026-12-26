@@ -123,6 +123,8 @@ PARTY_RED = (255, 80, 80)
 
 
 class BattleScreen:
+    plans: dict
+    member: int
     wave_began: float
     world: Any
     on_end: Any
@@ -195,6 +197,7 @@ class BattleScreen:
         """spells: the spell ids a server allows (None: any). alert(on) / lock(on): tell chat
         an attack is coming / has started. background: a Surface, or None for the grid."""
         self.fight = fight
+        self.plans, self.member = {}, -1
         self.wave_began = 0.0
         self.world = world
         self.on_end = on_end
@@ -279,7 +282,7 @@ class BattleScreen:
         party = self.fight.party
         self.member += 1
         while self.member < len(party) and (party[self.member].down or party[self.member].rogue
-                                            or party[self.member].remote):
+                                            or party[self.member].elsewhere):
             self.member += 1
         if self.member >= len(party):
             self._resolve()
@@ -291,7 +294,7 @@ class BattleScreen:
     def _previous_member(self):
         party = self.fight.party
         index = self.member - 1
-        while index >= 0 and (party[index].down or party[index].rogue or party[index].remote):
+        while index >= 0 and (party[index].down or party[index].rogue or party[index].elsewhere):
             index -= 1
         if index < 0:
             return
@@ -316,7 +319,11 @@ class BattleScreen:
             if member.player:
                 commands.append(("ACT", True))
             commands.append(("MAGIC", bool(old)))
-        return commands + [("ITEM", bool(fight.usable_items())), ("SPARE", True), ("DEFEND", True)]
+        return commands + [("ITEM", bool(self._items())), ("SPARE", True), ("DEFEND", True)]
+
+    def _items(self):
+        """What can be used now: the bag, less what's been picked this turn for others (20b)."""
+        return self.fight.usable_items([plan[1] for index, plan in self.plans.items() if plan[0] == "item" and index != self.member])
 
     def _spell_ids(self, member):
         """What the MAGIC list has: "action" first for a monster (their way to the enemy's
@@ -624,9 +631,13 @@ class BattleScreen:
                 self.set_pose(member, "victory")
         if outcome == "lost":
             lines = lose(state) if state is not None else ["* You lose..."]
+            for _member, companion in self._own_crew():   # (20b)
+                companion.change("hp", set_to=max(1, companion.stats["max_hp"] // 4))
         else:
             if state is not None and player is not None:
                 state.change("hp", set_to=max(1, player.hp))
+            for member, companion in self._own_crew():   # (20b)
+                companion.change("hp", set_to=max(1, member.hp))
             if outcome == "fled":
                 lines = ["* You got away safely."]
             else:
@@ -640,6 +651,7 @@ class BattleScreen:
                     if self.rewards and any(got):   # (19d fix 1) they count up above the box
                         self.tally = (self.time, got[0], got[1], getattr(state.rules, "money_name", "G"))
                     if self.rewards:
+                        lines += state.crew.gain(exp)   # (20b)
                         lines += give_drops(state, fight.items, fight.drops())
                 else:
                     lines.append("* You won!")
@@ -649,6 +661,15 @@ class BattleScreen:
     def _you(self) -> Any:
         """Your own character in the party (the others' are remote in co-op)."""
         return next((m for m in self.fight.party if m.player and not m.remote), None)
+
+    def _own_crew(self):
+        """(20b) [(their Member here, their CompanionState)]: your companions who were in it."""
+        you = self._you()
+        crew: Any = getattr(self.fight.state, "crew", None)
+        if you is None or not crew:
+            return []
+        pairs = [(m, crew.get(m.companion[1])) for m in self.fight.crew if m.companion[0] == (you.pid or 0)]
+        return [(m, companion) for m, companion in pairs if companion is not None]
 
     def _finish(self, choice):
         """Over: the party's boxes slide away first (19d; not after a Game Over)."""
@@ -912,7 +933,7 @@ class BattleScreen:
         if mode in ("ally", "item_target"):
             return [(m.name, f"HP {max(0, m.hp)}/{m.max_hp}", True) for m in fight.party]
         if mode == "item":
-            return [(item.name, f"x{count}", True) for _id, item, count in fight.usable_items()]
+            return [(item.name, f"x{count}", True) for _id, item, count in self._items()]
         if mode == "mercy":
             names = [("Spare", "", True)]
             if fight.flee_allowed:
@@ -1044,7 +1065,7 @@ class BattleScreen:
         if self.mode == "spell_enemy":
             return self._plan(("spell", self.picked_spell, foes[index]))
         if self.mode == "item":
-            self.picked_item = fight.usable_items()[index][0]
+            self.picked_item = self._items()[index][0]
             if len(fight.party) == 1:
                 return self._plan(("item", self.picked_item, member))
             self.mode, self.cursor = "item_target", 0

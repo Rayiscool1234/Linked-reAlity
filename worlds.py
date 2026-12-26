@@ -47,11 +47,13 @@ How a room is built in Tiled (custom properties are set in Tiled's Properties pa
                         World or Dark World form
     Map property        string "no_battles": battles that can't start here ("enemies, friendly,
                         story"; see areas.py)
-    Any object          string "if": a condition (see gamestate.py), e.g. "!gate_open".
+    Any object          string "if": a condition (see gamestate.py), e.g. "!gate_open", or
+                        "!companion:dot" (20b) for who stands there until Dot comes along.
                         While it's false the object isn't there: not drawn, not solid,
                         can't be talked to, and a warp or trigger in it does nothing.
 Scripts (dialogue/ or scripts/), items (items.json), stats (stats.json) and sounds
-(sounds/) are explained in events.py, items.py, stats.py and World.sound().
+(sounds/) are explained in events.py, items.py, stats.py and World.sound(); (20b) companions
+(companions/) in companions.py.
 
 Things placed with the room editor (16c) are kept in placed/<room>.json and laid over the
 map when the room loads (placelib.py): they become objects like the ones above. Worlds
@@ -73,7 +75,8 @@ import pygame
 import areas
 from areas import show_mode
 from assets import Checker, parse_rule
-from battle import BattleBook
+from battle import SPELLS, BattleBook
+from companions import CompanionBook   # (20b)
 from dialogue import DEFAULT_VOICE, DialogueBook
 from events import Action, Page, ScriptReader, walk
 from gamestate import ConditionError, GameState, compile_condition
@@ -312,6 +315,7 @@ class World:
         self._dialogue = None
         self._items = None
         self._stats = None
+        self._companions: Any = None   # (20b)
         self._checker = None
         self._rule_problems = []
         self._battles = None
@@ -415,6 +419,7 @@ class World:
 
         book, items = self.dialogue(), self.items()
         problems += book.problems + items.problems + self.stat_rules().problems + self.battles().problems
+        problems += self.companions().problems + self._check_companions()   # (20b)
         checker = self.checker()
         problems += [f"manifest.json: {p}" for p in self._rule_problems] + checker.problems()
         for name, steps in book.scripts.items():
@@ -480,6 +485,8 @@ class World:
                 elif name == "music" and args["name"] and not self._music_exists(args["name"]):
                     problems.append(f"{where}: music '{args['name']}' not found "
                                     f"(music/{args['name']}.ogg)")
+                elif name in ("recruit", "dismiss") and args["who"] not in self.companions():   # (20b)
+                    problems.append(f"{where}: {name}s '{args['who']}', but there's no companions/{args['who']}.json")
                 elif name in ("goto", "run") and book.get(args["script"]) is None:
                     problems.append(f"{where}: {name} '{args['script']}', which doesn't exist")
                 elif name == "battle":
@@ -493,6 +500,25 @@ class World:
                 elif name == "shop" and not args.get("server") and self.shops().get(args["shop"]) is None:
                     problems.append(f"{where}: shop '{args['shop']}' doesn't exist (shops/{args['shop']}.json)")
         return list(dict.fromkeys(problems))  # the same problem once, not once a page
+
+    def _check_companions(self):
+        """(20b) Problems with what companions point at: looks, faces, voices, weapons, scripts, rooms."""
+        problems, items, rooms = [], self.items(), set(self.room_ids())
+        for who in self.companions():
+            where = f"companions/{who.id}.json"
+            if self.sheet(who.sprite)[0] is None:
+                problems.append(f"{where}: sprite '{who.sprite}' not found (sprites/{who.sprite}.png)")
+            problems += self._check_page(where, "", who.face, who.voice)
+            for slot in ("weapon", "armor"):
+                item = who.start.get(slot)
+                if item and (item not in items or items.get(item).type != slot):
+                    problems.append(f"{where}: starts with '{item}', which isn't a{'n' if slot == 'armor' else ''} {slot} in items.json")
+            if isinstance(who.talk, str) and self.dialogue().get(who.talk) is None:
+                problems.append(f"{where}: script '{who.talk}' doesn't exist")
+            problems += [f"{where}: spell '{s}' isn't one of the game's" for s in who.spells if s not in SPELLS]
+            problems += [f"{where}: comments on room '{r}', which doesn't exist"
+                         for r in sorted({r for c in who.comments for r in c.rooms} - rooms)]
+        return problems
 
     def _check_enemies(self):
         """Problems with what enemies point at (16a): items they drop or ACTs give, their
@@ -587,6 +613,14 @@ class World:
         """The world's scripts (dialogue/*.json and scripts/*.json), loaded once."""
         if self._dialogue is None:
             self._dialogue = DialogueBook(self.root)
+            for who in self.companions():   # (20b) what they say when they're talked to
+                if isinstance(who.talk, list):
+                    steps = ScriptReader(self._dialogue.problems).steps(who.talk, f"companions/{who.id}.json: \"talk\"")[0]
+                    for step in walk(steps):
+                        if isinstance(step, Page) and step.companion is None and step.face is None:
+                            step.companion = who.id
+                            step.voice = "" if step.voice == DEFAULT_VOICE else step.voice
+                    self._dialogue.scripts[who.script] = steps
         return self._dialogue
 
     def items(self):
@@ -610,7 +644,14 @@ class World:
         """How stats work here (stats.json), loaded once."""
         if self._stats is None:
             self._stats = StatRules.load(self.root, self.items())
+            self._stats.companions = self.companions()   # (20b: a player's state makes theirs from it)
         return self._stats
+
+    def companions(self) -> Any:
+        """(20b) The world's companions (companions/*.json), loaded once (companions.py)."""
+        if self._companions is None:
+            self._companions = CompanionBook(self.root)
+        return self._companions
 
     def battles(self):
         """The world's enemies and battles (enemies/, battles/, and the manifest's "battles"

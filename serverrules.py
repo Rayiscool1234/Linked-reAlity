@@ -70,6 +70,11 @@ the file can also be written by hand:
     "travel": true,                  (19f.3) false: travel doors don't open here
     "games": true,                   (19f.3) false: games at signs (games.py) can't be started here
     "parties": true,                 (20a) false: players can't make parties here (parties.py)
+    "companions": {"on": true,       (20b) false: no companions here (companions.py)
+                   "back": null,     what they come back with after leaving: "kept", "as_left",
+                                     "caught_up", or null: the world decides
+                   "twice": null},   two in a party with the same one: true (both show her),
+                                     false (one does), or null: the world decides
     "people": {"susie": {"mode": "hide"}},   (19f.3) the world's characters players act as:
                                      "hide", or "aside" (gone while "player" is online);
                                      see people.py
@@ -92,6 +97,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 import builtabilities   # (19f.2)
+from companions import BACK as COMPANION_BACK   # (20b)
 import people   # (19f.3)
 from abilities import ELEMENTS, SOUL_ABILITIES
 from assets import parse_rule
@@ -175,6 +181,9 @@ class ServerRules:
     travel: bool = True                             # (19f.3) travel doors work here
     games: bool = True                              # (19f.3) games can be started at their signs
     parties: bool = True                            # (20a) players can make parties
+    companions: bool = True                         # (20b) they come along here
+    companion_back: Any = None                      # ...what they come back with (companions.BACK; None: the world's)
+    companion_twice: Any = None                     # ...the same one twice in a party (None: the world's)
     people: dict = field(default_factory=dict)      # (19f.3) characters who hide or step aside (people.py)
     soul_lock: bool = False                         # (19a) players keep the SOUL colour they joined with
     kind_lock: bool = False                         # (19f.1) players stay human or monster as they joined
@@ -197,6 +206,8 @@ class ServerRules:
                 **({"travel": False} if not self.travel else {}),
                 **({"games": False} if not self.games else {}),
                 **({"parties": False} if not self.parties else {}),
+                **({"companions": {"on": self.companions, "back": self.companion_back, "twice": self.companion_twice}}
+                   if (self.companions, self.companion_back, self.companion_twice) != (True, None, None) else {}),
                 **({"people": {k: dict(v) for k, v in self.people.items()}} if self.people else {}),
                 **({"soul_lock": True} if self.soul_lock else {}),
                 **({"kind_lock": True} if self.kind_lock else {}),
@@ -258,6 +269,7 @@ class ServerRules:
         data.pop("travel", None)           # (19f.3: travel doors; likewise)
         data.pop("games", None)            # (19f.3: games at signs; likewise)
         data.pop("parties", None)          # (20a: parties; likewise)
+        data.pop("companions", None)       # (20b)
         data.pop("people", None)           # (19f.3: who steps aside; likewise)
         data.pop("share_world", None)      # (17a: sharing the world; likewise)
         text = json.dumps(data, sort_keys=True, separators=(",", ":"))
@@ -280,7 +292,8 @@ class ServerRules:
 
     def limits(self, world, report=None):
         """A Limits for GameState (gamestate.py), or None when nothing is limited."""
-        if self.items_mode == "any" and all(v.default for v in self.stats.values()):
+        if self.items_mode == "any" and all(v.default for v in self.stats.values()) \
+                and self.companions and self.companion_back is None:   # (20b)
             return None
         return Limits(self, world, report)
 
@@ -315,6 +328,7 @@ class Limits:
         self.rules = rules
         self.items = world.items()
         self.report = report or (lambda _message: None)
+        self.companions, self.companion_back = rules.companions, rules.companion_back   # (20b)
         self.flag_limits = {}
         for label, flags in line_flags(world).items():
             limit = rules.stat(label)
@@ -512,6 +526,19 @@ def parse_rules(raw, world=None):
         result.parties = parties
     else:
         problems.append('"parties" must be true or false')
+    companions = raw.get("companions", {})   # (20b)
+    if isinstance(companions, dict):
+        result.companions = companions.get("on", True) is not False
+        if companions.get("back") in COMPANION_BACK:
+            result.companion_back = companions["back"]
+        elif companions.get("back") is not None:
+            problems.append(f'"companions": "back" must be null or one of {", ".join(COMPANION_BACK)}')
+        if companions.get("twice") is None or isinstance(companions.get("twice"), bool):
+            result.companion_twice = companions.get("twice")
+        else:
+            problems.append('"companions": "twice" must be true, false or null')
+    else:
+        problems.append('"companions" must be an object')
     share = raw.get("share_world", True)   # (17a)
     if isinstance(share, bool):
         result.share_world = share

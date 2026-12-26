@@ -63,12 +63,14 @@ ASK_KEYS = {pygame.K_y: "yes", pygame.K_n: "no", pygame.K_r: "refuse"}
 ASK_RIGHT, ASK_TOP = 1264, 12   # the box's top-right corner on screen
 ASK_WIDTH, ASK_GAP = 300, 24    # at most this wide (the biggest bullet box ends at x 940)
 
-Coop = namedtuple("Coop", "net you choose_time sheet_for patterns version_of form_for", defaults=(None, None))
+Coop = namedtuple("Coop", "net you choose_time sheet_for patterns version_of form_for companions chooser_for",
+                  defaults=(None, None, None, None))
 Coop.__doc__ = """net(action, **fields): sends a "coop" message (online.OnlineSession.send_coop);
 you: your id on the server; choose_time: seconds to pick (the server's rules when the
 battle started); sheet_for(pid, sprite): the look to draw a player (pid) or a world ally
 (sprite) with; patterns: the world's patterns.PatternBook; version_of(pid): another
-player's game version, or None (16b.5, optional)."""
+player's game version, or None (16b.5, optional); companions: the world's CompanionBook, and
+chooser_for(pid): the id of the player who picks for that player's companions (20b)."""
 
 
 class CoopBattleScreen(BattleScreen):
@@ -102,6 +104,7 @@ class CoopBattleScreen(BattleScreen):
             you = self._you_of(fight)
             if you is not None:
                 you.pid = coop.you
+            fight.party[:] = self._who_picks(fight.party)
         super().start(fight, world, on_end, game_over, rewards, spells, alert, lock, background)
 
     def start_follower(self, state, world, book, my_state, on_end=None, game_over=False, rewards=True,
@@ -129,15 +132,16 @@ class CoopBattleScreen(BattleScreen):
         self.role = role
         self.coop = coop
         self.pending = []          # leader: players who joined, coming in next turn
-        self.remote_plans = {}     # leader: party index -> a member's plan (as sent)
+        self.pending_crew = []     # leader: (20b) ...and the companions they bring
+        self.remote_plans = {}     # leader: party index -> what a member picked (as sent)
         self.deadline = None       # leader: when choosing ends (time), with 2+ players
         self.ready = set()         # leader: members who have read the turn's lines
-        self.bar_results = {}      # leader: member id -> their timing bar's accuracy
+        self.bar_results = {}      # leader: party index -> their timing bar's accuracy
         self.dodgers = set()       # leader: members still dodging
         self.bullets_until = 0.0
         self.waiting_ids = []      # members: who's still picking (for the clock)
         self.clock_until = None    # members: when choosing ends (time)
-        self.my_bar = None         # members: the enemy to FIGHT this turn
+        self.my_bars = []          # members: [(party index, the enemy to FIGHT this turn)]: you, and those you pick for
         self.graze_buffer = 0
         self.graze_timer = self.soul_timer = 0.0
         self.ghosts = {}           # player id -> (x, y, when): the others' hearts
@@ -164,6 +168,34 @@ class CoopBattleScreen(BattleScreen):
 
     def _humans(self):
         return [m for m in self.fight.party if m.player and not m.down]
+
+    # (20b) Companions: each belongs to a player, who dodges for them; who picks their actions is
+    # chooser_for()'s to say (the party's mode). They take the places the players leave.
+
+    def _who_picks(self, party):
+        """Leader: who picks for each companion this turn (chooser: None is this game)."""
+        here = {m.pid for m in party if m.player and not m.left}
+        for m in party:
+            if m.companion is not None and self.coop is not None:
+                who = self.coop.chooser_for(m.companion[0]) if self.coop.chooser_for is not None else m.companion[0]
+                m.chooser = who if who in here and who != self.coop.you else None
+                m.away = m.companion[0] != self.coop.you
+        return party
+
+    def _picks_of(self, pid):
+        """Leader: the party indexes another player picks for this turn: theirs, and their companions'."""
+        return [i for i, m in enumerate(self.fight.party) if m.elsewhere and not m.down and not m.rogue
+                and (m.pid if m.companion is None else m.chooser) == pid]
+
+    def _mine(self):
+        """The party indexes this game picks for (members)."""
+        return [i for i, m in enumerate(self.fight.party) if not m.down and not m.rogue and not m.elsewhere]
+
+    def _group(self, pid):
+        """Whom a player dodges for: themselves and their companions (the leader: the world's allies too)."""
+        lead = self.role == "leader" and pid == self.coop.you
+        return [m for m in self.fight.party if (m.companion[0] == pid if m.companion is not None else
+                                                m.pid == pid if m.player else lead)]
 
     def _member_of(self, pid) -> Any:
         return next((m for m in self.fight.party if m.pid == pid and m.player and m.remote), None)
@@ -280,6 +312,7 @@ class CoopBattleScreen(BattleScreen):
             member.sheet = self.coop.sheet_for(pid, None)
             member.form = self.coop.form_for(pid) if self.coop.form_for else None   # (17c)
             self.pending.append(member)
+            self.pending_crew += companions_from(pid, me, self.coop.companions, self.coop.sheet_for)   # (20b)
             self._send("joining", to=pid)
         if choice in ("yes", "no", "refuse"):
             self._sound("click")
@@ -307,13 +340,21 @@ class CoopBattleScreen(BattleScreen):
 
     def _on_left(self, pid):
         self.pending = [j for j in self.pending if j.pid != pid]
+        self.pending_crew = [c for c in self.pending_crew if c.companion[0] != pid]
         member = self._member_of(pid)
         if member is None:
             return
+        picked = self._picks_of(pid)
         member.left = True
-        self.remote_plans.pop(self.fight.party.index(member), None)
+        for companion in self.fight.crew:   # (20b: theirs go with them; others they picked for DEFEND this turn)
+            companion.left = companion.left or companion.companion[0] == pid
+        for index in set(picked) | {self.fight.party.index(member)}:
+            if self.fight.party[index].left:
+                self.remote_plans.pop(index, None)
+            else:
+                self.remote_plans.setdefault(index, ["defend"])
+            self.bar_results.setdefault(index, None)
         self.ready.add(pid)
-        self.bar_results.setdefault(pid, None)
         self.dodgers.discard(pid)
         self.ghosts.pop(pid, None)
         if self.phase in ("choose", "wait"):
@@ -323,12 +364,14 @@ class CoopBattleScreen(BattleScreen):
 
     def _tidy_party(self):
         """At the start of a turn: those who left go, those who joined come in (players
-        first; the world's allies fill what's left of MAX_PLAYERS places)."""
+        first, then (20b) their companions; the world's allies fill what's left of MAX_PLAYERS places)."""
         party = [m for m in self.fight.party if not m.left]
+        crew = [m for m in self.fight.crew if not m.left] + self.pending_crew
         players = [m for m in party if m.player] + self.pending
-        allies = [m for m in party if not m.player]
-        self.pending = []
-        self.fight.party = players + allies[:max(0, MAX_PLAYERS - len(players))]
+        allies = [m for m in party if not m.player and m.companion is None]
+        self.pending, self.pending_crew, self.fight.crew = [], [], crew
+        party = players + crew[:max(0, MAX_PLAYERS - len(players))]
+        self.fight.party = self._who_picks(party + allies[:max(0, MAX_PLAYERS - len(party))])
 
     # --- Leader: choosing ---
 
@@ -343,35 +386,59 @@ class CoopBattleScreen(BattleScreen):
         self._new_turn_poses()   # (17c fix 1: Defend and ready poses end, as on your own)
         self.member = -1
         self.flavor = self.fight.flavor()
-        humans = self._humans()
+        humans = self._pickers()
         self.deadline = self.time + self.coop.choose_time if len(humans) > 1 else None
         self._send("choose", flavor=self.flavor, ids=[m.pid for m in humans],
                    left=self.coop.choose_time if self.deadline else None)
         self._next_member()
         return None
 
+    def _pickers(self):
+        """The players who pick something this turn (20b: someone who's down still picks for their companions)."""
+        own = any(m.companion is not None and not m.elsewhere and not m.down and not m.rogue for m in self.fight.party)
+        return [m for m in self.fight.party if m.player and not m.left
+                and (not m.down or (own if not m.remote else self._picks_of(m.pid)))]
+
     def _next_member(self):
+        if self.role == "follower":   # (20b: on to the next companion you pick for)
+            later = [i for i in self._mine() if i > self.member]
+            if later:
+                self._pick_for(later[0])
+            else:
+                self.phase = "wait"
+                self.wait_text = "* Waiting for the others...  (X: change your mind)"
+            return None
         if self.role != "leader":
             return super()._next_member()
         party = self.fight.party
         self.member += 1
         while self.member < len(party) and (party[self.member].down or party[self.member].rogue
-                                            or party[self.member].remote):
+                                            or party[self.member].elsewhere):
             self.member += 1
         if self.member >= len(party):
             self.phase = "wait"
             self._picked()
             return None
-        self.mode = "commands"
-        self.cursor = 0
-        self.commands = self._commands(party[self.member])
+        self._pick_for(self.member)
         return None
+
+    def _pick_for(self, index):
+        self.phase = "choose"
+        self.member = index
+        self.mode, self.cursor = "commands", 0
+        self.commands = self._commands(self.fight.party[index])
+
+    def _previous_member(self):
+        was = self.member
+        super()._previous_member()
+        if self.role == "follower" and self.member != was:   # (20b)
+            self._tell_plan(self.member, None)
 
     def _not_picked(self):
         """Players who haven't picked yet (the leader counts once its allies are done too)."""
-        party = self.fight.party
-        return [m for m in self._humans()
-                if (m.remote and party.index(m) not in self.remote_plans) or (not m.remote and self.phase != "wait")]
+        return [m for m in self._pickers()
+                if (m.remote and any(i not in self.remote_plans for i in self._picks_of(m.pid)))
+                or (not m.remote and self.phase != "wait")]
 
     def _picked(self):
         """Someone picked (or changed their mind): on when everyone has."""
@@ -389,9 +456,9 @@ class CoopBattleScreen(BattleScreen):
         for index, member in enumerate(party):
             if member.down or member.rogue:
                 continue
-            if member.remote and member.player:
+            if member.elsewhere:
                 self.remote_plans.setdefault(index, ["defend"])
-            elif not member.remote and index not in self.plans:
+            elif index not in self.plans:
                 self.plans[index] = ("defend",)
         self.phase = "wait"
         self.deadline = None
@@ -410,9 +477,10 @@ class CoopBattleScreen(BattleScreen):
             party = self.fight.party
             self.ready = set()
             self.bar_results = {}
-            bars = [[m.pid, foe.index] for m, foe in self.fighters if m.remote]
-            used = [[party[i].pid, plan[1]] for i, plan in self.plans.items()
-                    if plan[0] == "item" and party[i].remote]
+            bars = [[m.pid, foe.index] if m.remote else [m.chooser, foe.index, party.index(m)]   # (20b: a companion's)
+                    for m, foe in self.fighters if m.elsewhere]
+            used = [[party[i].pid if party[i].remote else party[i].chooser, plan[1]] for i, plan in self.plans.items()
+                    if plan[0] == "item" and party[i].elsewhere]
             effects = [[pid, [[kind, value] for kind, value in done]] for pid, done in self.fight.remote_effects]
             self.fight.remote_effects = []
             self._send("resolve", lines=lines, bars=bars, used=used, effects=effects,
@@ -426,6 +494,9 @@ class CoopBattleScreen(BattleScreen):
 
     def _start_fights(self):
         if self.role == "follower":
+            if self.my_bars:   # (20b: a companion's next)
+                self._follow_bar()
+                return None
             self.phase = "wait"
             self.wait_text = "* Waiting for the others..."
             return None
@@ -433,10 +504,9 @@ class CoopBattleScreen(BattleScreen):
             return super()._start_fights()
         if self._check_end():
             return None
-        if self.fighters and self.fighters[0][0].remote:
+        self.fighters = [(m, foe) for m, foe in self.fighters if not m.left]
+        if self.fighters and self.fighters[0][0].elsewhere:
             member, foe = self.fighters.pop(0)
-            if member.left:
-                return self._start_fights()
             if foe.gone:
                 left = self.fight.foes_left
                 if not left:
@@ -461,7 +531,8 @@ class CoopBattleScreen(BattleScreen):
 
     def _strike(self, accuracy):
         if self.role == "follower":
-            self._tell("bar", accuracy=accuracy)
+            self._tell("bar", accuracy=accuracy,
+                       **({"i": self.fight.party.index(self.striker)} if self.striker.companion is not None else {}))
             self.struck = True
             self.bar_wait = 0.7
             self.defeat_line = None
@@ -488,12 +559,10 @@ class CoopBattleScreen(BattleScreen):
         wave = Wave(self.next_attacks, seed=self.next_seed)
         self.wave_began = self.time
         self.box_rect = wave.box
-        you = self._you()
-        dodging = (any(not m.remote and not m.down for m in self.fight.party) if self.role == "leader"
-                   else you is not None and not you.down)
+        group = self._group(self.coop.you)
+        dodging = any(not m.down for m in group)
         self.safe_text = ""
         if dodging:   # (19f.1) Draw: only the one who drew it dodges
-            group = [m for m in self.fight.party if not m.remote] if self.role == "leader" else [you]
             mine = self.fight.faces(group, self.next_attacks)
             if self.next_attacks and not mine:
                 dodging = False
@@ -507,7 +576,7 @@ class CoopBattleScreen(BattleScreen):
         if dodging:
             self.lock(True)
         if self.role == "leader":
-            self.dodgers = {m.pid for m in self.members if not m.down}
+            self.dodgers = {m.pid for m in self.members if any(not one.down for one in self._group(m.pid))}
             self.bullets_until = self.time + wave.duration + BULLETS_SLACK
         elif not dodging:
             self._tell("done")
@@ -523,7 +592,7 @@ class CoopBattleScreen(BattleScreen):
             if self.role == "leader":
                 if grazes:
                     self.fight.graze(grazes)
-                group = [m for m in self.fight.party if not m.remote]
+                group = self._group(self.coop.you)
                 for hit in hits:
                     hurt = self.fight.hit(hit.source, hit.target, among=group)
                     if self._parries():   # (19f.1)
@@ -619,9 +688,9 @@ class CoopBattleScreen(BattleScreen):
         if member is None or member.left:
             return
         if kind == "plan":
-            if self.phase not in ("choose", "wait") or member.down:
+            index = data.get("i", self.fight.party.index(member))   # (20b: "i": for a companion)
+            if self.phase not in ("choose", "wait") or index not in self._picks_of(pid):
                 return
-            index = self.fight.party.index(member)
             if data.get("plan") is None:
                 self.remote_plans.pop(index, None)
             elif isinstance(data.get("plan"), list):
@@ -629,15 +698,17 @@ class CoopBattleScreen(BattleScreen):
             self._picked()
         elif kind == "bar":
             accuracy = _number(data.get("accuracy"))
-            self.bar_results[pid] = None if accuracy is None else max(0.0, min(1.0, accuracy))
+            index = data.get("i", self.fight.party.index(member))
+            if type(index) is int:
+                self.bar_results[index] = None if accuracy is None else max(0.0, min(1.0, accuracy))
             self.ready.add(pid)
         elif kind == "ready":
             self.ready.add(pid)
-        elif kind == "hit" and self.phase == "bullets" and not member.down:
+        elif kind == "hit" and self.phase == "bullets":
             source = data.get("source")
             foe = self.fight.foes[source] if type(source) is int and 0 <= source < len(self.fight.foes) else None
             target = "all" if data.get("target") == "all" else "one"
-            hurt = self.fight.hit(foe, target, among=[member])
+            hurt = self.fight.hit(foe, target, among=self._group(pid))
             if self._parries():   # (19f.1: a bullet sent back beat the last one)
                 self.lock(False)
                 self._end_bullets()
@@ -730,25 +801,17 @@ class CoopBattleScreen(BattleScreen):
         self.waiting_ids = _list(data.get("ids"))
         left = _number(data.get("left"))
         self.clock_until = self.time + left if left is not None else None
-        you = self._you()
-        if you is None or you.down:
+        mine = self._mine()
+        if not mine:
             self.phase = "wait"
             self.wait_text = "* You're knocked down. You'll get back up a little each turn."
             return
-        self.phase = "choose"
-        self.member = self.fight.party.index(you)
-        self.mode = "commands"
-        self.cursor = 0
-        self.commands = self._commands(you)
+        self._pick_for(mine[0])
 
-    def _follow_member_done(self):
-        """Member: picked (Z on the last choice): tell the leader, then wait."""
-        you = self._you()
-        plan: Any = self.plans.get(self.fight.party.index(you)) if you is not None else None
-        if plan is not None:
-            self._tell("plan", plan=encode_plan(plan, self.fight))
-        self.phase = "wait"
-        self.wait_text = "* Waiting for the others...  (X: change your mind)"
+    def _tell_plan(self, index, plan):
+        """Member: picked for someone (Z on the last choice), or (None) picking again."""
+        self._tell("plan", plan=encode_plan(plan, self.fight) if plan is not None else None,
+                   **({"i": index} if self.fight.party[index].companion is not None else {}))
 
     def _follow_resolve(self, data):
         self._cut_short()
@@ -757,11 +820,13 @@ class CoopBattleScreen(BattleScreen):
         for entry in _list(data.get("used")):
             if isinstance(entry, list) and len(entry) == 2 and entry[0] == self.coop.you and state is not None:
                 state.take(entry[1])
-        self.my_bar = None
+        self.my_bars = []
         for entry in _list(data.get("bars")):
-            if isinstance(entry, list) and len(entry) == 2 and entry[0] == self.coop.you \
+            if isinstance(entry, list) and len(entry) in (2, 3) and entry[0] == self.coop.you \
                     and type(entry[1]) is int and 0 <= entry[1] < len(self.fight.foes):
-                self.my_bar = self.fight.foes[entry[1]]
+                index = entry[2] if len(entry) == 3 else self.fight.party.index(you) if you is not None else None
+                if type(index) is int and 0 <= index < len(self.fight.party):
+                    self.my_bars.append((index, self.fight.foes[entry[1]]))
         lines = [line for line in _list(data.get("lines")) if isinstance(line, str)]
         for entry in _list(data.get("poses"))[:8]:   # (17c) what each of the party is doing
             if isinstance(entry, list) and len(entry) == 2 and type(entry[0]) is int \
@@ -788,10 +853,10 @@ class CoopBattleScreen(BattleScreen):
         self._messages(lines, self._follow_bar if you is not None else self._follow_ready)
 
     def _follow_bar(self):
-        foe = self.my_bar
-        if foe is None:
+        if not self.my_bars:
             self._follow_ready()
             return
+        index, foe = self.my_bars.pop(0)
         if foe.gone:
             left = self.fight.foes_left
             if not left:
@@ -799,7 +864,7 @@ class CoopBattleScreen(BattleScreen):
                 return
             foe = left[0]
         self.phase = "fight"
-        self.striker, self.target = self._you(), foe
+        self.striker, self.target = self.fight.party[index], foe
         self.bar, self.struck, self.bar_wait = 0.0, False, 0.0
         self.defeat_line = None
 
@@ -862,7 +927,10 @@ class CoopBattleScreen(BattleScreen):
             if not isinstance(data, dict):
                 continue
             player = data.get("player") is True
-            key = ("player", data.get("pid")) if player else ("ally", str(data.get("name")), i)
+            theirs: Any = data.get("companion")   # (20b)
+            if player or not (isinstance(theirs, list) and len(theirs) == 2 and type(theirs[0]) is int and isinstance(theirs[1], str)):
+                theirs = None
+            key = ("player", data.get("pid")) if player else ("companion", *theirs) if theirs else ("ally", str(data.get("name")), i)
             member = self.members_by_key.get(key)
             if member is None:
                 member = Member(str(data.get("name") or "?")[:20], 1, 1, 0, 0, player=player,
@@ -871,7 +939,10 @@ class CoopBattleScreen(BattleScreen):
                 member.sheet = coop.sheet_for(member.pid, member.sprite)
                 member.form = coop.form_for(member.pid) if coop.form_for and player else None   # (17c)
                 self.members_by_key[key] = member
-            member.remote = not (player and data.get("pid") == coop.you)
+                member.companion = theirs
+                if theirs:
+                    self.fight.crew.append(member)
+            member.remote = not (player and data.get("pid") == coop.you or theirs and data.get("chooser") == coop.you)
             member.rogue = data.get("rogue") is True
             for field in ("hp", "max_hp", "at", "df", "lv"):
                 value = data.get(field)
@@ -932,15 +1003,12 @@ class CoopBattleScreen(BattleScreen):
                     self._sound("hover")
                     self._picked()
             elif self.plans and not self.ended:
-                you = self._you()
-                if you is not None and not you.down:
-                    self.plans = {}
-                    self._drop_ready(you)
-                    self._tell("plan", plan=None)
-                    self.phase = "choose"
-                    self.member = self.fight.party.index(you)
-                    self.mode, self.cursor = "commands", 0
-                    self.commands = self._commands(you)
+                mine = self._mine()
+                if mine:
+                    self.plans.pop(mine[-1], None)
+                    self._drop_ready(self.fight.party[mine[-1]])
+                    self._tell_plan(mine[-1], None)
+                    self._pick_for(mine[-1])
             return True
         if phase in ("wait", "joining", "remote_bar", "wait_ready", "resolving"):
             return True
@@ -951,7 +1019,8 @@ class CoopBattleScreen(BattleScreen):
             return super()._plan(plan)
         self.show_ready(self.fight.party[self.member], plan[0])   # (17c fix 1)
         self.plans[self.member] = plan
-        self._follow_member_done()
+        self._tell_plan(self.member, plan)
+        self._next_member()
         return None
 
     # --- Every frame ---
@@ -965,11 +1034,11 @@ class CoopBattleScreen(BattleScreen):
         if phase in ("choose", "wait") and self.deadline is not None and self.time >= self.deadline:
             self._time_up()
         elif phase == "remote_bar":
-            pid = self.striker.pid
-            if pid in self.bar_results or self.time >= self.wait_until:
+            index = self.fight.party.index(self.striker)
+            if index in self.bar_results or self.time >= self.wait_until:
                 self.phase = "fight"
                 self.bar = 1.0
-                self._strike(self.bar_results.pop(pid, None))
+                self._strike(self.bar_results.pop(index, None))
         elif phase == "wait_ready" and (not self._unready() or self.time >= self.wait_until):
             self.ready |= {m.pid for m in self.members}
             super()._start_fights()
@@ -1110,6 +1179,7 @@ def snapshot(fight):
                        "soul": getattr(m, "soul", None) if m.player else None,   # (19d)
                        **({"kind": m.kind, "elements": list(m.elements)} if m.kind else {}),   # (19f.1)
                        **({"built": m.built, "built_used": m.built_used} if m.built else {}),   # (19f.2)
+                       **({"companion": m.companion, "chooser": m.chooser} if m.companion else {}),   # (20b)
                        "buffs": dict(m.buffs or {}), "drawing": m.drawing, "charging": m.charging} for m in fight.party],
             "foes": [{"hp": f.hp, "mercy": f.mercy, "spared": f.spared, "defeated": f.defeated,
                       "tiredness": f.tiredness, "buffs": dict(f.buffs or {})} for f in fight.foes]}   # (buffs: 19f.2)
@@ -1156,7 +1226,7 @@ def decode_plan(raw, fight, member, allowed=None):
         acts = foe(raw[1]).enemy.acts
         if raw[2] == -1:
             return "act", foe(raw[1]), None
-        if 0 <= raw[2] < len(acts) and member.player:
+        if 0 <= raw[2] < len(acts) and (member.player or member.companion is not None):
             return "act", foe(raw[1]), acts[raw[2]]
         return None
     if kind == "spell" and len(raw) in (4, 5) and isinstance(raw[1], str) and fight.spell(member, raw[1]) is not None \
@@ -1215,6 +1285,43 @@ def joiner(pid, me: Any):
         member.soul = soulstates.clean(me["soul"])
     take_kind(member, me)   # (19f.1)
     return member
+
+
+def companion_stats(companion):
+    """(20b) What you send about a companion who comes along to someone's battle: as they are now
+    (the rest is in the world's companions/)."""
+    return {"id": companion.id, "hp": companion.stats["hp"], "max_hp": companion.stats["max_hp"], "at": companion.stat("at"),
+            "df": companion.stat("df"), "lv": companion.stat("lv")}
+
+
+def companion_member(who, owner, me: Any, sheet_for=None) -> Any:
+    """(20b) A Member for a companion. who: the companions.Companion; owner: their player's id;
+    me: companion_stats()."""
+    member = joiner(owner, me)
+    if member is None:
+        return None
+    member.name, member.player, member.pid, member.remote = who.name, False, None, False
+    member.spells = [s for s in who.spells if s in SPELLS]
+    member.rogue, member.sprite, member.companion = who.rogue, who.sprite, [owner, who.id]
+    member.soul, member.kind = None, who.kind
+    if who.elements:
+        member.elements = tuple(who.elements)
+    if sheet_for is not None:
+        member.sheet = sheet_for(None, who.sprite)
+    return member
+
+
+def companions_from(pid, me, book: Any, sheet_for=None):
+    """(20b) The Members for the companions someone joining brings."""
+    out = []
+    if book is None or not isinstance(me, dict):
+        return out
+    for item in _list(me.get("companions"))[:MAX_PLAYERS - 1]:
+        who: Any = book.get(item.get("id")) if isinstance(item, dict) and isinstance(item.get("id"), str) else None
+        member = companion_member(who, pid, item, sheet_for) if who is not None else None
+        if member is not None:
+            out.append(member)
+    return out
 
 
 def _names(names):

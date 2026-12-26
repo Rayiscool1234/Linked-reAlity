@@ -95,6 +95,12 @@ Parties (20a), online:
       As a script's first step the leader's game runs it, whoever started it. Alone, it does
       nothing. "spots": [[x, y], ...] sends the others to spots of their own, in the order of the
       party ("facing" if given). A cutscene without spots shows only the one it's about
+Companions (20b, companions.py):
+  {"do": "recruit", "who": "susie"}                     she comes along, from where a character with
+      her name stands here, if there is one ("back": what she comes back with, for this time)
+  {"do": "dismiss", "who": "susie"}                     she leaves ("back" too)
+  {"text": "* Hm.", "companion": "susie"}               a page she says, in her voice, with her face;
+      skipped if she isn't there. "who" in the actions above can be her name too
 The player can't walk while a script moves someone or the camera. Fades, flashes, shakes
 and the camera only show for the player whose script it is.
 
@@ -142,6 +148,7 @@ class Page:
     face: str | None = None              # portrait name, or None for no portrait
     voice: str = DEFAULT_VOICE    # voice name, or "" for silence
     choices: list = field(default_factory=list)
+    companion: str | None = None         # (20b) the companion who says it (skipped if they aren't there)
 
 
 @dataclass
@@ -185,6 +192,8 @@ ACTIONS = {
     "shop": {"shop": ("id", True), "server": ("bool", False)},   # (16d)
     "travel": {},   # (19f.3)
     "party": {"spots": ("spots", False), "facing": ("facing", False)},   # (20a)
+    "recruit": {"who": ("id", True), "back": ("back", False)},   # (20b)
+    "dismiss": {"who": ("id", True), "back": ("back", False)},
     "game": {"game": ("id", True)}, "seat": {"seat": ("id", True)}, "spot": {"spot": ("id", True)},
     # (19e) cutscenes
     "move": {"who": ("id", False), "to": ("point", False), "by": ("point", False), "path": ("path", False),
@@ -287,7 +296,13 @@ class ScriptReader:
                 voice = raw["voice"]
             else:
                 self.problems.append(f"{at}: \"voice\" must be a name, or \"\" for silence")
-        page = Page(raw["text"], face, voice)
+        if "companion" in raw:   # (20b: only this page is theirs)
+            if not (isinstance(raw["companion"], str) and _ID.fullmatch(raw["companion"])):
+                self.problems.append(f"{at}: \"companion\" must be the name of a file in companions/")
+                return None, face, voice
+            page = Page(raw["text"], raw.get("face") and face, voice if "voice" in raw else "", companion=raw["companion"])
+        else:
+            page = Page(raw["text"], face, voice)
         page.choices = self._choices(raw.get("choices"), at, face, voice, depth)
         return page, face, voice
 
@@ -402,6 +417,9 @@ def _check_arg(kind, value):
         spots = [_point(v) for v in value]
         bad = next((error for _spot, error in spots if error), None)
         return (None, bad) if bad else ([spot for spot, _e in spots], None)
+    if kind == "back":   # (20b) companions.BACK
+        return (value, None) if value in ("kept", "as_left", "caught_up") else (
+            None, 'must be "kept", "as_left" or "caught_up"')
     if kind == "spots":   # (20a) where the rest of the party stands
         spots, error = _check_arg("path", value)
         return (spots[:MAX_SPOTS], None) if not error else (None, error)
@@ -436,12 +454,15 @@ def _check_arg(kind, value):
     return value, None  # "number"
 
 
+def _fits(v: Any):
+    return isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v) and abs(v) <= MAX_SPOT
+
+
 def _point(value: Any):
     """(19e) [x, y]: (the spot as a tuple of floats, None) or (None, why not)."""
-    if (isinstance(value, (list, tuple)) and len(value) == 2
-            and all(isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v)
-                    and abs(v) <= MAX_SPOT for v in value)):
-        x, y = value
+    spot: Any = value if isinstance(value, (list, tuple)) and len(value) == 2 else ()
+    if spot and all(_fits(v) for v in spot):
+        x, y = spot
         return (float(x), float(y)), None
     return None, "must be a spot: [x, y]"
 
@@ -539,6 +560,8 @@ class ScriptRunner:
                 return
             step = steps[index]
             if isinstance(step, Page):
+                if step.companion and not self._companion_here(step.companion):   # (20b)
+                    continue
                 self._show(step)
                 return
             if isinstance(step, If):
@@ -548,6 +571,10 @@ class ScriptRunner:
                 continue
             if not self._do(step):
                 return  # waiting for something (a pause, a warp), or finished
+
+    def _companion_here(self, who):
+        here = getattr(self.context, "companion_here", None)
+        return here is not None and here(who)
 
     def _do(self, action):
         """Run one action. Returns False when the script must wait or has ended."""
@@ -569,6 +596,8 @@ class ScriptRunner:
             state.change(args["stat"], add=args.get("add"), set_to=args.get("set"))
         elif name == "heal":
             state.heal(args.get("amount"))
+            for companion in state.crew.here:   # (20b)
+                companion.heal(args.get("amount"))
         elif name == "equip":
             state.equip(args["item"])
         elif name == "save":
@@ -645,6 +674,12 @@ class ScriptRunner:
                 return True
             act(args, self._resume)
             return False
+        elif name in ("recruit", "dismiss"):   # (20b)
+            act = getattr(context, "do_" + name, None)
+            if act is not None:
+                act(args)
+            else:
+                getattr(state.crew, name)(args["who"], args.get("back"))
         elif name in ("game", "seat", "spot"):   # (19f.3)
             use = getattr(context, "use_" + name, None)
             if use is not None:

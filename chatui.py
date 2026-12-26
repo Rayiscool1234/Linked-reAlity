@@ -317,6 +317,11 @@ class Chat:
         kind = m.get("kind")
         sender: Any = m.get("from") if isinstance(m.get("from"), dict) else {}
         speaker = sender.get("id")
+        acted = m.get("companion")   # (20b) said as a companion: [their player's id, companion's id]
+        who: Any = None
+        if isinstance(acted, list) and len(acted) == 2 and self.world is not None:
+            who = self.world.companions().get(acted[1]) if isinstance(acted[1], str) else None
+            speaker = "companion", acted[0], acted[1]
         name = clean_text(sender.get("name") or "?", 20) or "?"
         badge = BADGES.get(sender.get("role"))
         named = f"{name} {badge}" if badge else name     # (badges only in the OOC tab)
@@ -342,10 +347,11 @@ class Chat:
             self.log.add("IC", f"{name}: {text}" if kind == "say" else f"{name} shouts: {text}",
                          SAY_COLOR if kind == "say" else SHOUT_COLOR, stamp)
             faces = self._portraits(speaker, m.get("portraits"))
+            shown_face = self.world.face(who.face) if who is not None and who.face else _face(faces, m.get("face"))
             if m.get("box") is True or self.settings.get("chat_boxes"):
-                self.boxes.add(name, text, _face(faces, m.get("face")), self._voice(m.get("voice")))
+                self.boxes.add(name, text, shown_face, self._voice(m.get("voice")))
             else:
-                bubble(text, kind, _face(faces, m.get("face")))
+                bubble(text, kind, shown_face)
         elif kind == "me" and text:
             self.log.add("IC", f"* {name} {text}", ME_COLOR, stamp)
             faces = self._portraits(speaker, m.get("portraits"))
