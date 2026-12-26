@@ -1011,6 +1011,7 @@ class CoopBattleScreen(BattleScreen):
                     self._drop_ready(self.fight.party[mine[-1]])
                     self._tell_plan(mine[-1], None)
                     self._pick_for(mine[-1])
+                    self.cursor = self._came_from()   # (20.5a fix 1: the button picked before)
             return True
         if phase in ("wait", "joining", "remote_bar", "wait_ready", "resolving"):
             return True
@@ -1149,23 +1150,24 @@ class CoopBattleScreen(BattleScreen):
             if self.clock_until is None or len(self.waiting_ids) != 1:
                 return
             left = self.clock_until - self.time
-        draw_clock(surface, self.small, left)
+        draw_clock(surface, self.small, left, self._ui_dy())
 
 
-def draw_clock(surface, small, left):
-    """The little clock beside DEFEND: seconds `left` to pick (also for duel.py)."""
+def draw_clock(surface, small, left, dy=0):
+    """The little clock beside DEFEND: seconds `left` to pick (also for duel.py). dy: how far down the buttons are."""
     seconds = max(0, math.ceil(left))
     color = YELLOW if seconds <= 5 else WHITE
-    pygame.draw.rect(surface, (0, 0, 0), CLOCK)
-    pygame.draw.rect(surface, color, CLOCK, width=2)
-    center = (CLOCK.x + 22, CLOCK.centery)
+    clock = CLOCK.move(0, dy)
+    pygame.draw.rect(surface, (0, 0, 0), clock)
+    pygame.draw.rect(surface, color, clock, width=2)
+    center = (clock.x + 22, clock.centery)
     pygame.draw.circle(surface, color, center, 12, width=2)
     pygame.draw.line(surface, color, center, (center[0], center[1] - 8), 2)
     angle = math.tau * (1 - (left % 60) / 60) - math.pi / 2
     pygame.draw.line(surface, color, center,
                      (round(center[0] + math.cos(angle) * 7), round(center[1] + math.sin(angle) * 7)), 2)
     label = small.render(str(seconds), True, color)
-    surface.blit(label, label.get_rect(midleft=(CLOCK.x + 42, CLOCK.centery)))
+    surface.blit(label, label.get_rect(midleft=(clock.x + 42, clock.centery)))
 
 
 # --- What goes over the network ---

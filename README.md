@@ -212,7 +212,8 @@ copies what's in the box and **Ctrl+X** takes it out (19e fix 2).
 | **Space** | Stop an attack's preview |
 | **Esc** | Back (stop a preview, or leave the editor) |
 
-Drag a PNG onto the window: in the enemy editor it becomes a look; in the battle editor, the background.
+Drag a PNG onto the window: in the enemy editor it becomes a look; in the battle editor, the background
+(it covers the top of the battle, and its bottom edge's colours go on below it).
 
 </details>
 
@@ -306,7 +307,7 @@ Every format is explained at the top of the file that reads it:
 | Vessels: the parts, a vessel as a look, the maker, and the first time | [`vesselset.py`](vesselset.py), [`vessels.py`](vessels.py), [`vesselmaker.py`](vesselmaker.py), [`vesselsteps.py`](vesselsteps.py) |
 | Vessel parts: packs, following the body, sheets and colours, the list, and the editor | [`vesselpacks.py`](vesselpacks.py), [`vesselrig.py`](vesselrig.py), [`vesseldraw.py`](vesseldraw.py), [`partsmenu.py`](partsmenu.py), [`partseditor.py`](partseditor.py) |
 | The world's characters players act as | [`people.py`](people.py) |
-| The "newer version" line on the title screen | [`updatenotice.py`](updatenotice.py) |
+| The "newer version" line on the title screen, and the rooms it shows | [`updatenotice.py`](updatenotice.py), [`titlerooms.py`](titlerooms.py) |
 | Scripts, conditions and actions | [`events.py`](events.py), [`gamestate.py`](gamestate.py) |
 | Dialogue, faces and voices | [`dialogue.py`](dialogue.py), [`textmarkup.py`](textmarkup.py) |
 | Items and stats | [`items.py`](items.py), [`stats.py`](stats.py) |
@@ -667,7 +668,7 @@ SOUL is white and upside down.
 
 **Enemies** can be weak to elements (1.5 times the damage, and WEAK! pops up) or resist them
 (half). ACT > Check says which. When you pick an enemy, its HP and mercy are bars, and the thin
-blue line above its HP is how **TIRED** it is: Ramble and some ACTs fill it, and it's full at
+blue line that appears above its HP is how **TIRED** it is: Ramble and some ACTs fill it, and it's full at
 once when a quarter of its HP is left. A TIRED enemy has a blue name, attacks with fewer and
 slower bullets, and can be spared with Pacify. In the enemy editor, the Stats tab sets the
 elements, **DARK enemy** and **Gets TIRED**, and each ACT can make it more TIRED.
@@ -713,7 +714,8 @@ Battles**, Settings: **Starts with** and **Ends with**):
 
 A battle waits for its intro before it begins, and nothing takes keys while the screen
 changes. Transitions only show on your own screen. In a co-op battle, someone who's let in
-jumps in from the left (their own game plays them the intro).
+jumps in from the left (their own game plays them the intro), and the others make room: up to
+three stand on each side, opposite each other at the same heights.
 
 A world can make its own: a `.json` file in `transitions/` (one named like the game's is
 used instead of it). It's a list of layers (a colour, a shape, a hole, stripes, diamonds,
@@ -761,7 +763,8 @@ Hits on your side show red numbers (heals green), flash the one hit and shake th
 a hit of a quarter of your HP or more shakes your screen. HP and TP bars slide, with a
 lighter strip showing what was just lost, and TP you gain eases in, so its % counts up
 smoothly (19e fix 1). The party's boxes and the buttons slide up once
-the battle's intro is over and down before it ends, the bullet box grows to each attack's
+the battle's intro is over and down before it ends. On the enemies' turn they go down until only the
+boxes show, at the bottom of the screen, and come back up for yours. The bullet box grows to each attack's
 size, and the buttons nudge up as you pick them. Outside battles, the pause menu slides in
 and text boxes grow open.
 
@@ -774,8 +777,8 @@ chest sparkles as it opens, and dust puffs at your feet as you start running. A 
 enemy bursts into dust and a spared one into sparkles, then what you won counts up above the
 text box; in shops your money counts up or down as you buy and sell. The library's tabs
 scroll sideways when they don't all fit. **Settings > Screen > Animations** (on to start) turns all
-this motion off for anyone sensitive to it: menus, messages and screens just appear. A
-battle's flashes, shakes and numbers stay.
+this motion off for anyone sensitive to it: menus, messages and screens just appear, and the
+rooms on the title screen are a still picture. A battle's flashes, shakes and numbers stay.
 
 To keep a secret secret, the room editor's **Z when near** switch (Off) hides the Z over a
 thing: `"hint": false` in a placed file, or a `hint` property set to false in Tiled.

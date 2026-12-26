@@ -94,6 +94,7 @@ from versions import MASTER_SERVER   # (19e fix 2)
 from sprites import SpriteError, SpritePreview, load_look, load_look_file
 import upnp
 from textbox import TextBox
+from titlerooms import TitleRooms, shadowed   # (20.5a fix 1)
 import ui   # (19d fix 1: ui.ANIMATIONS)
 from ui import (GREY, WHITE, YELLOW, Button, Column, Cycle, KeyCursor, KeyRepeat, Label, Lines, ListBox, Menu, Panel, Row, Slider, Tabs,
                 TextBlock, TextField, Toast, Toggle, list_tabs, play_sound, set_sound_player, start_tab, with_paste, wrap_text)
@@ -160,6 +161,8 @@ DEFAULT_DEV_WORLD = "sandbox"
 # None for a plain white-on-black border drawn in code.
 PANEL_SLICE: int = 20
 PANEL_SCALE = 1
+PANEL_CUT = (3, 2, 548, 390)   # (20.5a fix 1) the frame itself in the picture: around it is an uneven black edge, and
+#                                a stray grey line at the very bottom, which showed under every menu
 
 # --- Setup ---
 settings = load_settings()  # creates UserData/ and settings.json on first launch
@@ -183,15 +186,18 @@ set_sound_player(audio.play_sfx)  # buttons and sliders play "hover" and "click"
 audio.preload("hover", "click")
 audio.play_music("menu")
 
-main_menu_surface = pygame.image.load(str(ASSETS_DIR / "Menus" / "Main_Menu.png"))
+main_menu_surface = pygame.image.load(str(ASSETS_DIR / "Menus" / "Main_Menu.png")).convert()
 # Load Undertale Font from Fonts folder
 font = pygame.font.Font(str(FONTS_DIR / "8bitoperator_jve.ttf"), size=32)
 small_font = pygame.font.Font(str(FONTS_DIR / "8bitoperator_jve.ttf"), size=24)
 cleanup_leftovers()  # finish tidying any import that was interrupted last time
 
 if PANEL_SLICE:
+    panel_art = pygame.image.load(str(ASSETS_DIR / "Menus" / "Default Menu.png"))
+    if panel_art.get_size() == (560, 400):   # (another picture is used whole)
+        panel_art = panel_art.subsurface(PANEL_CUT)
     panel = Panel.from_image(
-        pygame.image.load(str(ASSETS_DIR / "Menus" / "Default Menu.png")),
+        panel_art,
         PANEL_SLICE, PANEL_SCALE)
 else:
     panel = Panel.procedural()
@@ -206,6 +212,8 @@ battle_screen = CoopBattleScreen(font, small_font, panel, audio, WINDOW_SIZE)   
 duel_screen = DuelScreen(font, small_font, panel, audio, WINDOW_SIZE)   # battles between players: duel.py
 serious_screen = SeriousScreen(font, small_font, panel, audio, WINDOW_SIZE)   # (20.5a) with something at stake: seriousscreen.py
 version_label = small_font.render(f"Version {shown_version(GAME_VERSION)}", True, GREY)   # (16b.5)
+version_over_rooms = shadowed(small_font, f"Version {shown_version(GAME_VERSION)}")
+title_rooms = TitleRooms(main_menu_surface)   # (20.5a fix 1) the title screen's right side
 dim = pygame.Surface(WINDOW_SIZE)  # darkens the world behind the pause menu
 dim.set_alpha(140)   # (19d fix 1: DIM_ALPHA; draw_menus fades it with the menus)
 
@@ -4292,8 +4300,9 @@ def update_update_notice():
     """Every frame: the title screen's line and button, once there's a newer version."""
     if update_notice.poll():
         button = Button(f"Version {shown_version(update_notice.version)} is out! Get it", small_font, (0, 0),
-                        open_update_page, text_color=(200, 70, 10), hover_color=(90, 40, 160))   # (the title is white there)
-        button.set_center((WINDOW_SIZE[0] - 4 - button.rect.width // 2, WINDOW_SIZE[1] - 54))
+                        open_update_page, text_color=(255, 190, 90))
+        button.set_center((WINDOW_SIZE[0] - 14 - button.rect.width // 2, WINDOW_SIZE[1] - 60))
+        update_notice.button = button   # (20.5a fix 1: on a dark plate, readable over any room)
         main_buttons.append(button)
 
 
@@ -7685,9 +7694,13 @@ while running:
             title_cursor.show()
 
         screen.blit(main_menu_surface, (0, 0))
-        screen.blit(version_label, version_label.get_rect(bottomright=(WINDOW_SIZE[0] - 14, WINDOW_SIZE[1] - 10)))
+        title_rooms.update(dt)   # (20.5a fix 1)
+        shown_label = version_over_rooms if title_rooms.draw(screen) else version_label
+        screen.blit(shown_label, shown_label.get_rect(bottomright=(WINDOW_SIZE[0] - 14, WINDOW_SIZE[1] - 10)))
 
         if not any_submenu_open():
+            if update_notice.button is not None:
+                pygame.draw.rect(screen, (20, 16, 32), update_notice.button.rect.inflate(8, 4), border_radius=8)
             for main_button in main_buttons:
                 main_button.draw(screen)
             title_cursor.draw(screen, "title")
@@ -7699,7 +7712,7 @@ while running:
     if game.transition is not None:
         game.transition.draw(screen)   # (19b: over everything but the toasts)
     toast.update(dt)
-    toast.lift = chat.bottom_space()
+    toast.lift = max(chat.bottom_space(), battle_screen.bottom_space())   # (20.5a fix 1: over the party's boxes, too)
     toast.draw(screen)
     pygame.display.flip()
     # Capped so a long pause (a file dialog, dragging the window) isn't one giant frame

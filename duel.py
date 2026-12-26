@@ -38,7 +38,7 @@ import pygame
 from abilities import clean_buffs
 import builtabilities as ba   # (19f.2)
 from battle import BattleDef, EnemyDef, Fight, Member
-from battlescreen import (BACK, BOX_SHAKE, LAG_COLOUR, PARRY_COLOUR, BattleScreen, _fire, _move,
+from battlescreen import (BACK, BOX_SHAKE, BOXES_Y, LAG_COLOUR, PARRY_COLOUR, BattleScreen, _fire, _move,
                           plan_look)
 import effects   # (19d)
 import souldraw   # (19a)
@@ -287,14 +287,22 @@ class DuelScreen(BattleScreen):
             self._plan(["spare"] if self.cursor == 0 else ["giveup"])
             return None
         if self.mode == "commands" and self.commands[self.cursor][0] == "SPARE":
+            self.chosen[self.member] = self.cursor   # (20.5a fix 1)
             self._sound("click")
             self.mode, self.cursor = "mercy", 0
             return None
         return super()._confirm()
 
+    def _blocked_picked(self):
+        """In the list of attacks, on one that can't be used here (it says why)."""
+        return self.mode == "attack" and self.phase == "choose" and self.cursor >= len(self.my_attacks)
+
+    def _buttons_stay(self):   # (20.5a fix 1: not under those words)
+        return not self._blocked_picked()
+
     def _draw_menu(self, surface):
         super()._draw_menu(surface)
-        if self.mode == "attack" and self.phase == "choose" and self.cursor >= len(self.my_attacks):
+        if self._blocked_picked():
             _name, reason = self.blocked[self.cursor - len(self.my_attacks)]
             rect = self.box.bottom_rect   # (why, just above the menu, so it never covers a row)
             lines = wrap_text(self.small, reason, rect.width - 60)[:2]
@@ -718,7 +726,7 @@ class DuelScreen(BattleScreen):
                 else:
                     self._tell("plan", plan=None)
                 self.phase = "choose"
-                self.mode, self.cursor = "commands", 0
+                self.mode, self.cursor = "commands", self._came_from()   # (20.5a fix 1: the button they'd picked)
                 self._sound("hover")
             return True
         return super().handle_event(evt)
@@ -748,9 +756,9 @@ class DuelScreen(BattleScreen):
                          (rect.x + 40, rect.y + 30))
         if self.phase in ("choose", "wait"):
             if self.lead and self.deadline is not None and len(self.plans_in) == 1:
-                draw_clock(surface, self.small, self.deadline - self.time)
+                draw_clock(surface, self.small, self.deadline - self.time, self._ui_dy())
             elif not self.lead and self.clock_until is not None and len(self.waiting_ids) == 1:
-                draw_clock(surface, self.small, self.clock_until - self.time)
+                draw_clock(surface, self.small, self.clock_until - self.time, self._ui_dy())
 
     def _motion(self, dt):
         super()._motion(dt)
@@ -764,7 +772,7 @@ class DuelScreen(BattleScreen):
         start = (self.size[0] - (width * 2 + 16)) // 2
         for i, (key, name, hp, max_hp, active) in enumerate(((id(me), me.name, me.hp, me.max_hp, self.phase == "choose"),
                                                              ("foe", foe.name, foe.hp, foe.max_hp, False))):
-            rect = pygame.Rect(start + i * (width + 16), 386, width, 46)
+            rect = pygame.Rect(start + i * (width + 16), BOXES_Y, width, 46)
             if key in self.box_shakes:
                 if self.time - self.box_shakes[key] >= BOX_SHAKE[0]:
                     del self.box_shakes[key]

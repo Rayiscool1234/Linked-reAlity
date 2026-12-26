@@ -30,6 +30,7 @@ import pygame
 
 import battlelib as lib
 from battle import MAX_ALLIES, MAX_ENEMIES, MAX_TEXT, SPELLS, BattleBook
+from battlescreen import stand_at
 from editorkit import DARK, OK, RED, WARN, History, Hot, held_ctrl, held_shift
 from formeditor import FormEditor
 from paths import FONTS_DIR
@@ -348,12 +349,11 @@ class BattleEditor(FormEditor):
             for y in range(-40 + shift, SCENE[1], 40):
                 scene.fill((48, 22, 72), (0, y, SCENE[0], 2))
         party = [load_look("player")[0]] + [self._sheet(a.sprite) for a in (self.battle.party if self.battle else [])]
-        for index, sheet in enumerate(party):   # (battlescreen.BattleScreen._member_spot)
-            self._blit(scene, sheet or placeholder_sheet(), "right", 3, (230 - index * 30, 170 + index * 95))
-        count = len(self.enemies)
-        for index, enemy in enumerate(self.enemies):   # (battlescreen.BattleScreen._foe_spot)
-            spot = (1030 + (index % 2) * 40, 200 - (count - 1) * 55 + index * 110)
-            self._blit(scene, self._sheet(enemy.sprite) or placeholder_sheet(), "left", enemy.scale, spot)
+        for index, sheet in enumerate(party):
+            self._blit(scene, sheet or placeholder_sheet(), "right", 3, stand_at(index, len(party)))
+        for index, enemy in enumerate(self.enemies):
+            self._blit(scene, self._sheet(enemy.sprite) or placeholder_sheet(), "left", enemy.scale,
+                       stand_at(index, len(self.enemies), foe=True))
         width = STAGE.width
         height = round(SCENE[1] * width / SCENE[0])
         small = pygame.transform.scale(scene, (width, height))

@@ -23,10 +23,12 @@ quarter of your max HP or more shakes the screen (only yours, in co-op). HP and 
 to their new values with a lighter strip for what was lost that catches up a moment later,
 and the numbers count along; TP gained eases in (19e fix 1), quick at first and slowing as it
 arrives, so the % counts up; the TP a spell would cost blinks while it's picked. The bullet
-box grows or shrinks to each attack's size. The picked button nudges up. An attack's own
+box grows or shrinks to each attack's size. The picked button nudges up; while a list is open the
+buttons stay above it, dimmed, and X goes back to the one it's from (20.5a fix 1). An attack's own
 shakes, flashes and effects (patterns.py) play at their times. The party's boxes, the
 buttons and the bottom panel slide up from below once the intro is over (hold_ui() while a
-transition plays, show_ui() after it), and down again as the battle ends.
+transition plays, show_ui() after it), and down again as the battle ends. On the enemies' turn they go
+down until only the boxes show, at the bottom edge, and come back up for yours (20.5a fix 1).
 """
 import math
 import random
@@ -98,6 +100,12 @@ READY_OF_PLAN = {"fight": "fight", "act": "act", "check": "act", "spare": "act",
 HELD_POSES = ("defend", "victory") + tuple(action + READY for action in READY_POSES)
 RESOLVED_POSES = set(POSE_OF_PLAN.values()) | {"fight" + READY}   # what co-op's resolve may say
 MIN_POSE = 0.3
+# (20.5a fix 1) Where people stand in a battle (their feet): the top, the middle and the bottom on the left. The
+# enemies stand opposite them, as in a mirror. One stands in the middle, two at the top and the bottom.
+PLACES = ((230, 150), (200, 250), (170, 350))
+TAKEN = {1: (1,), 2: (0, 2), 3: (0, 1, 2)}
+SCREEN_WIDTH = 1280
+MOVE_UP = 9.0                       # how quickly they go to their new place when somebody joins or leaves
 ARRIVE_TIME = 0.45                  # (19b) a player let into a co-op battle jumps in from the left
 ARRIVE_JUMP = 60
 COMMAND_W, COMMAND_GAP, COMMAND_Y = 168, 14, 442
@@ -111,10 +119,18 @@ SCREEN_SHAKE = (0.35, 8)
 LAG_WAIT = 0.35                     # the lighter strip waits this long before catching up
 LAG_COLOUR = (255, 250, 190)        # what was just lost, on the HP bar
 TP_LAG_COLOUR = (255, 220, 160)
+DIM, DIM_OFF, DIM_ORANGE = (110, 110, 110), (55, 55, 55), (185, 115, 50)   # (20.5a fix 1) buttons above an open list
 BOX_TIME = 0.2                      # the bullet box growing or shrinking to its size
 NUDGE, NUDGE_SPEED = 6, 90          # the picked button rises this many pixels (this fast)
 UI_TIME = 0.33                      # the party's boxes and the buttons sliding up or down
 UI_DROP = 340                       # how far below they start
+# (20.5a fix 1) The enemies' turn: the party's boxes go down to the bottom edge, and the buttons and the text box
+# with them, out of sight. All in one piece, and back up for yours
+ASIDE = ("talk", "bullets")
+BETWEEN = ("wait", "wait_ready", "remote_bar", "resolving", "joining")   # they stay as they are in these, a moment
+ASIDE_TIME, ASIDE_DROP, ASIDE_WAIT = 0.4, 274, 0.6
+BOXES_Y = 386                       # the party's boxes, up
+PANEL_TOP = 340                     # nothing that slides is drawn above this
 TP_SLIDE = 110                      # the TP bar slides in from the left
 TP_RISE = 5.0                       # (19e fix 1) TP gained eases in: the gap closes at this rate (per second)...
 TP_RISE_MIN = 10.0                  # ...and never slower than this many % a second, so it always arrives
@@ -148,6 +164,7 @@ class BattleScreen:
     outcome: Any
     arrived: set
     arrivals: dict
+    chosen: dict
     numbers: list
     flashes: dict
     box_shakes: dict
@@ -185,6 +202,12 @@ class BattleScreen:
     # --- Starting ---
 
     soul_fill = "red"   # (19a) your SOUL's colour (main.py sets it from your character)
+    standing: Any = None
+    layer: Any = None    # what slides, when it isn't in its place
+    aside: float
+    aside_until: float
+    ground: Any = None   # (20.5a fix 1) (a world's background, what's drawn below it)
+    GRID = ((10, 4, 22), (48, 22, 72), 18)   # with no background: its colours, and how fast it moves
 
     @property
     def soul_flip(self):
@@ -222,6 +245,8 @@ class BattleScreen:
         self.outcome = None
         self.arrived = {id(m) for m in fight.party}   # (19b) who has been here: anyone new jumps in
         self.arrivals = {}        # (19b) id(member) -> when they started jumping in
+        self.standing = {}        # (20.5a fix 1) id(member) -> where they stand right now
+        self.chosen = {}          # (20.5a fix 1) member's index -> the button they picked last
         # (19d) Motion
         self.numbers = []         # effects.Number: damage and healing popping out
         self.flashes = {}         # ("foe", index) or ("member", id) -> when it was hit
@@ -238,6 +263,7 @@ class BattleScreen:
         self.box_anim = None      # (when, from rect, to rect)
         self.last_box = None
         self.ui, self.ui_target = 0.0, 1.0   # the party's boxes and buttons: 0 below the screen, 1 up
+        self.aside, self.aside_until = 0.0, 0.0   # (20.5a fix 1) 1: down at the bottom edge, for the enemies' turn
         self.leaving = None       # (outcome's choice) while they slide away at the end
         you = self._you()
         if you is not None:
@@ -274,6 +300,7 @@ class BattleScreen:
         self.plans = {}
         self._new_turn_poses()
         self.member = -1
+        self.chosen = {}
         self.flavor = self.fight.flavor()
         self._next_member()
 
@@ -303,7 +330,7 @@ class BattleScreen:
         self._drop_ready(party[index])
         self.mode = "commands"
         self.commands = self._commands(party[index])
-        self.cursor = 0
+        self.cursor = self._came_from()
 
     def _commands(self, member):
         fight = self.fight
@@ -701,9 +728,30 @@ class BattleScreen:
 
     def _ui_dy(self):
         """How far below their places the party's boxes, buttons and bottom panel are now."""
+        dy = round(ASIDE_DROP * ease("in_out", self.aside)) if self.aside > 0 else 0
         if self.ui >= 1:
+            return dy
+        return dy + round(UI_DROP * (1 - ease("out", self.ui)))
+
+    def bottom_space(self):
+        """(20.5a fix 1) Pixels to keep messages above, at the bottom of the screen: the party's boxes, while down."""
+        if not self.active or self.aside <= 0 or self.phase in ("shatter", "gameover"):
             return 0
-        return round(UI_DROP * (1 - ease("out", self.ui)))
+        return round((self.size[1] - BOXES_Y - ASIDE_DROP - 16) * ease("in_out", self.aside))
+
+    def _step_aside(self, dt):
+        """(20.5a fix 1) Down for the enemies' turn, up for yours. A short wait between two attacks (another player's
+        game has to answer) changes nothing."""
+        if self.phase in ASIDE:
+            self.aside_until = self.time + ASIDE_WAIT
+        elif self.phase not in BETWEEN:
+            self.aside_until = 0.0
+        to = 1.0 if self.time < self.aside_until else 0.0
+        if not ui.ANIMATIONS:
+            self.aside = to
+        elif self.aside != to:
+            step = dt / ASIDE_TIME
+            self.aside = min(to, self.aside + step) if self.aside < to else max(to, self.aside - step)
 
     def _member_soul(self, member):
         """The SOUL colour of someone on your side (yours, or another player's in co-op), or None."""
@@ -791,6 +839,8 @@ class BattleScreen:
         bar[:] = [shown, lag, wait]
 
     def _motion(self, dt):
+        self._take_places(dt)
+        self._step_aside(dt)
         self._watch_hp()
         now = self.time
         self.numbers = [n for n in self.numbers if not n.over(now)]
@@ -1009,11 +1059,16 @@ class BattleScreen:
         elif self.mode == "spare_target":
             self.mode, self.cursor = "mercy", 0
         else:
-            self.mode, self.cursor = "commands", 0
+            self.mode, self.cursor = "commands", self._came_from()
+
+    def _came_from(self):
+        """(20.5a fix 1) The button this member picked last this turn: X goes back to it."""
+        return min(self.chosen.get(self.member, 0), len(self.commands) - 1)
 
     def _confirm(self):
         fight, member = self.fight, self.fight.party[self.member]
         if self.mode == "commands":
+            self.chosen[self.member] = self.cursor
             name, enabled = self.commands[self.cursor]
             if not enabled:
                 self._sound("hover")
@@ -1238,9 +1293,12 @@ class BattleScreen:
             self._draw_bubbles(surface)
         dy = self._ui_dy()   # (19d) the party's boxes, the buttons and the bottom panel slide
         layer = surface
+        height = surface.get_height() - PANEL_TOP
         if dy:
-            layer = pygame.Surface(surface.get_size(), pygame.SRCALPHA)
-            layer.fill((0, 0, 0, 0))
+            if self.layer is None or self.layer.get_size() != surface.get_size():
+                self.layer = pygame.Surface(surface.get_size(), pygame.SRCALPHA)
+            layer = self.layer
+            layer.fill((0, 0, 0, 0), (0, PANEL_TOP, surface.get_width(), height))
         self._draw_status(layer)
         if phase == "choose":
             self._draw_menu(layer)
@@ -1248,8 +1306,10 @@ class BattleScreen:
             self._draw_bar(layer)
         elif phase == "messages":
             self.box.draw(layer)
-        if dy and dy < surface.get_height():
-            surface.blit(layer, (0, dy))
+        elif phase in ASIDE and self.aside < 1:   # (the text box, empty, on its way down)
+            layer.blit(self.menu_back, self.box.bottom_rect)
+        if 0 < dy < height:
+            surface.blit(layer, (0, PANEL_TOP + dy), (0, PANEL_TOP, surface.get_width(), height - dy))
         now = self.time
         for kind, x, y, when, scale in self.spots:
             if now >= when:
@@ -1308,14 +1368,19 @@ class BattleScreen:
     def _draw_background(self, surface):
         if self.background is not None:
             surface.blit(self.background, (0, 0))
+            top = self.background.get_height()
+            if top < self.size[1]:
+                if self.ground is None or self.ground[0] is not self.background:
+                    self.ground = self.background, ground_below(self.background, (self.size[0], self.size[1] - top))
+                surface.blit(self.ground[1], (0, top))
             return
-        surface.fill((10, 4, 22))
-        shift = int(self.time * 18) % 40
+        back, lines, speed = self.GRID
+        surface.fill(back)
+        shift = int(self.time * speed) % 40
         for x in range(-40 + shift, self.size[0], 40):
-            surface.fill((48, 22, 72), (x, 0, 2, 380))
-        for y in range(-40 + shift, 380, 40):
-            surface.fill((48, 22, 72), (0, y, self.size[0], 2))
-        surface.fill((0, 0, 0), (0, 380, self.size[0], self.size[1] - 380))
+            surface.fill(lines, (x, 0, 2, self.size[1]))
+        for y in range(-40 + shift, self.size[1], 40):
+            surface.fill(lines, (0, y, self.size[0], 2))
 
     # --- (17c) Battle poses: what each of your side is doing ---
 
@@ -1371,8 +1436,24 @@ class BattleScreen:
         return sheet.battle_frame(pose, t, getattr(member, "form", None), FACE_RIGHT)
 
     def _member_spot(self, member):
-        index = self.fight.party.index(member)
-        return 230 - index * 30, 170 + index * 95
+        at: Any = (self.standing or {}).get(id(member))   # (on their way to another place, when somebody joined or left)
+        return (round(at[0]), round(at[1])) if at is not None else self._member_place(member)
+
+    def _member_place(self, member):
+        return stand_at(self.fight.party.index(member), len(self.fight.party))
+
+    def _take_places(self, dt):
+        """(20.5a fix 1) Everyone on your side goes to their place: at once as they come in, and walking there when
+        the party gets bigger or smaller."""
+        before, self.standing = self.standing or {}, {}
+        for member in self.fight.party:
+            to = self._member_place(member)
+            at: Any = before.get(id(member))
+            if at is None or not ui.ANIMATIONS or math.dist(at, to) < 0.6:
+                self.standing[id(member)] = to
+            else:
+                k = 1.0 - math.exp(-MOVE_UP * dt)
+                self.standing[id(member)] = (at[0] + (to[0] - at[0]) * k, at[1] + (to[1] - at[1]) * k)
 
     # --- (19b) Where things are, for a battle's transition (transitions.Stage) ---
 
@@ -1417,9 +1498,7 @@ class BattleScreen:
         return heads
 
     def _foe_spot(self, foe):
-        count = len(self.fight.foes)
-        top = 200 - (count - 1) * 55
-        return 1030 + (foe.index % 2) * 40, top + foe.index * 110
+        return stand_at(foe.index, len(self.fight.foes), foe=True)
 
     def _draw_party(self, surface):
         for member in self.fight.party:
@@ -1535,7 +1614,7 @@ class BattleScreen:
         width = 300
         start = (self.size[0] - (width * len(party) + 16 * (len(party) - 1))) // 2
         for i, member in enumerate(party):
-            rect = pygame.Rect(start + i * (width + 16), 386, width, 46)
+            rect = pygame.Rect(start + i * (width + 16), BOXES_Y, width, 46)
             shaking: Any = self.box_shakes.get(id(member))   # (19d) its owner was just hit
             if shaking is not None:
                 if self.time - shaking >= BOX_SHAKE[0]:
@@ -1593,6 +1672,8 @@ class BattleScreen:
             text = fit_text(self.font, self.flavor, rect.width - 80)
             surface.blit(self.font.render(text, True, WHITE), (rect.x + 40, rect.y + 30))
             return
+        if self._buttons_stay():
+            self._draw_commands(surface, away=True)
         options = self._options()
         cells, columns = self._cells(len(options))
         col_w = (rect.width - 120) // columns
@@ -1677,7 +1758,7 @@ class BattleScreen:
 
     def _draw_foe_bars(self, surface, foe, x, y):
         """(19f.1) An enemy's HP and mercy in a list, as bars, with the sliver above its HP that
-        fills up as it gets TIRED (none for an enemy that never does)."""
+        fills up as it gets TIRED (none until it starts to: 20.5a fix 1)."""
         percent = math.ceil(100 * foe.hp / foe.max_hp)
         for i, (word, value, colour, back) in enumerate((("HP", percent, FOE_HP, HP_BG),
                                                          ("MERCY", foe.mercy, YELLOW, MERCY_BG))
@@ -1690,25 +1771,35 @@ class BattleScreen:
             surface.fill(colour, (bar.x, bar.y, round(bar.width * max(0, min(100, value)) / 100), bar.height))
             text = self.small.render(f"{value}%", True, (0, 0, 0) if value >= 50 else WHITE)
             surface.blit(text, text.get_rect(center=(bar.centerx, bar.centery)))
-            if i == 0 and foe.enemy.tires:
+            if i == 0 and foe.enemy.tires and foe.tiredness > 0:
                 sliver = pygame.Rect(bar.x, bar.y - 7, bar.width, 4)
                 surface.fill(TIRED_BG, sliver)
                 surface.fill(TIRED_COLOUR, (sliver.x, sliver.y, round(sliver.width * foe.tiredness / 100), sliver.height))
 
-    def _draw_commands(self, surface):
+    @staticmethod
+    def _buttons_stay():
+        """(20.5a fix 1) While a list is open: are the buttons still above it, dimmed?"""
+        return True
+
+    def _draw_commands(self, surface, away=False):
+        """The buttons. `away`: a list is open, so they're dimmed, and the one it's from keeps some of its colour."""
         width, gap = COMMAND_W, COMMAND_GAP
+        picked = self._came_from() if away else self.cursor
         total = len(self.commands) * width + (len(self.commands) - 1) * gap
         x = (self.size[0] - total) // 2
         for i, (name, enabled) in enumerate(self.commands):
             up: float = self.nudges.get(i, 0)
             rect = pygame.Rect(x + i * (width + gap), COMMAND_Y + round(up), width, 48)   # (19d: picked: up)
-            selected = i == self.cursor
-            color = ORANGE if selected and enabled else (WHITE if enabled else DISABLED)
+            selected = i == picked
+            if away:
+                color = DIM_ORANGE if selected else DIM if enabled else DIM_OFF
+            else:
+                color = ORANGE if selected and enabled else (WHITE if enabled else DISABLED)
             pygame.draw.rect(surface, (0, 0, 0), rect)
             pygame.draw.rect(surface, color, rect, width=3 if selected else 2)
             label = self.font.render(name, True, color)
             surface.blit(label, label.get_rect(center=(rect.centerx + (8 if selected else 0), rect.centery)))
-            if selected:   # (19d fix 1: it glides from button to button)
+            if selected and not away:   # (19d fix 1: it glides from button to button)
                 _heart(surface, *ui.GLIDE.at((id(self), "commands"), rect.x + 10, rect.centery - 7))
 
     def _draw_bar(self, surface):
@@ -1789,6 +1880,31 @@ class BattleScreen:
                 surface.blit(text, rect)
                 if selected:
                     _heart(surface, *ui.GLIDE.at((id(self), "gameover"), rect.x - 32, rect.centery - 7))
+
+
+def ground_below(picture, size):
+    """(20.5a fix 1) What's under a world's own background, which only covers the top: the colours along its bottom
+    edge, going on downwards and getting darker."""
+    wide, high = picture.get_size()
+    edge = pygame.transform.scale(picture.subsurface((0, high - 6, wide, 6)), (wide, 1))
+    colours = [edge.get_at((x, 0))[:3] for x in range(0, wide, max(1, wide // 160))]
+    soft, reach = [], 6   # (each as the average of those around it, so it isn't stripes)
+    for i in range(len(colours)):
+        near = colours[max(0, i - reach):i + reach + 1]
+        soft.append(tuple(sum(c[part] for c in near) / len(near) for part in range(3)))
+    small = pygame.Surface((len(soft), max(1, size[1] // 10)))
+    for y in range(small.get_height()):
+        light = 0.75 - 0.5 * y / small.get_height()
+        for x, colour in enumerate(soft):
+            small.fill(tuple(round(c * light) for c in colour), (x, y, 1, 1))
+    return pygame.transform.scale(small, size)
+
+
+def stand_at(index, count, foe=False):
+    """(20.5a fix 1) Where somebody stands in a battle (their feet): the `index`th of `count` on their side."""
+    taken = TAKEN[max(1, min(count, len(PLACES)))]
+    x, y = PLACES[taken[max(0, min(index, len(taken) - 1))]]
+    return (SCREEN_WIDTH - x if foe else x), y
 
 
 def _arc(home, p):

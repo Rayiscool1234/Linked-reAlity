@@ -14,6 +14,7 @@ or the answer isn't a version, it stays quiet.
 """
 import re
 import threading
+from typing import Any
 import urllib.request
 from urllib.parse import unquote, urlsplit
 
@@ -61,6 +62,7 @@ class UpdateNotice:
     def __init__(self, ask=newest_page):
         self.ask = ask
         self.version, self.url = "", ""
+        self.button: Any = None   # (20.5a fix 1) the title screen's button for it (main.py)
         self._found = None
         self._thread = None
 

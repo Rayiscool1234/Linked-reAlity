@@ -1576,10 +1576,11 @@ class Overworld:
 
     # --- Drawing ---
 
-    def draw(self, screen):
+    def draw_room(self, view):
+        """The room and everyone in it onto `view`, in the room's own pixels, from the camera's corner on. Returns the
+        name tags to put over it: [(name, x, top)], in the room. (20.5a fix 1: apart from draw(), for titlerooms.py.)"""
         room, p = self.room, self.player
         cam_x, cam_y = self.camera
-        view = self.view
         view.fill((0, 0, 0))
         view.fill(room.background, (-cam_x, -cam_y, room.width, room.height))
 
@@ -1635,7 +1636,12 @@ class Overworld:
                 ghost.set_alpha(150)
                 view.blit(ghost, (round(x - frame.origin[0] - cam_x), round(y - frame.origin[1] - cam_y)))
         room.draw(view, cam_x, cam_y, above=True)
+        return tags
 
+    def draw(self, screen):
+        view = self.view
+        tags = self.draw_room(view)
+        cam_x, cam_y = self.camera
         vw, vh = view.get_size()
         dx, dy = self._shake_offset()   # (19e)
         if dx or dy:

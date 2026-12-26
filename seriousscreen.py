@@ -38,6 +38,7 @@ class SeriousScreen(DuelScreen):
     verdict_until: Any = None
     picked = 0                    # SPARE or FINISH
     fell = False                  # finished: the heart breaks before it's over
+    GRID = ((20, 2, 6), (82, 16, 26), 26)   # red, and quicker
 
     def start_fight(self, begin, stakes, world, **options):
         """begin: the server's message; stakes: (yours, theirs) in words; options: start_duel()'s."""
@@ -119,6 +120,7 @@ class SeriousScreen(DuelScreen):
         self.choosing = False
         self.plans, self.clock_until = {}, None
         self.phase, self.wait_text = "wait", "* ..."
+        self.aside_until = 0.0   # (20.5a fix 1: the text box comes up at once)
 
     def _verdict(self, how: Any, winner, lines, left):
         self._stand_by()
@@ -191,18 +193,6 @@ class SeriousScreen(DuelScreen):
             return sheet.battle_frame("down", self.time, self.foe_form, facing="left")
         return super()._foe_frame(foe, sheet, animation)
 
-    def _draw_background(self, surface):
-        if self.background is not None:
-            super()._draw_background(surface)
-            return
-        surface.fill((20, 2, 6))
-        shift = int(self.time * 26) % 40
-        for x in range(-40 + shift, self.size[0], 40):
-            surface.fill((82, 16, 26), (x, 0, 2, 380))
-        for y in range(-40 + shift, 380, 40):
-            surface.fill((82, 16, 26), (0, y, self.size[0], 2))
-        surface.fill((0, 0, 0), (0, 380, self.size[0], self.size[1] - 380))
-
     def _draw_status(self, surface):
         super()._draw_status(surface)
         if any(words != "nothing" for words in self.stakes):   # (over each one's HP)
@@ -218,7 +208,7 @@ class SeriousScreen(DuelScreen):
         if self.active and self.phase == "verdict":
             self._draw_verdict(surface)
         if self.active and self.phase in ("verdict", "wait") and self.verdict_until is not None and not self.ended:
-            draw_clock(surface, self.small, self.verdict_until - self.time)
+            draw_clock(surface, self.small, self.verdict_until - self.time, self._ui_dy())
 
     def _draw_verdict(self, surface):
         rect = self.box.bottom_rect.move(0, self._ui_dy())
