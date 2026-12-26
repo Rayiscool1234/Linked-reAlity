@@ -18,9 +18,10 @@ default) or "visited" (the others are "???" until you've been there). Being some
 the flag been_<area> (been_flag), whichever way the world chose.
 
 A room also says which battles can start in it: "battles" in its placed file's "room"
-({"enemies": false, "friendly": false, "story": false}; what's left out is as the map
-says), or a string "no_battles" map property in Tiled ("enemies, friendly"). All are on
-unless they're turned off; a server's rules still come first.
+({"enemies": false, "friendly": false, "serious": false, "story": false}; what's left out is
+as the map says), or a string "no_battles" map property in Tiled ("enemies, friendly"). All are
+on unless they're turned off; a server's rules still come first. (20.5a) Where friendly battles
+are off, so are serious fights, unless the room says {"serious": true}.
 
 (19f.3) What games are played with is read here too, for the server (games.py): signs
 (kind "game"), seats ("seat") and hiding spots ("spot"), placed, or Tiled objects of class
@@ -36,9 +37,10 @@ from typing import Any
 MAX_AREA = 30                    # letters in an area's name
 MAX_ROOM_BYTES = 16 * 1024 * 1024
 SHOWS = ("all", "visited")       # manifest "travel"
-BATTLES: Any = ("enemies", "friendly", "story")   # what a room can turn off (serious fights will join them)
-BATTLE_NAMES = {"enemies": "Enemies", "friendly": "Friendly", "story": "Story"}
+BATTLES: Any = ("enemies", "friendly", "serious", "story")   # what a room can turn off (serious: 20.5a)
+BATTLE_NAMES = {"enemies": "Enemies", "friendly": "Friendly", "serious": "Serious", "story": "Story"}
 NO_BATTLES = {"enemies": "There are no enemies here.", "friendly": "There are no friendly battles in this room.",
+              "serious": "There are no serious fights in this room.",
               "story": "There are no battles in this room."}
 GAMES = ("dodge", "chairs", "hide")                # (19f.3) what a sign can start (games.py)
 GAME_CLASSES = {"game_sign": "game", "game_seat": "seat", "game_spot": "spot"}   # Tiled class -> placed kind
@@ -76,9 +78,12 @@ def spawn_name(thing_id, source="placed"):
 
 
 def battles_off(text):
-    """The battles a "no_battles" map property turns off, as a set."""
+    """The battles a "no_battles" map property turns off, as a set (or the set placelib worked out)."""
+    if isinstance(text, set):
+        return set(text)
     words = re.split(r"[^a-z]+", text.lower()) if isinstance(text, str) else ()
-    return set(BATTLES) if "all" in words else {kind for kind in BATTLES if kind in words}
+    off = set(BATTLES) if "all" in words else {kind for kind in BATTLES if kind in words}
+    return off | {"serious"} if "friendly" in off else off   # (20.5a: a room without friendly battles has no serious ones)
 
 
 def clean_battles(raw):
@@ -87,7 +92,10 @@ def clean_battles(raw):
 
 
 def with_battles(off: Any, change):
-    """The set of battles that are off, after a layer's "battles" on top of it."""
+    """The set of battles that are off, after a layer's "battles" on top of it. (20.5a) Serious fights
+    go with friendly battles, unless the layer says something about them too."""
+    if "friendly" in change and "serious" not in change:
+        change = dict(change, serious=change["friendly"])
     return {kind for kind in BATTLES if not change.get(kind, kind not in off)}
 
 

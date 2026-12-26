@@ -1080,8 +1080,7 @@ def apply(world, room_id, tmap, layer, source="placed", cleaned=None):
     if "world" in room:   # (19g.1)
         tmap.properties["world"] = room["world"]
     if room.get("battles"):
-        tmap.properties["no_battles"] = " ".join(sorted(with_battles(battles_off(tmap.properties.get("no_battles")),
-                                                                     room["battles"])))
+        tmap.properties["no_battles"] = with_battles(battles_off(tmap.properties.get("no_battles")), room["battles"])
 
     objects = []
     first = _NEXT_OBJECT_ID if source == "placed" else _NEXT_OBJECT_ID * 2

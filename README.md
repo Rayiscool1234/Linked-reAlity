@@ -8,7 +8,7 @@
 <p align="center">
   <img alt="Python 3.13" src="https://img.shields.io/badge/python-3.13-3776AB?logo=python&logoColor=white">
   <img alt="pygame 2.6" src="https://img.shields.io/badge/pygame-2.6-2E8B57">
-  <img alt="Progress: step 20c of 20" src="https://img.shields.io/badge/progress-step%2020c%20of%2020-FFD700">
+  <img alt="Progress: step 20.5a of 20.5" src="https://img.shields.io/badge/progress-step%2020.5a%20of%2020.5-FFD700">
   <img alt="Status: in development" src="https://img.shields.io/badge/status-in%20development-orange">
 </p>
 
@@ -49,6 +49,7 @@ from other people are safe to play.
 | 🎬 **Transitions** | The screen changes with style: battles start the DELTARUNE way (the party jumps to its spots, the enemy you walked into slides in) or the UNDERTALE way (the heart blinks on you and flies to FIGHT), and end by jumping back. Fades, a closing circle, blinds, diamonds and pixelating for warps. Each world picks its own, a battle can pick another (19b), and you can make your own in the game (**Create > Transitions**): layers on a timeline, keys you drag, curves, pictures and sounds, played between the world's own rooms and battles as you work (19c) |
 | ✨ **Effects** | Sparkles, dust and smoke: placed in rooms (going on for everyone there), played in transitions, and set in bullet patterns along with screen shakes and flashes (19d). Menus slide in and fade out with a heart gliding to the button you point at, messages and speech bubbles pop in, screens fade into each other, and a bobbing Z shows what you can talk to (19d fix 1). **Settings > Animations** turns the motion off |
 | 🤝 **Together** | Co-op battles (others nearby can ask to join yours) and friendly one-on-one battles between players |
+| 🩸 **Serious fights** | On a server, two players who both say yes fight over something: an item from each side, and money both put in. Lost HP stays lost. The winner spares the other, or finishes them and gets it all, and everyone's record shows. The server runs the fight and decides what hits (20.5a) |
 | 🎨 **Pattern editor** | Make bullet patterns in the game: a timeline, a live preview, test them with your own heart, fairness warnings; use them as your own attacks |
 | 👾 **Enemy and battle editors** | Make a world's enemies (**Create > Enemies**): stats, looks (import a sprite sheet), attacks, words, ACTs with effects, item drops, sounds and music, balance warnings. Put them in battles (**Create > Battles**) with allies, a background, music and their own rules. Fight either straight away. A battle with no music of its own (nor its enemies) plays the game's battle music, or the world's own `music/battle` (19e fix 1) |
 | 🏠 **Room editor** | Fill a world's rooms in the game (**Create > Maps**, then a map's rooms): people with pages, choices and effects, signs, chests, doors (locked ones too), spawn points, triggers, enemies to bump into, walls and decorations. Drag them into place, pick looks from a sprite library, change what was made in Tiled without touching the map, and walk around the room to try it |
@@ -312,6 +313,8 @@ Every format is explained at the top of the file that reads it:
 | Shops | [`shoplib.py`](shoplib.py) |
 | Players' shops on a server | [`playershops.py`](playershops.py) |
 | Trades between players | [`trades.py`](trades.py) |
+| Friendly battles, and their rules | [`duel.py`](duel.py), [`duelrules.py`](duelrules.py) |
+| Serious fights: the server's side, the game's, the stakes, and the fight on the screen | [`serious.py`](serious.py), [`seriousplay.py`](seriousplay.py), [`stakesscreen.py`](stakesscreen.py), [`seriousscreen.py`](seriousscreen.py) |
 | Parties | [`parties.py`](parties.py), [`partyplay.py`](partyplay.py) |
 | Companions | [`companions.py`](companions.py), [`companionplay.py`](companionplay.py), [`companionrelay.py`](companionrelay.py) |
 | The companion editor (Create > Companions), and where companions of your own are | [`companionlib.py`](companionlib.py), [`companioneditor.py`](companioneditor.py), [`companionmenu.py`](companionmenu.py) |
@@ -974,6 +977,38 @@ server.
 They're kept in `UserData/companions/`. **Export** and the library work for both kinds; what belongs to a world's story
 stays behind when one is imported into **Yours**. Players on a game older than 20c don't see players' own.
 
+### Serious fights (20.5a)
+
+Friendly battles cost nothing. A **serious fight** does. Press **Z** on someone and pick **Challenge >
+Serious** (or use the Players screen, or type **/fight** and their name). It only begins when both say yes.
+
+**The stakes.** Both see the same table: one item from each side, and an amount of money that both put
+in. Any change takes back both confirms, and nothing at stake is fine too. Key items can't be staked.
+
+**The fight** goes like a friendly battle, with what your character really has: the HP you came with, and
+**ITEM** from your own bag, used up for real. When both offer a draw in the same turn, it's a draw:
+everybody has their stake back, and the HP you lost stays lost.
+
+**The winner chooses** when the other is at 0 HP or gives up:
+
+| | The loser | The stakes |
+|---|---|---|
+| **SPARE** | stays there, with a little HP | go back to both |
+| **FINISH** | wakes up where they last saved | all go to the winner |
+
+**Leaving in the middle**, or losing the connection, stops the fight for a minute. Come back in that time
+and it goes on; the attack that was going on starts again. After that it's a loss, and the winner chooses.
+When the server closes, or even crashes, everybody has their stake back.
+
+**Records.** The Players screen, **Z** on someone, and **/record** show how their fights went on this server:
+won, lost, drawn, how many they spared or finished, and how often they gave up.
+
+**Settings > Chat > Serious fights** says who may ask you. The server's rules (**Fights**) turn them off, or
+give the winner some EXP, once a day for the same player. A room can be without them: **Battles here** on
+the room editor's Room tab. The server decides what hits by playing each attack itself with the keys that
+were pressed, and keeps what's at stake in `fights.json` and the records in `records.json` in its data
+folder. Both players need 20.5a or newer, and so does the server.
+
 ### Building a SOUL's ability (19f.2)
 
 A SOUL of your own colour has an ability you build. Until you do, it has a small one,
@@ -1024,8 +1059,9 @@ area's own door. A door can need a flag before it opens. The Room tab also says,
 world, whether the list names every area or only the ones you've been to (the others are "???").
 Being somewhere sets the flag `been_<area>`.
 
-**Battles here** (the Room tab too): a tick each for enemies, friendly battles and battles a story
-starts. All are on until you untick them, and a server's rules still come first.
+**Battles here** (the Room tab too): a tick each for enemies, friendly battles, serious fights (20.5a) and
+battles a story starts. All are on until you untick them, and a server's rules still come first. A room
+without friendly battles has no serious fights either, unless you tick them.
 
 **Games** are for servers, started and joined with **Z** at a **More > Game sign**; after 20 seconds
 (or when whoever started it says so) the game begins. No HP is lost and there's nothing to win but
@@ -1093,7 +1129,9 @@ Releases page, and says so on the title screen with a button that opens it. Noth
 - [x] Player parties: following, shared battles, talks the whole party is in, votes, and a party screen (20a)
 - [x] Companions a world's story sends along: walking behind, battles, equipment, talks and comments, and acting as one (20b)
 - [x] Making companions in the game, in the library, and players' own (20c)
-- [ ] Serious fights (20.5)
+- [x] Serious fights between two players: stakes, sparing or finishing, and records (20.5a)
+- [ ] Serious fights between parties, with companions (20.5b)
+- [ ] Rooms where anyone can be attacked (20.5c)
 
 ## ✦ Credits
 

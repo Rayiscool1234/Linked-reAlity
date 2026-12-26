@@ -292,6 +292,14 @@ class Moderation:
         self.server.log(f"[trade] {what}")
         self._refresh_staff()
 
+    def note_fight(self, a, b, what):
+        """(20.5a) How a serious fight went (serious.Fighter a and b): in the admin log."""
+        self._append("adminlog.jsonl", {"time": round(time.time()), "action": "fight", "by": a.player_id, "by_name": a.name,
+                                        "by_role": None, "target": b.player_id, "target_name": b.name, "reason": what,
+                                        "until": None})
+        self.server.log(f"[fight] {what}")
+        self._refresh_staff()
+
     def report_placed(self, player, thing, room_id, reason):
         """(16c.5) A report about something placed live (F > Report). Returns what to tell them."""
         if not reason:
@@ -658,6 +666,8 @@ def describe(entry):
         return f"In {entry.get('target_name', '?')}'s shop: {reason}"
     elif action == "trade":   # (16e) a trade between two players
         return f"Trade: {reason}"
+    elif action == "fight":   # (20.5a) a serious fight
+        return f"Fight: {reason}"
     else:
         text = f"{who}: {action} {target}"
     return f"{text}: {reason}" if reason else text

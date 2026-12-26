@@ -177,7 +177,7 @@ TIRED_MAX = 100
 
 
 class Buffed:
-    """Someone things can last a while on (battle.Member, duel.Side). Needs .at and
+    """Someone things can last a while on (battle.Member, duelrules.Side). Needs .at and
     .defending."""
     buffs: Any = None
     hp: Any

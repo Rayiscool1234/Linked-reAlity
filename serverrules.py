@@ -67,6 +67,10 @@ the file can also be written by hand:
     "trades": "everyone",            (16e) who may ask for a trade: "off", "staff" (anyone
                                      may accept a staff member's) or "everyone"; left out:
                                      "everyone"
+    "serious": {"mode": "agree",     (20.5a) serious fights (serious.py), where "pvp" is on too: "agree"
+                                     (both have to say yes) or "off"; left out: "agree"
+                "exp": "none"},      EXP for winning one: "none", "finish" (only for finishing the other)
+                                     or "win"; once a day for the same player. Left out: "none"
     "travel": true,                  (19f.3) false: travel doors don't open here
     "games": true,                   (19f.3) false: games at signs (games.py) can't be started here
     "parties": true,                 (20a) false: players can't make parties here (parties.py)
@@ -89,7 +93,7 @@ the file can also be written by hand:
 
 Players must agree to the rules before they can move around, and again whenever they
 change (the version is a fingerprint of everything except "editing" and
-"other_versions", "live", "shops" and "trades", which aren't agreed to). With no rules set at all
+"other_versions", "live", "shops", "trades" and "serious", which aren't agreed to). With no rules set at all
 there's nothing to agree to.
 """
 import hashlib
@@ -113,6 +117,8 @@ LIVE_LIMIT = 10                               # things each player may place (wi
 LIVE_LIMITS = (1, 50)
 PLAYER_SHOPS = ("off", "staff", "everyone")   # (16d) who may open their own shop
 TRADES = ("off", "staff", "everyone")         # (16e) who may ask for a trade
+SERIOUS = ("off", "agree")                    # (20.5a) how a serious fight starts
+SERIOUS_EXP = ("none", "finish", "win")       # ...and what winning one gives
 MAX_RULES = 50
 MAX_RULE_TEXT = 200
 MAX_APPROVED = 500            # fingerprints per kind (the rules travel to every player)
@@ -180,6 +186,8 @@ class ServerRules:
     live_rooms: list | None = None                         # ...rooms players may place in (None: all)
     player_shops: str = "everyone"                  # (16d) "off", "staff" or "everyone"
     trades: str = "everyone"                        # (16e) "off", "staff" or "everyone"
+    serious: str = "agree"                          # (20.5a) serious fights: "off" or "agree"
+    serious_exp: str = "none"                       # ...EXP for winning one: "none", "finish" or "win"
     travel: bool = True                             # (19f.3) travel doors work here
     games: bool = True                              # (19f.3) games can be started at their signs
     parties: bool = True                            # (20a) players can make parties
@@ -206,6 +214,8 @@ class ServerRules:
                 **({"live": self.live_dict()} if not self.live_default else {}),
                 **({"shops": {"players": self.player_shops}} if self.player_shops != "everyone" else {}),
                 **({"trades": self.trades} if self.trades != "everyone" else {}),
+                **({"serious": {"mode": self.serious, "exp": self.serious_exp}}   # (20.5a)
+                   if (self.serious, self.serious_exp) != ("agree", "none") else {}),
                 **({"travel": False} if not self.travel else {}),
                 **({"games": False} if not self.games else {}),
                 **({"parties": False} if not self.parties else {}),
@@ -270,6 +280,7 @@ class ServerRules:
         data.pop("live", None)             # (16c.5: who may place; nothing to agree to)
         data.pop("shops", None)            # (16d: who may open a shop; likewise)
         data.pop("trades", None)           # (16e: who may ask for a trade; likewise)
+        data.pop("serious", None)          # (20.5a: both agree to each fight; likewise)
         data.pop("travel", None)           # (19f.3: travel doors; likewise)
         data.pop("games", None)            # (19f.3: games at signs; likewise)
         data.pop("parties", None)          # (20a: parties; likewise)
@@ -582,6 +593,11 @@ def parse_rules(raw, world=None):
         result.trades = raw.get("trades", "everyone")
     else:
         problems.append('"trades" must be "off", "staff" or "everyone"')
+    serious: Any = raw.get("serious", {})   # (20.5a)
+    if isinstance(serious, dict) and serious.get("mode", "agree") in SERIOUS and serious.get("exp", "none") in SERIOUS_EXP:
+        result.serious, result.serious_exp = serious.get("mode", "agree"), serious.get("exp", "none")
+    else:
+        problems.append('"serious" must be {"mode": "off" or "agree", "exp": "none", "finish" or "win"}')
     result.editing = raw.get("editing", True) is not False
     return result, problems
 

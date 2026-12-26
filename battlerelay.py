@@ -118,7 +118,8 @@ class BattleRelay:
         for other in self.server.chat.near(player):
             if other is not player and other not in self.of and other.agreed and getattr(other, "editing", None) is None \
                     and getattr(other, "shopping", None) is None \
-                    and getattr(other, "trading", None) is None:   # (16d, 16e: nor someone shopping or trading)
+                    and getattr(other, "trading", None) is None \
+                    and getattr(other, "serious", None) is None:   # (16d, 16e, 20.5a: nor someone shopping, trading or fighting)
                 battle.invited.add(other)
                 other.conn.send({"t": "coop", "do": "invite", "battle": battle.id,
                                  "from": {"id": player.id, "name": player.name}})
@@ -129,7 +130,9 @@ class BattleRelay:
         if not battle and isinstance(message.get("battle"), int):
             battle = self.battles.get(message["battle"])
         refusal = None
-        if not battle:
+        if any(p.id == target and getattr(p, "serious", None) is not None for p in self.server.players.values()):   # (20.5a)
+            refusal = "That's a serious fight between two players: nobody else can join."
+        elif not battle:
             refusal = "That battle is already over."
         elif battle.duel:
             refusal = "That's a battle between two players: nobody else can join."
@@ -215,6 +218,8 @@ class BattleRelay:
             refusal = f"{target.name} is shopping right now."
         elif getattr(target, "trading", None) is not None:   # (16e)
             refusal = f"{target.name} is trading right now."
+        elif getattr(target, "serious", None) is not None or getattr(player, "serious", None) is not None:   # (20.5a)
+            refusal = "There's a serious fight to finish first."
         elif self.server.games.playing(player) or self.server.games.playing(target):   # (19f.3)
             refusal = "You're in a game right now." if self.server.games.playing(player) else f"{target.name} is in a game right now."
         elif player.room is None or target.room != player.room:
@@ -248,7 +253,8 @@ class BattleRelay:
                 refusal = "That challenge has expired."
             elif challenger.status != "joined" or challenger.conn.closed:
                 refusal = f"{challenger.name} isn't here any more."
-            elif challenger in self.of or player in self.of:
+            elif challenger in self.of or player in self.of or getattr(challenger, "serious", None) is not None \
+                    or getattr(player, "serious", None) is not None:   # (20.5a)
                 refusal = "One of you is in a battle already."
             elif not self.server.rules.pvp or self.server.rules.battles == "off":
                 refusal = "Battles between players are off on this server."

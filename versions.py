@@ -25,12 +25,12 @@ other versions away, serverrules.py).
 """
 import re
 
-VERSION = "20c"
+VERSION = "20.5a"
 OLD = "0.10"            # what every copy up to 16b called itself
 HISTORY = (OLD, "16b.5", "16c", "16c.5", "16d", "16e", "17a", "17b", "17b fix 1", "17c",
            "17c fix 1", "18a", "18a fix 1", "18b", "18c", "19a",
            "19b", "19c", "19d", "19d fix 1", "19e", "19e fix 1", "19e fix 2",
-           "19e fix 3", "19f.1", "19f.1.5", "19f.1.6", "19f.2", "19f.3", "19f.3 fix 1", "19f.3 fix 2", "19f.3 fix 3", "19g.1", "19g.2", "19.5", "20a", "20b", "20c")   # every version so far, oldest first (each delivery adds its own)
+           "19e fix 3", "19f.1", "19f.1.5", "19f.1.6", "19f.2", "19f.3", "19f.3 fix 1", "19f.3 fix 2", "19f.3 fix 3", "19g.1", "19g.2", "19.5", "20a", "20b", "20c", "20.5a")   # every version so far, oldest first (each delivery adds its own)
 
 # Things a server (or another player's game) needs for a feature, with the first version
 # that has it. Screens grey out what the other side's version doesn't have, saying why.
@@ -50,6 +50,7 @@ FEATURES = {
     "chairs_timer": "19f.3 fix 2",   # musical chairs: stand still for 3 seconds and you're out (games.py)
     "companions": "20b",       # a world's companions (companions.py, companionrelay.py, companionplay.py)
     "own_companions": "20c",   # companions players made themselves (companionlib.py), and the library's
+    "serious": "20.5a",        # fights with something at stake, run by the server (serious.py)
     "parties": "20a",          # players who stay together (parties.py, partyplay.py)
     "look_faces": "19f.1.5",   # up to 64 faces, a look's own among them (portraits.py, lookfaces.py)
 }

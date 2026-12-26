@@ -198,6 +198,8 @@ class PlayerShops:
             why = "You're busy right now."
         elif getattr(seller, "trading", None) is not None:   # (16e)
             why = f"{seller.name} is trading right now."
+        elif getattr(player, "serious", None) is not None or getattr(seller, "serious", None) is not None:   # (20.5a)
+            why = "There's a serious fight to finish first."
         elif self.rules.stat("money").off:
             why = "Money isn't used on this server, so nothing can be bought or sold."
         if why is not None:

@@ -262,13 +262,17 @@ class Chat:
             self.report(f"This server's version ({shown_version(self.session.server_version)}) can't do "
                         f"trades: they need {shown_version(FEATURES['trades'])} or newer on the server.")
             return
+        if word and word.group(1).lower() in ("fight", "record") and not self.session.server_has("serious"):   # (20.5a)
+            self.report(f"This server's version ({shown_version(self.session.server_version)}) has no serious "
+                        f"fights: they need {shown_version(FEATURES['serious'])} or newer on the server.")
+            return
         self.session.send_chat(text, ooc, face)
 
     # Names the server uses for commands (never taken as poses)
     session_commands = {"me", "shout", "whisper", "w", "ooc", "msg", "pm", "tell", "reply", "r", "roll",
                         "dice", "flip", "afk", "who", "help", "report", "mute", "unmute", "kick", "ban",
                         "unban", "role", "reports", "adminlog", "place", "unstuck", "shop", "trade",
-                        "party", "p", "follow"}
+                        "party", "p", "follow", "fight", "record"}
 
     def _clean(self, text):
         """Text as you see it: with the word filter on, listed words are starred out."""

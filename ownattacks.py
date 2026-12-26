@@ -37,7 +37,7 @@ from typing import Any
 from bullets import CENTER, MAX_BULLETS, STEP, Wave
 from patterns import BLUE, COLORS, MAX_FILE_BYTES, MAX_SPAWNERS, ORANGE, parse_pattern
 
-STRONGEST = 3.0          # the strongest a timing bar makes an attack (duel.STRENGTH_HIGH)
+STRONGEST = 3.0          # the strongest a timing bar makes an attack (duelrules.STRENGTH_HIGH)
 OWN = "@"                # own attacks in a character's attacks: "@<pattern id>"
 MAX_OWN = 4
 LOOKALIKE = 90           # a normal bullet's colour this close to blue or orange is shown white

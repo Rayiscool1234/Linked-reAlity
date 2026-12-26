@@ -62,7 +62,7 @@ import contest   # (19f.3)
 import maplib
 import placelib as lib
 import worldfiles as wf
-from areas import BATTLE_NAMES, MAX_AREA, SIDES, battles_off, clean_area, clean_side
+from areas import BATTLE_NAMES, MAX_AREA, SIDES, battles_off, clean_area, clean_side, with_battles
 from editorkit import DARK, HISTORY, OK, RED, WARN, History, Hot, held_ctrl, held_shift
 from formeditor import FormEditor
 from overworld import _object_box
@@ -2039,8 +2039,10 @@ class RoomEditor(TilesTab, FormEditor):
         rows.append(self._header("Battles here", "the server's rules still come first"))   # (19f.3)
         for kind, tip in (("enemies", "Enemies and random battles. Off: the room's enemies aren't there."),
                           ("friendly", "Whether players can challenge each other in this room."),
+                          ("serious", "Fights with something at stake. Off by itself where friendly battles are off."),   # (20.5a)
                           ("story", "Battles a story or a script starts here.")):
-            rows.append(self._toggle_row(BATTLE_NAMES[kind], ("room", "battles", kind), tip, default=kind not in self.map_off))
+            on = kind not in with_battles(self.map_off, {k: v for k, v in (self.model["room"].get("battles") or {}).items() if k != kind})
+            rows.append(self._toggle_row(BATTLE_NAMES[kind], ("room", "battles", kind), tip, default=on))
         has_enter = "enter" in self.model["room"]
 
         def no_enter():

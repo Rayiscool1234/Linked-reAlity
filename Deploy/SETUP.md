@@ -238,6 +238,13 @@ sudo systemctl restart linked-reality-master linked-reality-relay
 Hosts need this version for worlds over 10 MB, since the host's game is what said no. Who
 joins can have an older one.
 
+### Updating to 20.5a
+
+Nothing changes for the master or the relay. A world server needs the new game files for serious
+fights: `bash ~/linked-reality/Deploy/update.sh` copies them and restarts it. What's at stake while a
+fight goes on is in `fights.json` in the server's data folder, and everybody's record in `records.json`:
+back them up with the rest of it.
+
 ### Updating to 20c
 
 The master needs the new `library.py` (the library takes companions now), and a world server the new

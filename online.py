@@ -94,6 +94,7 @@ class OnlineSession:
         self.companion_looks: set = set()   # (20c) the looks of companions the player made
         self.speaking_as = None  # (20b) [their player's id, companion's id] while you act as one
         self.trade_events = []   # (16e) trades: for the game (tradescreen.py; the server's is trades.py)
+        self.fight_events = []   # (20.5a) serious fights: for seriousplay.py (the server's is serious.py)
         world = overworld.world
         world.live = self.live
         world.shared_look = self.look_shared
@@ -214,6 +215,8 @@ class OnlineSession:
             self.shop_events.append(message)
         elif kind == "trade":   # (16e)
             self.trade_events.append(message)
+        elif kind == "fight":   # (20.5a)
+            self.fight_events.append(message)
         elif kind == "party":   # (20a)
             self.party_events.append(message)
         elif kind == "companion":   # (20b)
@@ -446,6 +449,14 @@ class OnlineSession:
 
     def take_trade(self):
         events, self.trade_events = self.trade_events, []
+        return events
+
+    def send_fight(self, action, **fields):
+        """(20.5a) Tell the server something about a serious fight (serious.py lists the actions)."""
+        self.client.send(dict(fields, t="fight", do=action))
+
+    def take_fights(self):
+        events, self.fight_events = self.fight_events, []
         return events
 
     def send_game(self, action, **fields):

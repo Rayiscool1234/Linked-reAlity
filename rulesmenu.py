@@ -41,7 +41,9 @@ from ui import (GREY, WHITE, YELLOW, Button, Columns, Cycle, Label, ListBox, Men
                 Toggle, Widget, play_sound, wrap_text)
 from versions import MISSING as VERSION_MISSING
 
-TABS = ("Rules", "Looks", "Items", "Stats", "Battles", "Magic", "Placing", "People")   # (Magic: 19f.1; People: 19f.3)
+TABS = ("Rules", "Looks", "Items", "Stats", "Battles", "Fights", "Magic", "Placing", "People")   # (Magic: 19f.1; People: 19f.3; Fights: 20.5a)
+SERIOUS_NAMES = {"agree": "Both agree", "off": "Off"}   # (20.5a)
+SERIOUS_EXP_NAMES = {"none": "None", "finish": "For finishing", "win": "For any win"}
 OLD_SPELL_NAMES = {None: "As the world says", True: "On", False: "Off"}
 LIVE_NAMES = {"off": "Off", "staff": "Staff only", "everyone": "Everyone"}
 LIVE_LIMITS = (1, 3, 5, 10, 20, 50)
@@ -223,6 +225,7 @@ class RulesScreen:
     parties_ok: bool
     companions_ok: bool
     own_ok: bool
+    serious_ok: bool
     players: list
     cast: Any
     person: Any
@@ -266,7 +269,7 @@ class RulesScreen:
 
     def open(self, rules, world, mode="view", title="Rules", note=None, character_note=None,
              editable=True, versions=True, placing=True, shops=True, trades=True, share=True, magic=True, built=True,
-             people=True, parties=True, companions=True, own_companions=True, players=(), **callbacks):
+             people=True, parties=True, companions=True, own_companions=True, serious=True, players=(), **callbacks):
         """callbacks: on_back(), on_agree(), on_leave(), on_save(rules) as the mode needs
         (on_save returns a problem to show, or None); live: what to say after saving.
         versions: False when the server's version has no rule for other versions."""
@@ -280,6 +283,7 @@ class RulesScreen:
         self.parties_ok = parties   # (20a) False: ...nor parties
         self.companions_ok = companions   # (20b) False: ...nor companions
         self.own_ok = own_companions      # (20c) ...nor players' own
+        self.serious_ok = serious         # (20.5a) False: ...nor serious fights
         self.players = list(players)   # (19f.3) [(player id, name)] who can act as someone
         self.cast = None               # (19f.3) the world's characters, once the tab asks
         self.person = None             # (19f.3) the picked one's key
@@ -364,7 +368,7 @@ class RulesScreen:
         self.tabs.show(TABS[index])
         editing = self.mode == "edit"
         builder = (self._rules_tab, self._looks_tab, self._items_tab, self._stats_tab, self._battles_tab,
-                   self._magic_tab, self._placing_tab, self._people_tab)[index]
+                   self._fights_tab, self._magic_tab, self._placing_tab, self._people_tab)[index]
         self.body.set_widgets(builder(editing))
         self.menu.layout()
 
@@ -397,6 +401,10 @@ class RulesScreen:
                                      {"all": "Every room", "only": "Only these"}, padding=4)
         self.live_room_list = ListBox(f, s, BODY[0], rows=3, on_select=self._toggle_live_room,
                                       empty_text="This world has no rooms", toggles=True)
+        # Serious fights (20.5a)
+        self.serious_text = TextBlock(s, BODY[0], lines=8)
+        self.serious_mode = Cycle("Serious fights", s, list(SERIOUS_NAMES), "agree", self._set_serious, SERIOUS_NAMES, padding=4)
+        self.serious_exp = Cycle("EXP for the winner", s, list(SERIOUS_EXP_NAMES), "none", self._set_serious, SERIOUS_EXP_NAMES, padding=4)
         # Companions (20b): on the People tab
         self.companions_mode = Cycle("Companions", s, [True, False], True, self._set_companions, {True: "On", False: "Off"}, padding=4)
         self.companion_twice = Cycle("Same one", s, [None, False, True], None, self._set_companions,
@@ -1045,6 +1053,37 @@ class RulesScreen:
                          ("Between players", [self.pvp_toggle, self.pvp_states_toggle, self.attack_mode,   # (19a: states)
                                               self.own_toggle, self.own_bullets, self.own_speed, self.own_length])],
                         self.small, SIDE_BY_SIDE), self.spell_list]
+
+    # --- (20.5a) Fights tab: serious fights ---
+
+    def _fights_tab(self, editing):
+        rules = self.rules
+        if not self.serious_ok:
+            self.serious_text.set_lines([("This server's version doesn't have serious fights.", GREY)])
+            return [self.serious_text]
+        off = rules.serious == "off" or not rules.pvp or rules.battles == "off"
+        words = [("A serious fight has something at stake: an item from each side, and money both put in.", WHITE),
+                 ("Lost HP stays lost. The winner spares the other, or finishes them and gets both stakes.", WHITE)]
+        if off:
+            words = [("Serious fights are off on this server." if rules.serious == "off" else
+                      "There are none while battles between players are off (the Battles tab).", WHITE)]
+        if editing:
+            self.serious_mode.set_value(rules.serious)
+            self.serious_exp.set_value(rules.serious_exp)
+            self.serious_exp.enabled = rules.serious != "off"
+            self.serious_text.set_lines(words + [("A room can turn them off for itself (the room editor's Room tab).", GREY)])
+            return [Row([self.serious_mode, self.serious_exp], spacing=50), self.serious_text]
+        if not off:
+            words += [("They only begin when both say yes.", WHITE),
+                      ({"none": "Winning gives no EXP.", "finish": "Finishing someone gives EXP, once a day for the same player.",
+                        "win": "Winning gives EXP, once a day for the same player."}[rules.serious_exp if rules.rewards else "none"], WHITE)]
+        self.serious_text.set_lines(words)
+        return [self.serious_text]
+
+    def _set_serious(self, _value=None):
+        self.rules.serious, self.rules.serious_exp = self.serious_mode.value, self.serious_exp.value
+        self._changed()
+        self.show_tab(self.tab)
 
     def _companion_words(self):
         """(20b) The rules for companions, in a line."""

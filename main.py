@@ -34,7 +34,8 @@ from battle import SPELLS, BattleDef, BattleError, EnemyAttack, EnemyDef, Fight,
 import battlescreen   # (19d: COLOUR_NUMBERS, a Settings switch)
 from coop import (ASK_TIME as JOIN_ASK_TIME, MAX_PLAYERS, Coop, CoopBattleScreen, companion_member, companion_stats,
                   companions_from, joiner, joiner_stats)
-from duel import Duel, DuelScreen, side_from
+from duel import DuelScreen
+from duelrules import Duel, side_from
 from patterns import PatternBook
 from ownattacks import OWN as OWN_ATTACK, Limits, pack as pack_own, unpack as unpack_own
 from patternlib import USER_PATTERNS_DIR, list_patterns, yours
@@ -52,6 +53,9 @@ from shopeditor import ShopEditor
 from shopscreen import ShopScreen, WorldShopView
 from playershop import Keeping, PlayerShopView, ShopSetup, keep_setup, load_setup
 from tradescreen import TradeScreen
+from stakesscreen import StakesScreen   # (20.5a: serious fights)
+from seriousscreen import SeriousScreen
+from seriousplay import SeriousPlay
 from charmenu import CharacterMenu
 from chatui import Chat
 from emotemenu import EmoteMenu, pose_names
@@ -84,6 +88,7 @@ from saves import (Progress, SaveError, load_progress, play_time_text, progress_
                    write_progress)
 from server import Server
 from serverrules import load_rules, parse_rules, save_rules
+from serious import shown_record   # (20.5a)
 from settings import load_settings, save_settings, set_setting
 from versions import MASTER_SERVER   # (19e fix 2)
 from sprites import SpriteError, SpritePreview, load_look, load_look_file
@@ -199,6 +204,7 @@ chat = Chat(font, small_font, panel, audio, settings, report=toast.show, textbox
             on_form=lambda name: form_command(name))  # chatui.py
 battle_screen = CoopBattleScreen(font, small_font, panel, audio, WINDOW_SIZE)   # battlescreen.py, coop.py
 duel_screen = DuelScreen(font, small_font, panel, audio, WINDOW_SIZE)   # battles between players: duel.py
+serious_screen = SeriousScreen(font, small_font, panel, audio, WINDOW_SIZE)   # (20.5a) with something at stake: seriousscreen.py
 version_label = small_font.render(f"Version {shown_version(GAME_VERSION)}", True, GREY)   # (16b.5)
 dim = pygame.Surface(WINDOW_SIZE)  # darkens the world behind the pause menu
 dim.set_alpha(140)   # (19d fix 1: DIM_ALPHA; draw_menus fades it with the menus)
@@ -465,6 +471,14 @@ bring_list = BringList(panel, screen_center, font, small_font,   # (20c) C > PAR
                        on_close=lambda: open_character_menu(game.menu_from_pause, "party"))
 shop_setup = ShopSetup(font, small_font)   # (16d) /shop: your own shop; playershop.py
 trade_screen = TradeScreen(font, small_font, panel)   # (16e) a trade, over the world; tradescreen.py
+stakes_screen = StakesScreen(font, small_font, panel)   # (20.5a) what's at stake in a serious fight; stakesscreen.py
+
+
+def table_open():
+    """(20.5a) Whether a trade or the stakes of a serious fight are on the table: they stand still for it."""
+    return trade_screen.visible or stakes_screen.visible
+
+
 live_menu = Menu(panel, screen_center, size=(620, None), padding=(40, 20), spacing=8)   # 16c.5: /place and F
 import_where = ImportWhere(panel, screen_center, font, small_font)   # (17b) the one Import's "Into which world?"
 world_name_menu = Menu(panel, screen_center, size=(860, None), spacing=12)   # (17b) Worlds > Duplicate
@@ -846,6 +860,9 @@ def leave_world_from_pause():
     if game.server is not None and others:
         ask(f"Stop hosting? {len(others)} other player{'s' if len(others) != 1 else ''} "
             "will be disconnected.", on_yes=return_to_title, back_to=pause_menu)
+    elif game.state == "battle" and game.view is serious_screen and not serious_screen.ended:   # (20.5a)
+        ask("Leave in the middle of a serious fight? It waits for a minute. After that, it counts as a loss.",
+            on_yes=return_to_title, back_to=pause_menu, yes="Leave", no="Cancel")
     else:
         return_to_title()
 
@@ -975,21 +992,21 @@ def joining_me():
     return me
 
 
-def battle_intro(transition, overworld, begin, walked_into=True, then=None):
+def battle_intro(transition, overworld, begin, walked_into=True, then=None, view: Any = battle_screen):
     """(19b) Play a battle's start transition: the room until its swap (begin() puts the
     battle on screen), then the battle, which waits for it to end (then then()). The party,
     the enemy you walked into and your SOUL are drawn moving by it, so they don't stand in
     the room meanwhile."""
     stage = None
     if transition is not None and transition.special:
-        stage, overworld.hidden = battle_stage(battle_screen, overworld, walked_into=walked_into)
+        stage, overworld.hidden = battle_stage(view, overworld, walked_into=walked_into)
     game.battle_starting = True
     if transition is not None:
-        battle_screen.hold_ui()   # (19d: the party's boxes and the buttons slide up once it's over)
+        view.hold_ui()   # (19d: the party's boxes and the buttons slide up once it's over)
 
     def ended():
         overworld.hidden.clear()
-        battle_screen.show_ui()
+        view.show_ui()
         if then is not None:
             then()
     play_transition(transition, begin, on_end=ended, stage=stage)
@@ -1290,6 +1307,9 @@ def offer_player(other):
         note = "Their shop is open." if not other.shopping else "Their shop is open (someone may be in it)."
     else:
         note = "(trading)" if other.trading else ""
+    record = shown_record(next((p for p in session.roster if isinstance(p, dict) and p.get("id") == other.id), None))
+    if record:   # (20.5a)
+        note = f"{note}  Serious fights: {record}".strip()
     show_live_menu(f"{other.name}'s shop" if shop else other.name, note, buttons)
     return True
 
@@ -1359,15 +1379,30 @@ def trade_why_not(other):
 
 
 def offer_to_challenge(player_id, name):
-    """Z on another player, or Challenge on the Players screen: ask first."""
+    """Z on another player, or Challenge on the Players screen: ask first. (20.5a) A friendly battle or
+    a serious fight, where there are both."""
     session = game.session
     if session is None or game.state != "overworld" or game.overworld.busy:
         return False
     if not session.rules.pvp or session.rules.battles == "off":
         toast.show("Battles between players are off on this server.")
         return True
-    if "friendly" in game.overworld.room.no_battles:   # (19f.3)
+    off = game.overworld.room.no_battles
+    serious = session.server_has("serious") and session.rules.serious != "off" and "serious" not in off \
+        and versions_has(session.version_of(player_id), "serious")
+    if "friendly" in off and not serious:   # (19f.3)
         toast.show(areas.NO_BATTLES["friendly"])
+        return True
+    if serious:
+        both = "friendly" not in off
+
+        def friendly():
+            session.send_coop("challenge", to=player_id, me=my_fighter())
+        ask(f"Challenge {name}? " + ("Nothing is lost in a friendly battle. " if both else "")
+            + "In a serious fight, lost HP stays lost, and something can be at stake.",
+            on_yes=friendly if both else lambda: serious_play.ask(player_id),
+            on_no=(lambda: serious_play.ask(player_id)) if both else None, back_to=False,
+            yes="Friendly" if both else "Serious", no="Serious" if both else "Cancel", third=("Cancel", None) if both else None)
         return True
     other = version_mismatch(name, session.version_of(player_id))   # (16b.5)
     ask(f"Challenge {name} to a friendly battle?" + (f" {other}" if other else ""),
@@ -1446,6 +1481,121 @@ def handle_challenge(message):
             show_duel(message["from"], state, lead=False)
 
 
+class FightHost:
+    """(20.5a) What the game lends seriousplay.SeriousPlay, your side of a serious fight."""
+    overworld = staticmethod(lambda: real_overworld())
+    name = staticmethod(lambda: game.character.name)
+    time = staticmethod(lambda: game.time)
+    keeping = staticmethod(lambda: game.keeping)
+    takes = staticmethod(lambda: settings.get("fight_requests") != "nobody")
+
+    @staticmethod
+    def toast(text, bad=False):
+        toast.show(text, ERROR_COLOR if bad else WHITE)
+
+    @staticmethod
+    def hush():
+        """The message at the bottom goes: something else is coming there."""
+        toast.time_left = 0.0
+
+    @staticmethod
+    def question(text, yes, no, words):
+        ask(text, on_yes=yes, on_no=no, back_to=False, yes=words[0], no=words[1])
+
+    @staticmethod
+    def drop_question():
+        if confirm_menu.visible or live_menu.visible:
+            close_menu()
+
+    @staticmethod
+    def can_be_asked():
+        return game.state == "overworld" and not game.walk_test and game.trade is None and game.trade_ask is None \
+            and games_play.contest is None and not game.battle_starting
+
+    @staticmethod
+    def free():
+        return free_for_party() and not game.overworld.busy and not chat.typing
+
+    @staticmethod
+    def fighter():
+        return my_fighter()
+
+    @staticmethod
+    def can_show(resume):
+        """Whether the fight can go on the screen now. When it was waiting for them to come back, whatever
+        the room does as they arrive makes way for it."""
+        overworld = game.overworld
+        if game.state != "overworld" or game.transition is not None or rules_screen.visible or overworld is None \
+                or game.battle_starting:
+            return False
+        if resume or overworld.busy:
+            overworld.stop_scripts()
+            textbox.close()
+        return True
+
+    @staticmethod
+    def show(begin, stakes, here):
+        show_fight(begin, stakes, here)
+
+    @staticmethod
+    def after(home):
+        """Once the fight is off the screen: finished, back to the last save."""
+        game.battle_done = None if home is None else lambda _outcome: FightHost.go_home(home)
+
+    @staticmethod
+    def go_home(home):
+        overworld, info = game.overworld, game.overworld.world.info
+        try:
+            spot = progress_from_dict(dict(home, format=1, state={}))
+        except ValueError:
+            spot = None
+        if spot is None or not overworld.resume(spot):
+            overworld.enter(info.start_room, info.start_spawn)
+        toast.show("Back to the last save.")
+
+
+def show_fight(begin, stakes, here):
+    """(20.5a) A serious fight, run by the server, on the screen (seriousscreen.py): the battle's intro, and then
+    here() says it's there."""
+    session, overworld = game.session, game.overworld
+    world, rules = overworld.world, session.rules
+    other: Any = begin.get("with") if isinstance(begin.get("with"), dict) else {}
+    limits = Limits.of(rules)
+    if begin.get("resume") is True:
+        my_fighter()   # (which of their own attacks can't be used here: game.duel_blocked)
+
+    def them():
+        return overworld.others.get(other.get("id"))
+
+    def sheet_for(seat):
+        return overworld.player.sprite if seat == begin.get("seat") else getattr(them(), "sheet", None)
+
+    def form_for(seat):
+        return overworld.player.form if seat == begin.get("seat") else getattr(them(), "form", None)
+    close_menu()
+    overworld.player.walking = False
+    game.battle_done = None
+    game.invite, game.invite_shown = None, False
+    serious_screen.soul_fill, serious_screen.states = soul_now(), rules.pvp_states
+    serious_screen.start_fight(
+        begin, stakes, world, on_end=finish_battle, net=session.send_fight, choose_time=rules.choose_time,
+        patterns=world.battles().patterns, sheet_for=sheet_for, alert=chat.alert, lock=chat.lock, spells=rules.spells,
+        own={begin.get("seat"): unpack_own(begin.get("you") or {}, limits, rules.own_attacks),
+             other.get("seat"): unpack_own(begin.get("them") or {}, limits, rules.own_attacks)},
+        blocked=game.duel_blocked, form_for=form_for)
+
+    def swap():
+        game.battle_starting = False
+        game.view, game.state = serious_screen, "battle"
+        chat.enter_battle(serious_screen)
+        session.send_status(True)
+        battle_music(world, None)
+    battle_intro(world.transition("battle_start", None), overworld, swap, walked_into=False, then=here, view=serious_screen)
+
+
+serious_play = SeriousPlay(serious_screen, stakes_screen, FightHost())
+
+
 def start_duel(opponent):
     """Your challenge was accepted: the battle runs in your game."""
     session, world = game.session, game.overworld.world
@@ -1507,7 +1657,8 @@ def finish_battle(outcome, choice):
     room with the battle's end transition, unless it was cancelled or ended in a Game Over
     (that has its own: the shattering heart, then Respawn or the title screen)."""
     overworld = game.overworld
-    fight = battle_screen.fight
+    view = game.view if game.view is serious_screen else battle_screen   # (20.5a)
+    fight = view.fight
     if outcome == "cancelled" or choice is not None or fight is None:
         overworld.hidden.clear()
         end_battle(outcome, choice)
@@ -1515,7 +1666,7 @@ def finish_battle(outcome, choice):
     transition = overworld.world.transition("battle_end", getattr(fight.battle, "end_transition", None))
     stage, hidden = None, set()
     if transition is not None and transition.special:
-        stage, hidden = battle_stage(battle_screen, overworld, walked_into=False)
+        stage, hidden = battle_stage(view, overworld, walked_into=False)
 
     def swap():
         overworld.hidden = hidden
@@ -1674,6 +1825,7 @@ def return_to_title(save=True):
         shop_editor.close()
     shop_setup.close()
     trade_screen.close()   # (16e)
+    serious_play.leaving()   # (20.5a)
     game.trade, game.trade_ask, game.trade_ask_shown = None, None, False
     game.party_ask, game.party_ask_shown = None, False   # (20a)
     if game.keeping.holding and game.overworld is not None:   # (16d: a sale half done goes back; 16e: a trade)
@@ -2254,9 +2406,10 @@ def show_session_rules():
                    parties=session.server_has("parties"),   # (20a)
                    companions=session.server_has("companions"),   # (20b)
                    own_companions=session.server_has("own_companions"),   # (20c)
+                   serious=session.server_has("serious"),   # (20.5a)
                    live="Sent. Everyone online gets the new rules once the server has them.")
     else:
-        open_rules("view", session.rules, world, f"Rules of {name}", back_to=pause_menu)
+        open_rules("view", session.rules, world, f"Rules of {name}", back_to=pause_menu, serious=session.server_has("serious"))
 
 
 def show_changed_rules():
@@ -4337,7 +4490,11 @@ settings_tabs = Tabs(small_font, 920, [   # (19.5)
         (watch(Cycle("Party invites", font, ["everyone", "nobody"], settings["party_invites"],
                      lambda value: set_setting(settings, "party_invites", value),
                      {"everyone": "Everyone", "nobody": "Nobody"}), "party_invites"),   # (20a)
-         "Who may invite to a party")], small_font, SETTINGS_WIDTH)),
+         "Who may invite to a party"),
+        (watch(Cycle("Serious fights", font, ["everyone", "nobody"], settings["fight_requests"],
+                     lambda value: set_setting(settings, "fight_requests", value),
+                     {"everyone": "Everyone", "nobody": "Nobody"}), "fight_requests"),   # (20.5a)
+         "Who may ask for a serious fight")], small_font, SETTINGS_WIDTH, spacing=6)),
     ("Online", None, Column([Row([master_mode_pick, master_field], spacing=24), master_note,   # (19e fix 2)
                              Button("Copy my player ID", font, (0, 0), copy_player_id),
                              Label("Server owners need it to make someone staff", small_font, color=GREY, padding=0)], spacing=8)),
@@ -6447,7 +6604,7 @@ def offer_trade_ask():
         return
     overworld = game.overworld
     if game.trade_ask_shown or any_submenu_open() or overworld.busy or chat.typing or rules_screen.visible \
-            or shop_setup.visible or trade_screen.visible or game.transition is not None:
+            or shop_setup.visible or table_open() or game.transition is not None:
         return
     game.trade_ask_shown = True
     session = game.session
@@ -6515,12 +6672,12 @@ def offer_party_ask():
 def free_for_party():
     """(20a) Nothing else is on screen, so a talk can start here or a question be asked."""
     return not (game.state != "overworld" or any_submenu_open() or rules_screen.visible or shop_setup.visible
-                or trade_screen.visible or game.transition is not None or games_play.contest is not None or game.walk_test)
+                or table_open() or game.transition is not None or games_play.contest is not None or game.walk_test)
 
 
 def free_to_comment():
     """(20b) Nothing is on screen that a companion's comment would get in the way of."""
-    return not (any_submenu_open() or shop_setup.visible or trade_screen.visible or game.transition is not None
+    return not (any_submenu_open() or shop_setup.visible or table_open() or game.transition is not None
                 or chat.typing or game.state != "overworld")
 
 
@@ -7204,6 +7361,9 @@ def handle_overworld_event(evt):
     if trade_screen.visible and not chat.typing and not any_submenu_open() and \
             not (evt.type == pygame.KEYDOWN and evt.key == pygame.K_ESCAPE) and trade_screen.handle_event(evt):
         return   # (16e: the trade screen; Escape still pauses, and T still opens the chat)
+    if stakes_screen.visible and not chat.typing and not any_submenu_open() and \
+            not (evt.type == pygame.KEYDOWN and evt.key == pygame.K_ESCAPE) and stakes_screen.handle_event(evt):
+        return   # (20.5a: likewise)
     # Chat first: while you type, every key is for it (T opens it, L the log; see chatui.py)
     if chat.handle_event(evt, can_open=TextField.focused is None and not rules_screen.visible):
         return
@@ -7289,6 +7449,7 @@ def update_session():
     offer_challenge()
     offer_trade_ask()   # (16e)
     offer_party_ask()   # (20a)
+    serious_play.update(session)   # (20.5a)
     if session.lost:
         return_to_title(save=False)
         toast.show(f"Disconnected: {session.lost}", ERROR_COLOR)
@@ -7443,7 +7604,7 @@ while running:
         game.play_time += dt
         games_play.update(dt)
         if not paused:
-            game.overworld.update(dt, NoKeys() if chat.typing or shop_setup.visible or trade_screen.visible
+            game.overworld.update(dt, NoKeys() if chat.typing or shop_setup.visible or table_open()
                                   else pressed())   # (16d, 16e: you stand still)
             if game.overworld.save_wanted and not game.overworld.busy:
                 save_progress()  # a new room, or a script's {"do": "save"}
@@ -7460,6 +7621,9 @@ while running:
         if trade_screen.visible:   # (16e: a trade, likewise)
             trade_screen.update(dt)
             trade_screen.draw(screen)
+        if stakes_screen.visible:   # (20.5a)
+            stakes_screen.update(dt)
+            stakes_screen.draw(screen)
         draw_menus(mouse_at)   # (19d fix 1: the dimming and menus, fading out too)
         chat.draw_ui(screen)   # the chat log and the box you type in, over everything
 

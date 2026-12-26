@@ -121,6 +121,8 @@ class Trades:
             return f"{who}{are} busy with a customer."
         if player.trading is not None:
             return f"{who}{are} trading right now."
+        if player.serious is not None:   # (20.5a)
+            return f"{who}{are} in a battle right now."
         if self.server.games.playing(player):   # (19f.3)
             return f"{who}{are} in a game right now."
         return None

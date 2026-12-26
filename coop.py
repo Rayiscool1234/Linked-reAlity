@@ -41,7 +41,7 @@ from typing import Any
 
 import pygame
 
-from abilities import BOOSTS, KINDS, clean_buffs, clean_elements
+from abilities import BOOSTS, clean_buffs
 import builtabilities as ba   # (19f.2)
 from battle import SPELLS, BattleDef, BattleError, Fight, Member, apply_effect
 from battlerelay import LEFT_REASON, MAX_PLAYERS
@@ -50,6 +50,7 @@ import souldraw   # (19a)
 import soulstates
 from bullets import Wave
 from companions import own_id, read_companion   # (20c)
+from duelrules import take_kind   # (19f.1; moved there in 20.5a)
 from ui import DISABLED, GREY, WHITE, YELLOW, fit_text, wrap_text
 from versions import note as version_note
 
@@ -1255,16 +1256,6 @@ def joiner_stats(state, name, spells=(), kind=None, elements=(), built=None):
             "df": state.stat("df"), "lv": state.stat("lv"), "spells": list(spells),
             **({"kind": kind, "elements": list(elements)} if kind else {}),
             **({"built": built} if built else {})}   # (19f.2: the ability built for their SOUL)
-
-
-def take_kind(member, data):
-    """(19f.1) What another player's game says their character is. An older game says nothing:
-    they keep the old spells (kind None), which is all their screen knows."""
-    if data.get("kind") in KINDS:
-        member.kind = data["kind"]
-        member.elements = clean_elements(data.get("elements"))
-        member.built = ba.clean(data.get("built"))   # (19f.2: an older game says nothing)
-        member.built_used = data.get("built_used") is True
 
 
 def joiner(pid, me: Any):

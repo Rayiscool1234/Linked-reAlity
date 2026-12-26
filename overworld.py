@@ -246,6 +246,8 @@ class Overworld:
         self.after_warp: Any = None    # a script waiting for its warp's transition to finish
         self.trigger_lock = set()
         self.save_wanted = False  # a good moment to save has come (see main.py)
+        self.save_spot = None     # (20.5a) where they came into the room, or a script last saved: a serious fight
+        #                           that finishes them ends there
         if textbox is not None:
             textbox.close()
         self.view = pygame.Surface((math.ceil(screen_size[0] / ZOOM),
@@ -361,6 +363,7 @@ class Overworld:
         self.player.walking = False
         self.player.action = None
         self.save_wanted = True
+        self.save_spot = self.snapshot()
         area = clean_area(room.properties.get("area"))   # (19f.3) travel doors know you've been here
         if area and not self.state.get(been_flag(area)):
             self.state.set(been_flag(area), True)
@@ -819,6 +822,7 @@ class Overworld:
 
     def save(self):
         self.save_wanted = True  # main.py saves as soon as the script is over
+        self.save_spot = self.snapshot()
 
     def turn(self, facing, who=None):
         if who in (None, "player"):

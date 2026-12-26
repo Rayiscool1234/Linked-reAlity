@@ -56,6 +56,9 @@ What the server checks
     Trades:    (16e) two players swap items and money (trades.py): Z on someone or /trade,
                who may ask (the rules' "trades" part), both confirm, and the swap is held
                by both games before it's finished; trades go in the admin log.
+    Fights:    (20.5a) serious fights between two players (serious.py): the server holds
+               what's at stake (fights.json), plays the attacks itself to decide what
+               hits, and keeps everybody's record (records.json).
 Scripts still run in each player's game, but whatever a modified game gives itself is
 cleaned out by the rules when it saves.
 """
@@ -93,6 +96,7 @@ from companionrelay import CompanionRelay   # (20b)
 from parties import Parties   # (20a)
 from liveplace import LiveRooms
 from playershops import PlayerShops
+from serious import SeriousFights   # (20.5a)
 from trades import Trades
 from worldshare import WorldShare
 from netproto import (DEFAULT_PORT, DISCOVER_MAGIC, DISCOVERY_PORT, FACINGS, JOIN_PREFIX, MAX_MESSAGE, PROTOCOL,
@@ -188,6 +192,7 @@ class Player:
         self.shopping = None       # (16d) the Player whose shop they're in (name tag: "(shopping)")
         self.customer = None       # (16d) who's in their shop
         self.trading = None        # (16e) the trade they're in (name tag: "(trading)"), trades.py
+        self.serious = None        # (20.5a) the stakes they're agreeing on, or the fight they're in (serious.py)
         self.purpose = "join"      # (17a) or "download": a connection only fetching the world
         self.download = None       # (17a) worldshare.Download
         self.version = None        # their game's version, as their hello said (16b.5)
@@ -292,6 +297,7 @@ class Server:
         self.games = Games(self, self.data_dir)   # (19f.3) games at signs
         self.companions = CompanionRelay(self)   # (20b)
         self.parties = Parties(self)   # (20a) players who stay together (/party)
+        self.serious = SeriousFights(self, self.data_dir)   # (20.5a) fights with something at stake
 
     # --- Starting and stopping ---
 
@@ -380,6 +386,7 @@ class Server:
         reason = getattr(self, "stop_reason", "The server was closed.")
         if self.link is not None:
             self.link.stop()
+        self.serious.stopping()   # (20.5a: what's at stake goes back)
         while not self.adopted.empty():
             self.adopted.get().close()
         for player in list(self.players.values()):
@@ -436,6 +443,7 @@ class Server:
             self.trades.tick()  # (16e: likewise trade requests and swaps)
             self.games.tick()   # (19f.3)
             self.parties.tick()   # (20a: invites nobody answered)
+            self.serious.tick()   # (20.5a: turns and requests that ran out)
             self.public_info = self.info()
             if self.router is not None and self.router.due():
                 threading.Thread(target=self.router.renew, name="upnp", daemon=True).start()
@@ -574,6 +582,7 @@ class Server:
         if player.status == "joined":
             self.shops.leaving(player, game=True)   # (16d: their shop closes; a customer leaves it)
             self.trades.leaving(player, game=True)  # (16e: their trade or request ends)
+            self.serious.leaving(player, game=True)   # (20.5a: their fight waits a minute for them)
             self.games.leaving(player)              # (19f.3: nor are they in a game any more)
             self.parties.leaving(player)            # (20a: out of their party)
             self._leave_room(player)
@@ -1036,7 +1045,7 @@ class Server:
         player.status = "joined"
         player.seen = time.monotonic()
         player.agreed = self.rules.empty or self.agreed.get(player.player_id) == self.rules_version
-        progress = self._load_progress(player)
+        progress = self.load_progress(player)
         kept, kind = self._kept_soul(player), self._kept_kind(player)   # (19a, 19f.1)
         player.conn.send({"t": "welcome", "you": player.id, "server": self.info(),
                           **({"soul": kept, "built": player.built} if kept else {}),   # (built: 19f.2)
@@ -1077,6 +1086,7 @@ class Server:
         if player.room is not None and room_id != player.room:
             self.shops.leaving(player)   # (16d: a shop doesn't follow you to another room)
             self.trades.leaving(player)  # (16e: nor a trade)
+            self.serious.leaving(player)
         before = player.room
         self._leave_room(player)
         player.room = room_id
@@ -1093,6 +1103,7 @@ class Server:
             other.conn.send({"t": "appear", "player": player.snapshot()})
         self._send_roster()
         self.parties.entered(player, before)   # (20a: those who follow them come too)
+        self.serious.entered(player)   # (20.5a: back in a fight that waited for them)
 
     def _on_move(self, player, message):
         if player.room is None or not player.agreed:
@@ -1165,6 +1176,9 @@ class Server:
             player.conn.send({"t": "saved", "ok": False, "error": "Saving too often."})
             return
         player.last_save = now
+        if self.serious.fighting(player):   # (20.5a: the server keeps it itself: their stake isn't in their bag)
+            player.conn.send({"t": "saved", "ok": True})
+            return
         try:
             progress = progress_from_dict(dict(message, format=1))
             if progress.room not in self.rooms:
@@ -1176,7 +1190,7 @@ class Server:
                     "play_time": round(progress.play_time, 1), "room": progress.room,
                     "x": progress.x, "y": progress.y, "facing": progress.facing,
                     "character": player.character, "state": state}
-            write_json_atomic(self._progress_path(player), data)
+            write_json_atomic(self.progress_path(player.player_id, player.character["id"]), data)
         except (ValueError, OSError) as err:
             self.log(f"[server] couldn't save {player.name}: {err}")
             player.conn.send({"t": "saved", "ok": False, "error": f"The server couldn't save ({err})."})
@@ -1204,6 +1218,10 @@ class Server:
         for other in self._in_room(player.room) if player.room else []:
             if other is not player:
                 other.conn.send(message)
+
+    def _on_fight(self, player, message):
+        """(20.5a) Serious fights: asking, the stakes, and the fight itself (serious.py)."""
+        self.serious.on_message(player, message)
 
     def _on_coop(self, player, message):
         """Co-op battles: who's in which, and passing their messages along (battlerelay.py)."""
@@ -1315,7 +1333,7 @@ class Server:
     def _roster(self):
         # (19f.3: nobody's told which room a hider is in while hide and seek goes on)
         return [{"id": p.id, "name": p.name, "room": None if self.games.hiding(p) else p.room, "role": self.mod.role(p), "afk": p.afk,
-                 "version": p.version} for p in self.players.values() if p.status == "joined"]
+                 "version": p.version, **self.serious.shown(p)} for p in self.players.values() if p.status == "joined"]
 
     def send_roster(self):
         self._send_roster()
@@ -1328,11 +1346,11 @@ class Server:
             if player.status == "joined":
                 player.conn.send(roster)
 
-    def _progress_path(self, player):
-        return self.data_dir / "progress" / player.player_id / f"{player.character['id']}.json"
+    def progress_path(self, player_id, character_id):
+        return self.data_dir / "progress" / player_id / f"{character_id}.json"
 
-    def _load_progress(self, player):
-        path = self._progress_path(player)
+    def load_progress(self, player):
+        path = self.progress_path(player.player_id, player.character["id"])
         if not path.exists():
             return None
         try:

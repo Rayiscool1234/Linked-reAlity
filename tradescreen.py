@@ -57,6 +57,7 @@ class TradeScreen:
     picked: Any
     count: int
     typed: str
+    choices = CHOICES           # (20.5a: stakesscreen.py has its own, and its own words)
 
     def __init__(self, font, small, panel):
         self.font, self.small = font, small
@@ -262,7 +263,7 @@ class TradeScreen:
 
     def _rows_now(self):
         if self.mode == "menu":
-            return list(CHOICES)
+            return list(self.choices)
         if self.mode == "bag":
             return self._bag_rows()
         if self.mode == "take":
@@ -329,7 +330,7 @@ class TradeScreen:
 
     def _pick(self):
         if self.mode == "menu":
-            choice = CHOICES[self.index]
+            choice = self.choices[self.index]
             if not self._choice_enabled(choice):
                 play_sound("click")
                 if choice == "Confirm":
@@ -415,8 +416,9 @@ class TradeScreen:
             return
         self.hot = []
         surface.blit(self.dim, (0, 0))
-        self._draw_side(surface, YOURS, "You give", self.mine, self.you_ok)
-        self._draw_side(surface, THEIRS, f"{self.name} gives", self.theirs, self.them_ok)
+        yours, theirs = self._titles()
+        self._draw_side(surface, YOURS, yours, self.mine, self.you_ok)
+        self._draw_side(surface, THEIRS, theirs, self.theirs, self.them_ok)
         surface.blit(self.bag_back, BAG)
         surface.blit(self.menu_back, MENU)
         if self.mode in ("bag", "count"):
@@ -426,6 +428,13 @@ class TradeScreen:
         else:
             self._draw_words(surface)
         self._draw_menu(surface)
+
+    def _titles(self):
+        return "You give", f"{self.name} gives"
+
+    def _have(self):
+        """The words beside an amount of money being picked."""
+        return f"You have {self._money(self.state.stat('money'))}."
 
     def _draw_side(self, surface, rect, title, offer, ok):
         surface.blit(self.side_back, rect)
@@ -455,10 +464,9 @@ class TradeScreen:
             self._draw_money(surface)
 
     def _draw_money(self, surface):
-        have = self.state.stat("money")
         image = self.font.render(f"<  {self.typed or '0'}  >", True, YELLOW)
         surface.blit(image, (BAG.centerx - image.get_width() // 2, BAG.y + 150))
-        hint = self.small.render(f"You have {self._money(have)}.   Left/right: 1   Up/down: 10   or type it", True, GREY)
+        hint = self.small.render(f"{self._have()}   Left/right: 1   Up/down: 10   or type it", True, GREY)
         surface.blit(hint, (BAG.centerx - hint.get_width() // 2, BAG.y + 210))
         hint = self.small.render("Z: put it in   X: back", True, GREY)
         surface.blit(hint, (BAG.centerx - hint.get_width() // 2, BAG.y + 246))
@@ -534,7 +542,7 @@ class TradeScreen:
             _arrow(surface, BAG.centerx, BAG.bottom - 16, up=False)
 
     def _draw_menu(self, surface):
-        for i, choice in enumerate(CHOICES):
+        for i, choice in enumerate(self.choices):
             enabled = self._choice_enabled(choice)
             selected = i == self.index and self.mode == "menu"
             color = YELLOW if selected else WHITE if enabled else DISABLED

@@ -433,7 +433,7 @@ class Parties:
 
     def free(self, player):
         return player.agreed and not player.battle and player not in self.server.coop.of and all(
-            getattr(player, key) is None for key in ("editing", "shop", "shopping", "trading", "spot")) \
+            getattr(player, key) is None for key in ("editing", "shop", "shopping", "trading", "spot", "serious")) \
             and not self.server.games.playing(player)
 
     def leaving(self, player):

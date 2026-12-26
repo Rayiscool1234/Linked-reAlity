@@ -17,6 +17,7 @@ import time
 from typing import Any
 
 from rulesmenu import Stack
+from serious import shown_record   # (20.5a)
 from versions import note as version_note
 from ui import GREY, WHITE, YELLOW, Button, Cycle, Label, ListBox, Menu, Row, Tabs, TextBlock, TextField
 
@@ -171,6 +172,9 @@ class PlayersScreen:
             other = version_note(p.get("version"), session.server_version)
             if other:
                 bits.append(other)
+            record = shown_record(p)   # (20.5a: the rest of it when they're picked)
+            if record:
+                bits.append("fights: " + record.partition(" (")[0].rstrip("."))
             if p.get("pid"):
                 bits.append(f"ID {p['pid'][:8]}")
             if p.get("placed"):
@@ -207,6 +211,9 @@ class PlayersScreen:
     def _pick(self, index):
         self.selected_id = self.shown[index].get("id")
         self.kick_warned = None
+        entry: Any = self.shown[index]
+        record = shown_record(entry)   # (20.5a)
+        self._say(f"Serious fights of {entry['name']} here: {record}" if record else "")
         self._refresh_buttons()
 
     def _target(self) -> Any:
