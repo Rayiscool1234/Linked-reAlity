@@ -1,10 +1,10 @@
 """(17b) The question the one Import asks before putting a pattern, enemy, battle or shop
-somewhere: "Into which world?" (or, for a pattern, "Yours, or one of your worlds?").
+somewhere: "Into which world?" (or, for a pattern or a companion, "Yours, or one of your worlds?").
 
     where = ImportWhere(panel, center, font, small)
     where.ask(found, places, last_key, on_pick=lambda place: ..., on_cancel=lambda: ...)
 
-places: where it may go (only your own worlds, and for a pattern "yours" first); the one
+places: where it may go (only your own worlds, and for a pattern or (20c) a companion "yours" first); the one
 used last time comes first among the worlds. importer.py tells what the file is.
 """
 from importer import NOUNS
@@ -40,18 +40,19 @@ class ImportWhere:
         """found: importer.Found; places: patternlib Places it may go into."""
         noun = NOUNS.get(found.kind, "it")
         self.title.set_text(f"Import {found.name}" if found.name else f"Import {noun}")
-        worlds = [p for p in places if p.is_world]
+        yours = [p for p in places if p.key == "yours" and found.kind in ("pattern", "companion")]   # (20c: companions too)
+        worlds = [p for p in places if p.is_world and p.key != "yours"]
         worlds.sort(key=lambda p: p.key != last_key)   # (the one used last time first; the rest as listed)
-        yours = [p for p in places if not p.is_world] if found.kind == "pattern" else []   # (only patterns are yours)
         self.places = yours + worlds
-        if found.kind == "pattern":
+        if yours:
             self.question.set_text(f"{noun[0].upper()}{noun[1:]}. Yours, or one of your worlds?")
         else:
             self.question.set_text(f"{noun[0].upper()}{noun[1:]}. Into which world?")
         rows = []
         for place in self.places:
-            if not place.is_world:
-                rows.append(("Yours", "Your own patterns, for your characters' attacks", WHITE))
+            if place in yours:
+                rows.append(("Yours", "Your own patterns, for your characters' attacks" if found.kind == "pattern" else
+                             "Your own companions, to bring into any world that takes them", WHITE))
             else:
                 rows.append((place.name, "Used last time" if place.key == last_key else "One of your worlds", WHITE))
         self.list.set_items(rows, 0 if rows else None)

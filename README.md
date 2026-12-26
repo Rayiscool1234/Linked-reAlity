@@ -8,7 +8,7 @@
 <p align="center">
   <img alt="Python 3.13" src="https://img.shields.io/badge/python-3.13-3776AB?logo=python&logoColor=white">
   <img alt="pygame 2.6" src="https://img.shields.io/badge/pygame-2.6-2E8B57">
-  <img alt="Progress: step 20b of 20" src="https://img.shields.io/badge/progress-step%2020b%20of%2020-FFD700">
+  <img alt="Progress: step 20c of 20" src="https://img.shields.io/badge/progress-step%2020c%20of%2020-FFD700">
   <img alt="Status: in development" src="https://img.shields.io/badge/status-in%20development-orange">
 </p>
 
@@ -60,7 +60,7 @@ from other people are safe to play.
 | 🏪 **Player shops** | On a server, **/shop** opens your own shop: sell from your bag and buy from others at your prices. Others press **Z** on you to shop; every sale is checked by the server and both games. The rules say who may open one: off, staff, or everyone |
 | 🤝 **Trades** | On a server, press **Z** on someone and pick **Trade** (or type **/trade** and their name): both put items and money on the table, both confirm, and the server swaps them, checked by both games. **Settings > Chat** says who may ask you; the rules say who may trade |
 | 👥 **Parties** | On a server, press **Z** on someone and pick **Invite to party** (or type **/party** and their name): up to three players walk in a line, go through doors together and start battles together. Talks and cutscenes can be for the whole party, with choices the party votes on or its leader picks. **C > PARTY** is the party screen (20a) |
-| 🤖 **Companions** | Characters a world's story sends along: they walk behind their player, are in every battle, level up, wear equipment, comment on rooms, and can be talked to with **Z**. Up to two at a time, the rest wait in reserve. On a server others see them too, and a player can act as one: walk as them, talk as them, or let a friend do it (20b) |
+| 🤖 **Companions** | Characters a world's story sends along: they walk behind their player, are in every battle, level up, wear equipment, comment on rooms, and can be talked to with **Z**. Up to two at a time, the rest wait in reserve. On a server others see them too, and a player can act as one: walk as them, talk as them, or let a friend do it (20b). **Create > Companions** makes them for a world, and companions of your own, with a look and words you choose, to bring into any world that takes them (20c) |
 | 🌐 **Multiplayer** | Host or join on your network or online: join codes, a public game list, a relay when routers get in the way; a warning before you join a server on another version of the game |
 | 📥 **World downloads** | Join a server whose world you don't have and the game offers to download it (after a small change, only what changed). Downloaded worlds are kept apart from your own, checked before they're used, and listed in **Worlds**; hosts can turn sharing off in the rules |
 | 📦 **Sharing by hand** | One **Import** for everything (**Create > Library > Import**, or drop the file on the window): worlds, characters, patterns, enemies, battles, shops and transitions are told apart by what's inside, and you're asked which of your worlds it goes into. Export a whole world as one `.zip`, or a shop with its items. **Worlds > Duplicate** makes any world (built-in or downloaded too) into one of your own to change |
@@ -274,6 +274,7 @@ my_world/
 ├── looks/               looks for players: whoever has the world can wear them (19f.1.5)
 ├── dialogue/            scripts: what happens when you talk or step somewhere
 ├── enemies/             one .json per enemy (or make them with the enemy editor)
+├── companions/          one .json per companion (or make them with the companion editor, 20c)
 ├── battles/             which enemies fight together (or make them with the battle editor)
 ├── patterns/            bullet patterns (or make them with the pattern editor)
 ├── bullets/             pictures for bullets
@@ -313,6 +314,7 @@ Every format is explained at the top of the file that reads it:
 | Trades between players | [`trades.py`](trades.py) |
 | Parties | [`parties.py`](parties.py), [`partyplay.py`](partyplay.py) |
 | Companions | [`companions.py`](companions.py), [`companionplay.py`](companionplay.py), [`companionrelay.py`](companionrelay.py) |
+| The companion editor (Create > Companions), and where companions of your own are | [`companionlib.py`](companionlib.py), [`companioneditor.py`](companioneditor.py), [`companionmenu.py`](companionmenu.py) |
 | Sharing a server's world, and downloaded worlds | [`worldshare.py`](worldshare.py), [`downloads.py`](downloads.py) |
 | What the one Import recognises, and how | [`importer.py`](importer.py) |
 | Making a release, and crash reports | [`release/build_release.py`](release/build_release.py), [`crashlog.py`](crashlog.py) |
@@ -535,7 +537,7 @@ look is over 1 MB.
 ### Looks, voices and portraits in Create (18c)
 
 **Create** is in three categories (19.5): *Worlds* (Maps, Enemies, Battles, Patterns, Items,
-Shops, Transitions), *Characters* (Looks, Vessel parts, Voices, Portraits, SOULs) and *Library*
+Shops, Transitions), *Characters* (Looks, Vessel parts, Voices, Portraits, SOULs, Companions) and *Library*
 (the library, and **Import** for anything made in Linked Reality).
 
 - **Looks:** the Look gallery, without a character to dress: **Import**, **Draw**,
@@ -584,6 +586,8 @@ you get straight into that map). It uses the same master server as join codes (*
   Create > Patterns). Get asks whether it goes into your patterns or one of your worlds.
 - **SOULs (19f.2):** a colour and the ability built for it (the **SOULs** tab, or **Library** in
   Create > SOULs). Get puts a copy in Create > SOULs that says who made it.
+- **Companions (20c):** with their look, faces, voice and words (the **Companions** tab, or **Library** in
+  Create > Companions). Get asks whether it's for Yours or one of your worlds.
 - **Owners** (player IDs listed in the server's `services.json`) get a **Reports** tab:
   **Remove** (with a reason), **Put back**, and stopping or letting someone upload.
 
@@ -895,8 +899,8 @@ Sandbox's hall, is one.
 - **Acting as one**, on a server: **ACT AS** in the PARTY tab. The arrow keys walk them, and what's typed in
   the chat is said by them, with their face and voice. **Esc** stops. **Z** on another player lets them act
   as one instead, and so does `/lend Dot Susie` (`/lend Dot off` takes it back). Staff can act as anyone's.
-- **A server's rules** (the **People** tab) can turn companions off, and overrule the world on two things: whether
-  the same one can be in a party twice, and what one comes back with.
+- **A server's rules** (the **People** tab) can turn companions off, and overrule the world on three things: whether
+  the same one can be in a party twice, what one comes back with, and whether players' own may come (20c).
 
 A world keeps each in `companions/<name>.json`. Only `"name"` and `"sprite"` are needed:
 
@@ -932,7 +936,43 @@ whoever stands in for them in a room makes that one step aside while they're alo
 animate them by name, and `"spots"` for a party are theirs when no player takes them.
 
 In the room editor, a page has **Said by**, and **Someone joins** and **Someone leaves** among its effects, once the
-world has a companion. Making them in the game comes with 20c.
+world has a companion.
+
+### Making companions (20c)
+
+**Create > Companions** lists them: yours, then each of your worlds' (and the built-in ones, to look at or
+duplicate). **New** starts from a simple one, a copy, or one of your characters: its look, voice and faces come along.
+
+**A world's** companion has everything its file can say:
+
+- **Who:** the look, the face, the voice. Pictures and sounds can be dropped on the window.
+- **Stats:** what it starts with and wears, and what each LV adds, or the same as players. The preview says what it
+  has at any LV.
+- **Battle:** human or monster like a character, or up to four spells, and whether it picks its own moves.
+- **Talk:** what **Z** on it says, made like the pages in the room editor, effects and all. It can have eight talks with
+  an **Only when** each: the first that fits is said, so its words change with the story.
+- **Comments:** each with the rooms it's for, an **Only when**, and **Once**.
+- **Story:** what it comes back with, and whether two players in a party can both have it.
+
+To send one along, give a page the effect **Someone joins** (Create > Maps). Renaming a companion never breaks that,
+nor players' progress: its file keeps the name it was first saved with. The file's `"talks"` are explained at the top
+of [`companions.py`](companions.py).
+
+**Yours** aren't part of a world. **C > PARTY > Your companions** brings one along or sends it home, alone or on a
+server.
+
+- It starts in each world as a new player does there, and grows there; every world remembers its own. You choose what
+  it's better or worse at, and that evens out.
+- It has a look, faces, a voice, abilities, words for **Z** (other ones from an LV on) and comments. `{player}` in them
+  becomes the name of the player it's with. They're only words: they never change anything in the world.
+- On a server its look, faces, voice and words are shared with the others like a character's, and server limits on looks
+  hold for it too. Two players' companions with the same name aren't mixed up.
+- Going home puts what it wore back in your bag. It doesn't heal.
+- A world can say no to them: **Create > Companions**, your world in **Show**, **Players' own**. A server's rules can
+  overrule that, either way.
+
+They're kept in `UserData/companions/`. **Export** and the library work for both kinds; what belongs to a world's story
+stays behind when one is imported into **Yours**. Players on a game older than 20c don't see players' own.
 
 ### Building a SOUL's ability (19f.2)
 
@@ -1052,7 +1092,8 @@ Releases page, and says so on the title screen with a button that opens it. Noth
 - [x] Tidier menus: categories, tabs on the character page and in Settings, and every menu by keyboard or controller (19.5)
 - [x] Player parties: following, shared battles, talks the whole party is in, votes, and a party screen (20a)
 - [x] Companions a world's story sends along: walking behind, battles, equipment, talks and comments, and acting as one (20b)
-- [ ] Making companions in the game, in the library, and players' own (20c)
+- [x] Making companions in the game, in the library, and players' own (20c)
+- [ ] Serious fights (20.5)
 
 ## ✦ Credits
 

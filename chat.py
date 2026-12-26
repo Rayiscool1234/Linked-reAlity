@@ -406,7 +406,10 @@ class ChatService:
     def _ic(self, player, face) -> dict:
         """What an IC line carries about the speaker: their face, portraits and voice."""
         if self.speaking is not None:   # (20b: a companion's face and voice are the world's)
-            return {"voice": {"name": self.speaking.who.voice, "fp": None}}
+            voice: str = self.speaking.who.voice
+            if voice.startswith("~"):   # (20c: one a player made)
+                return {"voice": {"name": "default", "fp": voice[1:]}}
+            return {"voice": {"name": voice, "fp": None}}
         extra = {"voice": {"name": player.voice, "fp": player.voice_fp}}
         if player.portraits:
             extra["portraits"] = player.portraits["fp"]

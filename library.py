@@ -36,10 +36,11 @@ import zlib
 from pathlib import Path, PurePosixPath
 from typing import Any
 
-KINDS = ("look", "tileset", "stamp", "room", "voice", "portraits", "pattern", "transition", "soul", "parts")   # (19a: patterns; 19c: transitions; 19f.2: SOULs; 19g.2: vessel parts)
+KINDS = ("look", "tileset", "stamp", "room", "voice", "portraits", "pattern", "transition", "soul", "parts",
+         "companion")   # (19a: patterns; 19c: transitions; 19f.2: SOULs; 19g.2: vessel parts; 20c: companions)
 NAMES = {"look": "Looks", "tileset": "Tilesets", "stamp": "Stamps", "room": "Rooms", "voice": "Voices",
          "portraits": "Portraits", "pattern": "Patterns", "transition": "Transitions", "soul": "SOULs",
-         "parts": "Vessel parts"}
+         "parts": "Vessel parts", "companion": "Companions"}
 LABEL = ".linked-reality.json"
 DEFAULT_RULES = [
     "Share what you made yourself, what you have permission to share, or someone else's work with credit (see 2).",
@@ -67,7 +68,8 @@ UPLOAD_LIFE = 120.0            # seconds to send an upload's pieces
 EXTENSIONS = {"look": {".json", ".png"}, "tileset": {".tsj", ".json", ".png"},
               "stamp": {".json", ".tsj", ".png"}, "room": {".tmj", ".tsj", ".png", ".json"},
               "voice": {".wav", ".ogg", ".json"}, "portraits": {".png", ".json"}, "pattern": {".json", ".png"},
-              "transition": {".json", ".png", ".wav", ".ogg"}, "soul": {".json"}, "parts": {".json", ".png"}}
+              "transition": {".json", ".png", ".wav", ".ogg"}, "soul": {".json"}, "parts": {".json", ".png"},
+              "companion": {".json", ".png", ".wav", ".ogg"}}
 SORTS = ("newest", "downloads")
 _HEX64 = re.compile(r"[0-9a-f]{64}")
 _HEX24 = re.compile(r"[0-9a-f]{24}")   # a player ID, as Settings > Copy my player ID gives it
@@ -175,6 +177,9 @@ def check_item(kind: Any, blob, max_bytes=1024 * 1024):
         raise LibraryError("A SOUL is one .json.")
     if kind == "parts" and (counts.get(".json") != 1 or not counts.get(".png") or "set.json" not in {i.filename for i in infos}):   # (19g.2)
         raise LibraryError("A pack of vessel parts is a set.json and its pictures.")
+    if kind == "companion" and (sum("/" not in i.filename and i.filename != LABEL for i in infos) != 1 or not 1 <= counts.get(".json", 0) <= 2
+                                or counts.get(".png", 0) > 64 or counts.get(".wav", 0) + counts.get(".ogg", 0) > 16):   # (20c)
+        raise LibraryError("A companion is one .json (and its look, faces and voices).")
     return content_hash(blob)
 
 
@@ -211,7 +216,7 @@ def check_preview(data):
 def _noun(kind):
     return {"look": "a look", "tileset": "a tileset", "stamp": "a stamp", "room": "a room template",
             "voice": "a voice", "portraits": "a portrait set", "pattern": "a bullet pattern",
-            "transition": "a transition", "soul": "a SOUL", "parts": "a pack of vessel parts"}[kind]
+            "transition": "a transition", "soul": "a SOUL", "parts": "a pack of vessel parts", "companion": "a companion"}[kind]
 
 
 def player_id_of(key):

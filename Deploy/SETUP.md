@@ -238,6 +238,13 @@ sudo systemctl restart linked-reality-master linked-reality-relay
 Hosts need this version for worlds over 10 MB, since the host's game is what said no. Who
 joins can have an older one.
 
+### Updating to 20c
+
+The master needs the new `library.py` (the library takes companions now), and a world server the new
+game files for players' own companions: `bash ~/linked-reality/Deploy/update.sh` copies both and
+restarts what changed. Until then, sharing a companion says the library doesn't take that kind of
+thing, and players' own stay home on that server; nothing is lost.
+
 ### Updating to 20b
 
 Nothing changes for the master or the relay. A world server needs the new game files for

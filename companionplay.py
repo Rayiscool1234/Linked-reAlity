@@ -15,6 +15,9 @@ The overworld has it as .companions and asks it:
     recruit(args), dismiss(args), here(id)            the scripts' steps
     drive(dt, keys)                                   while you act as one: True
 
+(20c) The player's own (companionlib.py) come into a world with own_into(world), before their progress is
+read; others' own are asked for when they're first seen ("who"), and what they wear comes like a character's.
+
 Everyone's game works out where companions walk from where their player walked: `behind` steps of
 SPACING along the way they came. In a party that's after the players in the line. A script can
 walk one anywhere (they come back to the line when it ends), and whoever acts as one walks them.
@@ -26,7 +29,10 @@ from typing import Any
 import pygame
 
 import ui
+from assets import LOOK, VOICE, list_looks, list_voices, world_assets
 from chatui import Bubbles
+import companionlib   # (20c)
+from companions import own_id, own_words, read_companion
 from events import Page
 from overworld import OPPOSITE, RUN_SPEED, WALK_SPEED, ZOOM, Actor, Player
 from tiled import MapObject
@@ -34,6 +40,7 @@ from tiled import MapObject
 PLACES = 2                 # who comes along on your own (in a party: what's left of 3 places)
 SPACING = 24               # room pixels between two in the line (partyplay.SPACING)
 FASTEST = RUN_SPEED * 1.5
+ASK_EVERY = 5.0            # (20c) seconds before asking again about someone's own
 TOO_FAR = 170              # further from their place than this: straight there
 STILL = 0.12               # standing this long before the walking stops
 TALK_REACH = 24            # how far in front of you Z finds one (they stand a step behind)
@@ -109,6 +116,10 @@ class CompanionPlay:
     told_mine: Any
     told_along: Any
     told_at: float
+    told_own: dict             # (20c) "@id" -> the LV the server heard with it
+    levels: dict               # (20c) others' own: (player's id, "@id") -> their LV
+    asked: dict                # (20c) ...and when they were asked for
+    rules_seen: Any
     moved_at: float
     moved: Any
 
@@ -117,6 +128,9 @@ class CompanionPlay:
         self.toast, self.small, self.idle = toast, small_font, idle
         self.bubbles = Bubbles(small_font)
         self.time = 0.0
+        self.files: dict = {}     # (20c) (kind, fingerprint) -> the file, for what the player's own wear
+        self.player_name = ""         # ...what they call the player
+        self.game_files: Any = None   # ...and for the game's and the world's looks and voices
         self._forget()
 
     def _forget(self):
@@ -124,12 +138,22 @@ class CompanionPlay:
         self.present, self.trails, self.said = {}, {}, set()
         self.comment_at = self.told_at = self.moved_at = 0.0
         self.told_mine = self.told_along = self.moved = None
+        self.told_own, self.levels, self.asked, self.rules_seen = {}, {}, {}, None   # (20c)
         self.bubbles.clear()
 
     def attach(self, overworld, session=None, party=None):
         self.detach()
         self.ow, self.session, self.party = overworld, session, party
         self.told_mine, self.told_along = [], []
+        book, crew = overworld.world.companions(), overworld.state.crew
+        book.you = self.you   # (20c)
+        if session is not None:
+            self.rules_seen = session.rules
+            session.companion_looks = {fingerprint for kind, fingerprint in self.files if kind == LOOK}
+            if session.exchange is not None:
+                session.exchange.own.update(self.files)
+            if book.own and not session.server_has("own_companions"):
+                crew.refused.update(book.own)
         overworld.companions = self
         self.arrived()
         if session is not None and overworld.state.crew and not self.online:
@@ -147,6 +171,94 @@ class CompanionPlay:
     @property
     def you(self) -> Any:
         return self.session.you if self.session is not None else 0
+
+    # --- (20c) The player's own, and others' ---
+
+    def own_into(self, world, player=""):
+        """The player's own companions, into a world's book (before their progress there is read). player: the
+        name their words use."""
+        own, self.files, problems = companionlib.load_own()
+        for problem in problems:
+            print(f"[companions] {problem}")
+        book = world.companions()
+        book.own, self.player_name = own, player
+        self.game_files = None
+        world.shared_files = lambda kind, fp: self._shared_file(world, kind, fp)
+        world.dialogue()
+        for n, who in enumerate(own.values()):
+            who.base = f"own-{n}"
+            world.add_talks(who, player=player)
+
+    def _shared_file(self, world, kind, fingerprint) -> Any:
+        """The file of a look, voice or set of faces by its fingerprint: the player's own companions', one the
+        server passed on, or one the game or the world has. None if it isn't here (yet)."""
+        found = self.files.get((kind, fingerprint))
+        exchange = self.session.exchange if self.session is not None else None
+        if found is None and exchange is not None:
+            found = exchange.own.get((kind, fingerprint)) or exchange.store.find(kind, fingerprint)
+        if found is None:
+            if self.game_files is None:
+                known = list_looks() + list_voices() + world_assets(world.root, LOOK) + world_assets(world.root, VOICE)
+                self.game_files = {(a.kind, a.fingerprint): a.path for a in known if a.usable}
+            found = self.game_files.get((kind, fingerprint))
+        return found
+
+    def takes_own(self):
+        """Whether the player's own may come here (and there are any): the PARTY tab's row for them."""
+        crew = self.ow.state.crew if self.ow is not None else None
+        return bool(crew is not None and crew.book.own and crew.own_ok and not crew.off
+                    and (self.session is None or self.session.server_has("own_companions")))
+
+    def own_changed(self, member, came):
+        """One of the player's own came along, or went home."""
+        if came and member not in self.along() and self.party is not None and self.party.party is not None:
+            self.toast.show(f"{member.name} is here. The party's leader picks who comes along.")
+        elif came and member not in self.along():
+            self.toast.show(f"{member.name} is here, and waits in reserve.")
+        else:
+            self.toast.show(f"{member.name} came along." if came else f"{member.name} went home.")
+        self.ow.save_wanted = True
+
+    def who(self, pid, cid) -> Any:
+        """A player's companion; one they made that isn't known yet is asked for."""
+        found = self.ow.world.companions().of(pid, cid)
+        if found is None and own_id(cid) and self.online and self.time >= self.asked.get((pid, cid), 0.0):
+            self.asked[(pid, cid)] = self.time + ASK_EVERY
+            self.session.send_companion("who", owner=pid, id=cid)
+        return found
+
+    def _learn(self, message):
+        """The server tells about one that someone made."""
+        pid, cid = message.get("owner"), message.get("id")
+        if type(pid) is not int or pid == self.you or not own_id(cid):
+            return
+        who = read_companion(message.get("it"), cid, [], "it")
+        if who is None:
+            return
+        world = self.ow.world
+        self._clean(who, world.text_filter)
+        who.base = f"own-p{pid}-{cid[1:]}"[:50]
+        world.companions().theirs[(pid, cid)] = who
+        world.dialogue()
+        world.add_talks(who, player=self._player(pid))
+        lv = message.get("lv")
+        self.levels[(pid, cid)] = lv if type(lv) is int else 1
+        self.session.fetch_worn(who.shared())
+        if (pid, cid) in self.present and self.acting is not self.present[(pid, cid)]:
+            del self.present[(pid, cid)]   # (it may look different now)
+
+    @staticmethod
+    def _clean(who, words):
+        """Their words through the player's word filter."""
+        if words is None:
+            return
+        who.name = words(who.name)
+        for page in (p for t in who.talks for p in t.pages):
+            page["text"] = words(page["text"])
+            for choice in page.get("choices", ()):
+                choice["text"] = words(choice["text"])
+        for comment in who.comments:
+            comment.text = words(comment.text)
 
     # --- Who's there ---
 
@@ -200,7 +312,7 @@ class CompanionPlay:
         for key, behind in shown.items():
             walker = self.present.get(key)
             if walker is None:
-                who: Any = ow.world.companions().get(key[1])
+                who: Any = self.who(*key)
                 if who is None:
                     continue
                 sheet = ow.world.sheet(who.sprite)[0]
@@ -300,9 +412,17 @@ class CompanionPlay:
 
     def _tell(self):
         """The server hears who you have with you, and who walks behind you."""
-        if not self.online or self.time < self.told_at:
+        if not self.online or self.time < self.told_at or self.session.needs_agree:   # (it doesn't listen until then)
             return
         crew = self.ow.state.crew
+        if self.session.rules is not self.rules_seen:   # (20c: what they took before, they may not now)
+            self.rules_seen, self.told_own, self.told_mine = self.session.rules, {}, None
+            if self.session.server_has("own_companions"):
+                crew.refused.clear()
+        for member in crew.here:
+            if member.who.own and self.told_own.get(member.id) != member.stat("lv"):
+                self.told_own[member.id] = member.stat("lv")
+                self.session.send_companion("own", id=member.id, it=member.who.wire(), lv=int(member.stat("lv")))
         mine = [{"id": m.id, "lv": int(m.stat("lv")), "hp": int(m.stats["hp"]), "max_hp": int(m.stats["max_hp"]), "reserve": m.reserve}
                 for m in crew.here]
         if mine != self.told_mine:
@@ -331,10 +451,13 @@ class CompanionPlay:
         return best[1] if best is not None else None
 
     def script_of(self, walker):
-        return self.ow.world.dialogue().get(walker.who.script) if walker.who.script else None
+        member: Any = self.ow.state.crew.get(walker.key[1]) if walker.key[0] == self.you else None
+        lv = member.stat("lv") if member is not None else self.levels.get(walker.key, 1)
+        script = walker.who.script_now(self.ow.state.check, lv)   # (20c)
+        return self.ow.world.dialogue().get(script) if script else None
 
     def talk(self, walker):
-        """Z on one: what they say (companions/<id>.json's "talk"). False if it's nothing."""
+        """Z on one: what they say (companions/<id>.json's "talks" or "talk"). False if it's nothing."""
         steps = self.script_of(walker)
         if not steps or walker.by is not None:
             return False
@@ -445,7 +568,16 @@ class CompanionPlay:
             self.session.send_companion("say", id=member.id, n=n)
 
     def _say(self, key, text):
+        if own_id(key[1]):   # (20c)
+            text = own_words(text, self._player(key[0]))
         self.bubbles.add(key, self.ow.state.fill(text), "say")
+
+    def _player(self, pid):
+        """(20c) A player's name, as their companions say it."""
+        if pid == self.you:
+            return self.player_name
+        roster = self.session.roster if self.session is not None else []
+        return next((str(p.get("name", "")) for p in roster if p.get("id") == pid), "")[:20]
 
     # --- Being one ---
 
@@ -468,7 +600,7 @@ class CompanionPlay:
             return []
         out = []
         for cid, _behind in other.crew:
-            who = self.ow.world.companions().get(cid)
+            who = self.who(other.id, cid)
             if who is not None and self.could_act((other.id, cid)):
                 out.append((f"Act as {who.name}", lambda key=(other.id, cid): self.act_as(key)))
         for member in self.along():
@@ -493,16 +625,15 @@ class CompanionPlay:
         crew, party = self.ow.state.crew, self.party.party if self.party is not None else None
         if crew.off or (self.session is not None and not self.online):
             return []
-        book = self.ow.world.companions()
         if party is None:
             along = [m.id for m in crew.active(PLACES)]
             out = [{"key": (self.you, m.id), "name": m.name, "lv": m.stat("lv"), "hp": m.stat("hp"), "max_hp": m.stat("max_hp"),
                     "along": m.id in along, "whose": ""} for m in crew.here]
         else:
             slots = [tuple(s) for s in party.get("slots", ())]
-            out = [{"key": (m["id"], c["id"]), "name": book.get(c["id"]).name, "lv": c["lv"], "hp": c["hp"], "max_hp": c["max_hp"],
-                    "along": (m["id"], c["id"]) in slots, "whose": m["name"]}
-                   for m in party["members"] for c in m.get("crew", ()) if c["id"] in book]
+            known = [(m, c, self.who(m["id"], c["id"])) for m in party["members"] for c in m.get("crew", ())]
+            out = [{"key": (m["id"], c["id"]), "name": who.name, "lv": c["lv"], "hp": c["hp"], "max_hp": c["max_hp"],
+                    "along": (m["id"], c["id"]) in slots, "whose": m["name"]} for m, c, who in known if who is not None]
         return [r for r in out if r["along"]] + [r for r in out if not r["along"]]
 
     def may_bring(self):
@@ -572,6 +703,14 @@ class CompanionPlay:
             return
         if action == "note":
             self.toast.show(str(message.get("text") or "")[:200])
+            return
+        if action == "own":   # (20c)
+            self._learn(message)
+            return
+        if action == "refused":
+            if ow.state.crew.has(message.get("id")) and message.get("text"):
+                self.toast.show(str(message["text"])[:200])
+            ow.state.crew.refused.add(message.get("id"))
             return
         self._sync()
         walker: Any = self.present.get(key) if type(key[0]) is int and isinstance(key[1], str) else None

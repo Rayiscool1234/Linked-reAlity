@@ -43,6 +43,7 @@ class FormEditor(EditorParts):
     shown = None
 
     NOUN = "thing"
+    NO_FACE, NO_VOICE = "No face", "The default voice"   # (20c) what a page of talk without its own has
     SAVED_AS = "Saved as {id}.json."   # (16d: items say where else they're kept)
     item_id = None          # its file's id (None: not saved yet)
     saved: Any = None            # the model as saved (None: never saved)

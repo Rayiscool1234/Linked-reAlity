@@ -91,6 +91,7 @@ class OnlineSession:
         self.companion_events = []   # (20b) for companionplay.py (the server's is companionrelay.py)
         self.lent = set()        # (20b) companions others let you act as: (their player's id, companion's id)
         self.given = set()       # (20b) ...and yours that others may act as: (that player's id, companion's id)
+        self.companion_looks: set = set()   # (20c) the looks of companions the player made
         self.speaking_as = None  # (20b) [their player's id, companion's id] while you act as one
         self.trade_events = []   # (16e) trades: for the game (tradescreen.py; the server's is trades.py)
         world = overworld.world
@@ -333,6 +334,10 @@ class OnlineSession:
         if item[0] != LOOK or size is None or item in self.too_big_told:
             return
         self.too_big_told.add(item)
+        if item[1] in self.companion_looks:   # (20c)
+            self.report(f"A companion's look is {size_text(size)}; only {size_text(LIMITS[LOOK] if big else OLD_LIMITS[LOOK])} can be "
+                        "sent to other players, so they don't see it.")
+            return
         if not big and size <= LIMITS[LOOK]:
             self.report(f"This server runs {shown_version(self.server_version)}. Looks over "
                         f"{size_text(OLD_LIMITS[LOOK])} need {shown_version(FEATURES['big_looks'])} or newer on "
@@ -385,6 +390,13 @@ class OnlineSession:
                 if not self.exchange.have(LOOK, fingerprint) and (LOOK, fingerprint) not in self.exchange.asked:
                     self.exchange.asked.add((LOOK, fingerprint))
                     self.client.send({"t": "fetch", "kind": LOOK, "fp": fingerprint})
+
+    def fetch_worn(self, worn):
+        """(20c) Ask for what a companion someone made wears, if it isn't here: worn is Companion.shared()."""
+        if self.exchange is not None:
+            wanted = {"look": {"fp": worn.get("look")}, "voice_fp": worn.get("voice"), "portraits": {"fp": worn.get("portraits")}}
+            for kind, fingerprint in self.exchange.to_fetch(wanted):
+                self.client.send({"t": "fetch", "kind": kind, "fp": fingerprint})
 
     def look_shared(self, fingerprint):
         """A shared look's .json (ours, or one the server passed on), or None."""

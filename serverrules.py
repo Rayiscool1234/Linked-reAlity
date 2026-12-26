@@ -73,8 +73,10 @@ the file can also be written by hand:
     "companions": {"on": true,       (20b) false: no companions here (companions.py)
                    "back": null,     what they come back with after leaving: "kept", "as_left",
                                      "caught_up", or null: the world decides
-                   "twice": null},   two in a party with the same one: true (both show her),
+                   "twice": null,    two in a party with the same one: true (both show her),
                                      false (one does), or null: the world decides
+                   "own": null},     (20c) companions players made themselves: true (they may
+                                     come), false, or null: the world decides
     "people": {"susie": {"mode": "hide"}},   (19f.3) the world's characters players act as:
                                      "hide", or "aside" (gone while "player" is online);
                                      see people.py
@@ -184,6 +186,7 @@ class ServerRules:
     companions: bool = True                         # (20b) they come along here
     companion_back: Any = None                      # ...what they come back with (companions.BACK; None: the world's)
     companion_twice: Any = None                     # ...the same one twice in a party (None: the world's)
+    companion_own: Any = None                       # (20c) players' own may come too (None: the world decides)
     people: dict = field(default_factory=dict)      # (19f.3) characters who hide or step aside (people.py)
     soul_lock: bool = False                         # (19a) players keep the SOUL colour they joined with
     kind_lock: bool = False                         # (19f.1) players stay human or monster as they joined
@@ -206,8 +209,9 @@ class ServerRules:
                 **({"travel": False} if not self.travel else {}),
                 **({"games": False} if not self.games else {}),
                 **({"parties": False} if not self.parties else {}),
-                **({"companions": {"on": self.companions, "back": self.companion_back, "twice": self.companion_twice}}
-                   if (self.companions, self.companion_back, self.companion_twice) != (True, None, None) else {}),
+                **({"companions": {"on": self.companions, "back": self.companion_back, "twice": self.companion_twice,
+                                     **({"own": self.companion_own} if self.companion_own is not None else {})}}   # (20c)
+                   if (self.companions, self.companion_back, self.companion_twice, self.companion_own) != (True, None, None, None) else {}),
                 **({"people": {k: dict(v) for k, v in self.people.items()}} if self.people else {}),
                 **({"soul_lock": True} if self.soul_lock else {}),
                 **({"kind_lock": True} if self.kind_lock else {}),
@@ -293,7 +297,7 @@ class ServerRules:
     def limits(self, world, report=None):
         """A Limits for GameState (gamestate.py), or None when nothing is limited."""
         if self.items_mode == "any" and all(v.default for v in self.stats.values()) \
-                and self.companions and self.companion_back is None:   # (20b)
+                and self.companions and self.companion_back is None and self.companion_own is None:   # (20b, 20c)
             return None
         return Limits(self, world, report)
 
@@ -329,6 +333,7 @@ class Limits:
         self.items = world.items()
         self.report = report or (lambda _message: None)
         self.companions, self.companion_back = rules.companions, rules.companion_back   # (20b)
+        self.companion_own = rules.companion_own   # (20c)
         self.flag_limits = {}
         for label, flags in line_flags(world).items():
             limit = rules.stat(label)
@@ -537,6 +542,10 @@ def parse_rules(raw, world=None):
             result.companion_twice = companions.get("twice")
         else:
             problems.append('"companions": "twice" must be true, false or null')
+        if companions.get("own") is None or isinstance(companions.get("own"), bool):   # (20c)
+            result.companion_own = companions.get("own")
+        else:
+            problems.append('"companions": "own" must be true, false or null')
     else:
         problems.append('"companions" must be an object')
     share = raw.get("share_world", True)   # (17a)

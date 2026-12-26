@@ -755,8 +755,16 @@ class Server:
             items.append((PORTRAITS, player.portraits["fp"]))
         return [(k, fp) for k, fp in items if fp not in self.common and self.content.find(k, fp) is None]
 
+    def want_from(self, player, items):
+        """(20c) Ask for things a companion they made wears, like for their own."""
+        self._ask_for(player, [(k, fp) for k, fp in items if fp not in self.common and self.content.find(k, fp) is None])
+
     def _ask_for_content(self, player):
-        new = [item for item in self._worn_content(player) if item not in player.wanted]
+        self._ask_for(player, self._worn_content(player))
+
+    @staticmethod
+    def _ask_for(player, items):
+        new = [item for item in items if item not in player.wanted]
         if new:
             player.wanted.update(new)
             player.conn.send({"t": "want", "items": [list(item) for item in new]})

@@ -49,6 +49,7 @@ from battlescreen import BACK, PARRY_COLOUR, RESOLVED_POSES, TALK_TIME, BattleSc
 import souldraw   # (19a)
 import soulstates
 from bullets import Wave
+from companions import own_id, read_companion   # (20c)
 from ui import DISABLED, GREY, WHITE, YELLOW, fit_text, wrap_text
 from versions import note as version_note
 
@@ -1290,8 +1291,11 @@ def joiner(pid, me: Any):
 def companion_stats(companion):
     """(20b) What you send about a companion who comes along to someone's battle: as they are now
     (the rest is in the world's companions/)."""
-    return {"id": companion.id, "hp": companion.stats["hp"], "max_hp": companion.stats["max_hp"], "at": companion.stat("at"),
-            "df": companion.stat("df"), "lv": companion.stat("lv")}
+    out = {"id": companion.id, "hp": companion.stats["hp"], "max_hp": companion.stats["max_hp"], "at": companion.stat("at"),
+           "df": companion.stat("df"), "lv": companion.stat("lv")}
+    if companion.who.own:   # (20c: one the player made: whoever's battle it is may not know it yet)
+        out["who"] = {k: v for k, v in companion.who.wire().items() if k in ("name", "sprite", "kind", "elements", "rogue")}
+    return out
 
 
 def companion_member(who, owner, me: Any, sheet_for=None) -> Any:
@@ -1317,7 +1321,10 @@ def companions_from(pid, me, book: Any, sheet_for=None):
     if book is None or not isinstance(me, dict):
         return out
     for item in _list(me.get("companions"))[:MAX_PLAYERS - 1]:
-        who: Any = book.get(item.get("id")) if isinstance(item, dict) and isinstance(item.get("id"), str) else None
+        cid = item.get("id") if isinstance(item, dict) else None
+        who: Any = book.of(pid, cid)
+        if who is None and own_id(cid):   # (20c)
+            who = read_companion(item.get("who"), cid, [], "it")
         member = companion_member(who, pid, item, sheet_for) if who is not None else None
         if member is not None:
             out.append(member)

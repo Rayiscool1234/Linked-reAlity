@@ -18,7 +18,7 @@ world, so they don't change its fingerprint.
 
 Exported .zip files hold the thing's .json at the top, and what it needs in folders named
 as in a world: sprites/ (a look's .png and .json), patterns/, bullets/, sounds/, voices/,
-backgrounds/ and enemies/. Importing checks everything the way world imports do
+backgrounds/, enemies/ and (20c) faces/. Importing checks everything the way world imports do
 (patternlib.safe_members). A file already in the world under the same name but with
 different contents comes in under a new name ("slime_2"), and whatever uses it is changed
 to match; a look's .json and .png count as one. Music isn't included (tracks are big).
@@ -43,7 +43,8 @@ MAX_BACKGROUND_BYTES = 8 * 1024 * 1024
 MAX_ZIP_BYTES = 48 * 1024 * 1024
 FOLDERS = {"sprites": (".png", ".json"), "patterns": (".json",), "bullets": (".png",),
            "sounds": SOUND_SUFFIXES, "voices": SOUND_SUFFIXES, "backgrounds": (".png",), "enemies": (".json",),
-           "transitions": (".png",)}   # (19c: a transition's pictures)
+           "transitions": (".png",),   # (19c: a transition's pictures)
+           "faces": (".png",)}         # (20c: a companion's)
 _SLUG = re.compile(r"[^a-z0-9]+")
 ID_SHAPE = re.compile(r"[A-Za-z0-9_-]{1,64}")
 

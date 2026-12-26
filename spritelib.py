@@ -36,6 +36,7 @@ TILE = (140, 170)
 GAP = 12
 COLS = 8
 TABS = (("world", "This world"), ("game", "The game"), ("yours", "Yours"))
+OWN_TABS = (("world", "Companions'"), ("game", "The game"), ("yours", "Characters'"))   # (20c)
 DOUBLE_CLICK = 0.4
 _MAX_LOOKS = 300
 
@@ -104,6 +105,7 @@ class SpriteLibrary(EditorParts):
     pick_png: Any
     read_only: bool
     share: Any
+    own: bool = False      # (20c) for the player's own companions, not a world
 
     def __init__(self, font, small):
         self.font, self.small = font, small
@@ -120,12 +122,12 @@ class SpriteLibrary(EditorParts):
 
     # --- Opening ---
 
-    def open(self, world_root, on_pick, current=None, ask=None, pick_png=None, read_only=False, share=None):
-        """share(look) (16c.5, placing live on a server): one of your own looks is used by
+    def open(self, world_root, on_pick, current=None, ask=None, pick_png=None, read_only=False, share=None, own=False):
+        """own (20c): the folder is the player's own companions', so it isn't called a world. share(look) (16c.5, placing live on a server): one of your own looks is used by
         sharing it (its "~fingerprint" name, or None if it can't be), not copied into the
         world, whose files don't change there; read_only is on then too."""
         self.root, self.on_pick, self.ask, self.pick_png, self.read_only = world_root, on_pick, ask, pick_png, read_only
-        self.share = share
+        self.share, self.own = share, own
         self._load()
         self.tab = "world"
         self.picked = None
@@ -279,20 +281,23 @@ class SpriteLibrary(EditorParts):
             right -= width + 4
         pygame.draw.line(surface, DARK, (0, TOP.bottom), (1279, TOP.bottom))
         x = 20
-        for tab, label in TABS:
+        for tab, label in TABS if not self.own else OWN_TABS:
             count = len(self.looks.get(tab, []))
             text = f"{label} ({count})"
             width = self._width(text) + 24
             self._button(surface, (x, 60, width, 32), text, lambda t=tab: self._switch(t),
-                         {"world": "The looks in this world's sprites/ folder.",
+                         {"world": "The looks in this world's sprites/ folder." if not self.own else
+                          "Looks the companions in Yours have.",
                           "game": "The game's own looks (everyone has them, so nothing is copied).",
-                          "yours": "Your own looks (UserData/sprites). Using one copies it into the world."}[tab],
+                          "yours": "Your own looks (UserData/sprites). Using one copies it " + ("into the world."
+                                                                                                    if not self.own else "for this companion.")}[tab],
                          active=tab == self.tab)
             if tab == self.tab:
                 surface.fill(YELLOW, (x + 6, 92, width - 12, 2))
             x += width + 10
         if not looks:
-            words = {"world": "This world has no looks of its own yet. Import a sheet makes one.",
+            words = {"world": "This world has no looks of its own yet. Import a sheet makes one." if not self.own else
+                     "None yet. Import a sheet makes one.",
                      "game": "The game's looks are missing.",
                      "yours": "You have no looks of your own (UserData/sprites)."}[self.tab]
             self._text(surface, words, (GRID.centerx, GRID.y + 40), GREY, center=True)

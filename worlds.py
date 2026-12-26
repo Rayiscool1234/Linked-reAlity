@@ -76,7 +76,7 @@ import areas
 from areas import show_mode
 from assets import Checker, parse_rule
 from battle import SPELLS, BattleBook
-from companions import CompanionBook   # (20b)
+from companions import CompanionBook, own_words   # (20b)
 from dialogue import DEFAULT_VOICE, DialogueBook
 from events import Action, Page, ScriptReader, walk
 from gamestate import ConditionError, GameState, compile_condition
@@ -125,6 +125,7 @@ class WorldInfo:
     based_on: str = ""          # (17b) a duplicate: the name of the world it was made from
     transitions: object = None  # (19b) the "transitions" defaults, as written (see transitions.py)
     travel: str = "all"         # (19f.3) travel doors list "all" areas, or only "visited" ones by name
+    own_companions: bool = True   # (20c) players may bring companions they made (companions.py)
 
 
 @dataclass
@@ -172,6 +173,8 @@ def read_manifest(folder, builtin=False):
         "battles": {...}              optional: Game Over and respawning (see battle.py)
         "travel": "visited"           optional (19f.3): travel doors say "???" for areas you
                                       haven't been to ("all", the default: every area)
+        "own_companions": false       optional (20c): players can't bring companions they made
+                                      (Create > Companions has a switch for it)
     }
     """
     folder = Path(folder)
@@ -226,6 +229,7 @@ def read_manifest(folder, builtin=False):
         based_on=data["based_on"][:100] if isinstance(data.get("based_on"), str) else "",
         transitions=data.get("transitions"),
         travel=show_mode(data.get("travel")),
+        own_companions=data.get("own_companions") is not False,   # (20c)
     )
 
 
@@ -236,6 +240,16 @@ def set_travel(root, mode):
     data.pop("travel", None)
     if show_mode(mode) != "all":
         data["travel"] = mode
+    write_json_atomic(path, data)
+
+
+def set_own_companions(root, on):
+    """(20c) Whether players may bring companions they made, in the world's manifest.json. Raises OSError."""
+    path = Path(root) / "manifest.json"
+    data = json.loads(path.read_bytes())
+    data.pop("own_companions", None)
+    if not on:
+        data["own_companions"] = False
     write_json_atomic(path, data)
 
 
@@ -325,6 +339,7 @@ class World:
         self.live = {}       # (16c.5) room id -> the server's live layer, laid over the room too
         self.text_filter = None    # (16c.5) clean(text) for what live things say (the word filter)
         self.shared_look = None    # (16c.5) find(fingerprint) -> a shared look's .json, or None
+        self.shared_files: Any = None   # (20c) find(kind, fingerprint) -> ...or a voice, or a folder of faces
         self._shops = None
         self.server_shops = {}     # (16d) shop id -> a server's own shop (live/shops/ there), checked
         self.maps = {}             # (18a) room id -> its map's JSON to use instead of rooms/<room>.tmj
@@ -613,6 +628,8 @@ class World:
         """The world's scripts (dialogue/*.json and scripts/*.json), loaded once."""
         if self._dialogue is None:
             self._dialogue = DialogueBook(self.root)
+            for who in self.companions():   # (20c: made in Create > Companions)
+                self.add_talks(who, self._dialogue.problems)
             for who in self.companions():   # (20b) what they say when they're talked to
                 if isinstance(who.talk, list):
                     steps = ScriptReader(self._dialogue.problems).steps(who.talk, f"companions/{who.id}.json: \"talk\"")[0]
@@ -622,6 +639,23 @@ class World:
                             step.voice = "" if step.voice == DEFAULT_VOICE else step.voice
                     self._dialogue.scripts[who.script] = steps
         return self._dialogue
+
+    def add_talks(self, who, problems=None, player=""):
+        """(20c) A companion's talks (companions.Talk) as scripts: <its base>-<talk>-<page>. Every page has
+        a face and a voice of its own, or theirs. player: whose it is, for one a player made."""
+        import placelib
+        book: Any = self._dialogue
+        if book is None:
+            return   # (dialogue() adds the world's; players' own come after it's read)
+        reader = ScriptReader([] if problems is None else problems)
+        for n, talk in enumerate(who.talks):
+            pages = [dict(page, **{} if page.get("companion") else
+                          {"face": page.get("face") or who.face, "voice": page.get("voice", who.voice)}) for page in talk.pages]
+            if who.own:
+                pages = [dict(page, text=own_words(page["text"], player, markup=True),
+                              choices=[dict(c, text=c["text"].replace("{player}", player)) for c in page.get("choices", ())]) for page in pages]
+            for name, raw in placelib.talk_scripts(f"{who.base}-{n}", {"pages": pages}).items():
+                book.scripts[name] = reader.steps(raw, f"companions/{who.id}.json: talk {n + 1}")[0]
 
     def items(self):
         """The world's items (items.json), loaded once."""
@@ -650,7 +684,7 @@ class World:
     def companions(self) -> Any:
         """(20b) The world's companions (companions/*.json), loaded once (companions.py)."""
         if self._companions is None:
-            self._companions = CompanionBook(self.root)
+            self._companions = CompanionBook(self.root, getattr(self.info, "own_companions", True))
         return self._companions
 
     def battles(self):
@@ -722,8 +756,16 @@ class World:
                     return path
         return None
 
-    def face(self, name):
-        """A portrait: faces/<name>.png in the world, else Assets/Faces. None if missing."""
+    def face(self, name: Any):
+        """A portrait: faces/<name>.png in the world, else Assets/Faces. None if missing.
+        (20c) "~<fingerprint>:<name>": one of a shared set."""
+        if isinstance(name, str) and name.startswith("~"):
+            if name not in self._small:
+                folder: Any = self._shared("portraits", name[:65])
+                if folder is None or not _ID.fullmatch(name[66:]):
+                    return None   # (not here yet)
+                self._small[name] = self._load_small(folder / f"{name[66:]}.png", "a shared face")
+            return self._small[name]
         return self._small_image("faces", FACES_DIR, name)
 
     def sheet(self, name):
@@ -735,6 +777,8 @@ class World:
         result = None, []
         if isinstance(name, str) and name.startswith("~"):   # (16c.5) a look shared by fingerprint
             path = self.shared_look(name[1:]) if self.shared_look is not None else None
+            if path is None:   # (20c)
+                path = self._shared("look", name)
             if path is None:
                 return None, []   # (not here yet: asked for, and tried again when it comes)
             try:
@@ -759,7 +803,10 @@ class World:
         return result
 
     def voice(self, name):
-        """A voice blip's file: voices/<name> in the world, else Assets/Audio/Voices."""
+        """A voice blip's file: voices/<name> in the world, else Assets/Audio/Voices.
+        (20c) "~<fingerprint>": a shared one."""
+        if isinstance(name, str) and name.startswith("~"):
+            return self._shared("voice", name)
         if not isinstance(name, str) or not _ID.fullmatch(name):
             return None
         for folder in (self.root / "voices", VOICES_DIR):
@@ -777,21 +824,28 @@ class World:
         if isinstance(name, str) and _ID.fullmatch(name):
             for base in (self.root / folder, fallback):
                 path = base / f"{name}.png"
-                if not path.is_file():
-                    continue
-                where = f"{self.info.name}: {folder}/{name}.png"
-                try:
-                    if path.stat().st_size > MAX_SMALL_IMAGE_BYTES:
-                        raise ValueError("file is too large")
-                    loaded = pygame.image.load(str(path)).convert_alpha()
-                    if max(loaded.get_size()) > MAX_SMALL_IMAGE_SIDE:
-                        raise ValueError(f"larger than {MAX_SMALL_IMAGE_SIDE} pixels")
-                    image = loaded
-                except (pygame.error, OSError, ValueError) as err:
-                    print(f"[world] {where}: can't use it ({err})")
-                break
+                if path.is_file():
+                    image = self._load_small(path, f"{self.info.name}: {folder}/{name}.png")
+                    break
         self._small[key] = image
         return image
+
+    @staticmethod
+    def _load_small(path, where):
+        try:
+            if path.stat().st_size > MAX_SMALL_IMAGE_BYTES:
+                raise ValueError("file is too large")
+            loaded = pygame.image.load(str(path)).convert_alpha()
+            if max(loaded.get_size()) > MAX_SMALL_IMAGE_SIDE:
+                raise ValueError(f"larger than {MAX_SMALL_IMAGE_SIDE} pixels")
+            return loaded
+        except (pygame.error, OSError, ValueError) as err:
+            print(f"[world] {where}: can't use it ({err})")
+            return None
+
+    def _shared(self, kind, name) -> Any:
+        """(20c) The path of something shared by its fingerprint ("~<fingerprint>"), or None."""
+        return self.shared_files(kind, name[1:]) if self.shared_files is not None else None
 
     def music_for(self, room):
         """What should play in a room: None = keep the current track, "" = silence,

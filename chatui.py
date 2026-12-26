@@ -320,7 +320,7 @@ class Chat:
         acted = m.get("companion")   # (20b) said as a companion: [their player's id, companion's id]
         who: Any = None
         if isinstance(acted, list) and len(acted) == 2 and self.world is not None:
-            who = self.world.companions().get(acted[1]) if isinstance(acted[1], str) else None
+            who = self.world.companions().of(acted[0], acted[1])
             speaker = "companion", acted[0], acted[1]
         name = clean_text(sender.get("name") or "?", 20) or "?"
         badge = BADGES.get(sender.get("role"))

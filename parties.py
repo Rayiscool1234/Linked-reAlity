@@ -263,7 +263,7 @@ class Parties:
         """(20b) [(player, companion's id)] who come along: the leader's picks first, then the
         leader's own, then the others', while there's room. The same one twice only if the
         world (or the server's rules) shows both."""
-        crews, book, rules = self.server.companions.crews, self.server.companions.book, self.server.rules
+        crews, who, rules = self.server.companions.crews, self.server.companions.who, self.server.rules
         if not rules.companions:
             return []
         order = [k for k in party.picks if k[0] in party.members]
@@ -271,8 +271,11 @@ class Parties:
             order += [(player, c["id"]) for c in crews.get(player, ()) if not c["reserve"] and (player, c["id"]) not in order]
         out = []
         for player, cid in order:
-            twice = rules.companion_twice if rules.companion_twice is not None else book.get(cid).twice
-            if (player, cid) in party.benched or not self.server.companions.has(player, cid) \
+            if not self.server.companions.has(player, cid):
+                continue
+            its = who(player, cid)   # (20c: two players' own are never the same one)
+            twice = its.own or (rules.companion_twice if rules.companion_twice is not None else its.twice)
+            if (player, cid) in party.benched \
                     or (not twice and cid in [c for _p, c in out]):
                 continue
             out.append((player, cid))

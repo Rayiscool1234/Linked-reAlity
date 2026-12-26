@@ -48,6 +48,7 @@ LINE = 40                  # SELF lines
 ROW = 44                   # ITEMS rows
 ITEM_ROWS = 7
 SMALL_LINE = 28
+OWN_ROW = ("own",)         # (20c) PARTY's row for the companions the player made
 MEMBER_ROW, ONLINE_ROW, ONLINE_ROWS = 62, 30, 5   # (20a) PARTY: members, then the others online
 STATUS_COLOR = YELLOW
 HP_BAR = (112, 12)
@@ -81,6 +82,7 @@ class CharacterMenu:
         self.play: Any = None       # (20a) partyplay.PartyPlay, and invite_why(id): why someone can't be
         self.invite_why: Any = lambda _pid: None   # invited, or None (main.py sets both)
         self.crew_play: Any = None  # (20b) companionplay.CompanionPlay (main.py sets it)
+        self.on_own: Any = None     # (20c) opens the list of companions the player made
         self.who: Any = None        # (20b) the companion whose menu this is, or None: yours
         self.visible = False
 
@@ -164,7 +166,7 @@ class CharacterMenu:
     @property
     def has_screen(self):
         """(20b) Whether PARTY is the party screen: on a server with parties, or with companions."""
-        return self.has_parties or bool(self._crew_rows())
+        return self.has_parties or bool(self._crew_rows()) or self._takes_own()
 
     @property
     def you(self) -> Any:
@@ -173,6 +175,11 @@ class CharacterMenu:
     @property
     def party(self) -> Any:
         return self.play.party if self.play is not None and self.session is not None else None
+
+    def _takes_own(self):
+        """(20c) Whether companions the player made can come along here."""
+        play = self.crew_play
+        return play is not None and play.ow is self.overworld and play.ow is not None and play.takes_own()
 
     def _crew_rows(self):
         """(20b) companionplay's rows(), by key: (their player's id, companion's id)."""
@@ -187,7 +194,7 @@ class CharacterMenu:
         players = [m["id"] for m in party["members"]] if party is not None else [self.you]
         roster = self.session.roster if self.has_parties else []
         return players + [k for k, row in crew.items() if row["along"]], \
-            [k for k, row in crew.items() if not row["along"]] + [p["id"] for p in roster if p.get("id") not in players]
+            [k for k, row in crew.items() if not row["along"]] + ([OWN_ROW] if self._takes_own() else []) + [p["id"] for p in roster if p.get("id") not in players]
 
     def picked(self) -> Any:
         """The id the heart is on (the first if it's gone)."""
@@ -223,6 +230,8 @@ class CharacterMenu:
     def party_actions(self):
         """[(label, enabled, what it does)] for who the heart is on: two at most."""
         play, pid = self.play, self.picked()
+        if pid == OWN_ROW:   # (20c)
+            return [("OPEN", self.on_own is not None, self.on_own)]
         if isinstance(pid, tuple):   # (20b)
             return self._companion_actions(pid)
         party, you = self.party, self.you
@@ -256,6 +265,8 @@ class CharacterMenu:
     def party_note(self):
         """A line about who the heart is on."""
         play, pid = self.play, self.picked()
+        if pid == OWN_ROW:   # (20c)
+            return "Bring one along, or send one home."
         if isinstance(pid, tuple):   # (20b)
             return self._companion_note(pid)
         party: Any = self.party
@@ -840,7 +851,9 @@ class CharacterMenu:
             color = YELLOW if heart and pid == pick else WHITE
             if heart and pid == pick and self.focus == "party":
                 _draw_heart(surface, rect.x, rect.y + 10 if pid in members else rect.y + 5)
-            if pid in crew:   # (20b)
+            if pid == OWN_ROW:   # (20c)
+                self._text(surface, "Your companions...", (rect.x + 36, rect.y), color, small=True)
+            elif pid in crew:   # (20b)
                 self._draw_companion(surface, crew[pid], rect, color, big=pid in members)
             elif pid in members:
                 self._draw_member(surface, pid, rect, color, party, names, rooms)
@@ -848,7 +861,8 @@ class CharacterMenu:
                 self._text(surface, names.get(pid, "?"), (rect.x + 36, rect.y), color, small=True, max_width=300)
                 self._text(surface, rooms.get(pid) or "Somewhere", (rect.x + 360, rect.y), GREY, small=True, max_width=width - 360)
         reserve = len([k for k in others if k in crew])   # (20b)
-        online = f"Others online: {len(others) - reserve}" if len(others) > reserve else "Nobody else is online."
+        strangers = len([k for k in others if not isinstance(k, tuple)])
+        online = f"Others online: {strangers}" if strangers else "Nobody else is online."
         words = ([f"In reserve: {reserve}"] if reserve else []) + ([online] if self.has_parties else [])
         self._text(surface, "    ".join(words), (x, self.online_y), GREY, small=True)
         if len(others) > ONLINE_ROWS:
@@ -860,7 +874,7 @@ class CharacterMenu:
         y = self._party_action_rect(0).y
         surface.fill(DISABLED, (x, y - 44, width, 2))
         self._text(surface, self.party_note(), (x, y - 34), YELLOW if self.party_armed else GREY, small=True, max_width=width)
-        if party is None and pick != you and pick not in crew and not self._known(pick):
+        if party is None and pick != you and not isinstance(pick, tuple) and not self._known(pick):
             return
         for i, (label, enabled, _do) in enumerate(self.party_actions()):
             rect = self._party_action_rect(i)

@@ -12,7 +12,8 @@ again as someone else's and a changed one says whose it's based on.
 
 A thing's ref: a look's .json path; a tileset (world key, tileset key); a stamp's folder;
 a room (world key, room id); a voice's file; a portrait set's folder; a pattern or (19c) a
-transition (place key, id); (19f.2) a SOUL's id; (19g.2) a pack of vessel parts' folder.
+transition (place key, id); (19f.2) a SOUL's id; (19g.2) a pack of vessel parts' folder; (20c) a
+companion (place key, id).
 """
 import io
 import json
@@ -121,6 +122,12 @@ def things(kind):
             for entry in transitionlib.list_transitions(place, builtins=False):
                 if entry.usable:
                     out.append(Thing("transition", (place.key, entry.id), entry.name or entry.id, place.name))
+    elif kind == "companion":   # (20c) yours, and your worlds'
+        import companionlib
+        for place in companionlib.writable_places():
+            for entry in companionlib.list_companions(place):
+                if entry.usable:
+                    out.append(Thing("companion", (place.key, entry.id), entry.name, None if companionlib.is_yours(place) else place.name))
     return sorted(out, key=lambda t: t.label.lower())
 
 
@@ -150,6 +157,16 @@ def _transition(ref) -> Any:
         if place else None
     if entry is None or entry.data is None:
         raise library.LibraryError("That transition isn't there any more.")
+    return place, entry
+
+
+def _companion(ref) -> Any:
+    """(20c) (place, entry) of one of your companions, or of your worlds'."""
+    import companionlib
+    place: Any = next((p for p in companionlib.places() if p.key == ref[0]), None)
+    entry: Any = next((e for e in companionlib.list_companions(place) if e.id == ref[1]), None) if place is not None else None
+    if entry is None or entry.data is None:
+        raise library.LibraryError("That companion isn't there any more.")
     return place, entry
 
 
@@ -204,6 +221,9 @@ def export_bytes(thing):
                 return vesselpacks.export_bytes(vesselpacks.load_pack(Path(ref).name))
             except vesselpacks.PackError as err:
                 raise library.LibraryError(str(err)) from None
+        elif kind == "companion":   # (20c) its .json, look, faces and voices
+            import companionlib
+            return companionlib.export_bytes(*_companion(ref))
         elif kind == "transition":   # (19c) its .json, the pictures it uses and the world's sounds it plays
             import transitionlib
             return transitionlib.export_bytes(*_transition(ref))
@@ -361,6 +381,13 @@ def _heart(colour, cell=12):
     return surface
 
 
+def _companion_look(ref):
+    """(20c) The file of a companion's look."""
+    import companionlib
+    place, entry = _companion(ref)
+    return companionlib.look_file(place.world_root, entry.data["sprite"])
+
+
 def _preview_surface(thing):
     kind, ref = thing.kind, thing.ref
     if kind == "soul":   # (19f.2)
@@ -375,9 +402,12 @@ def _preview_surface(thing):
         return transition_picture(transitions.parse(entry.data, entry.id, entry.path.parent))
     if kind == "pattern":   # (19a)
         return _pattern_picture(*_pattern(ref))
-    if kind == "look":
+    if kind == "look" or kind == "companion":
         import sprites
-        sheet, _problems = sprites.load_sheet(Path(ref))
+        path = Path(ref) if kind == "look" else _companion_look(ref)
+        if path.suffix == ".png":
+            return pygame.image.load(str(path))
+        sheet, _problems = sprites.load_sheet(path)
         name = "idle" if sheet.has("idle") else "walk"
         frame = sheet.frame(name, "down", 0)
         return getattr(frame, "image", frame)   # (a Frame: its picture)

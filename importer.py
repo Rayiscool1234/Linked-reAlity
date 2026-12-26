@@ -28,6 +28,7 @@ the checks each Import screen already makes, in this order (none of them overlap
     a .zip with stamp.json at the top (made with a stamp's Export)          a stamp
 (19f.2) a .json with a SOUL's colour and its ability, or a .zip labelled so         a SOUL
 (19g.2) a .zip labelled so, or a folder with a pack's set.json          a pack of vessel parts
+(20c) a .json with a "sprite" and what it says, or how it grows         a companion
 Anything else: "This isn't something Linked Reality can import."
 """
 import json
@@ -38,12 +39,12 @@ from typing import Any
 
 LABEL = ".linked-reality.json"
 KINDS = ("world", "character", "pattern", "enemy", "battle", "shop", "look", "room", "tileset", "stamp",
-         "voice", "portraits", "transition", "soul", "parts")   # (18c: a voice and a portrait set, shared from Create or the library)
+         "voice", "portraits", "transition", "soul", "parts", "companion")   # (18c: a voice and a portrait set, shared from Create or the library)
 NOUNS = {"world": "a world", "character": "a character", "pattern": "a bullet pattern", "enemy": "an enemy",
          "battle": "a battle", "shop": "a shop", "look": "a look", "pictures": "pictures for a look",
          "room": "a room template", "tileset": "a tileset", "stamp": "a stamp", "voice": "a voice",
          "portraits": "a portrait set", "transition": "a transition", "soul": "a SOUL",
-         "parts": "a pack of vessel parts"}
+         "parts": "a pack of vessel parts", "companion": "a companion"}   # (20c)
 MAX_JSON = 2 * 1024 * 1024   # bytes of a main .json read to tell what it is
 NOT_KNOWN = "This isn't something Linked Reality can import."
 GIF = ("That's a GIF: the game can only read its first frame. Save each frame as a PNG, "
@@ -218,6 +219,13 @@ def _read(archive, name, limit):
     return bytes(out)
 
 
+def is_companion(data):
+    """(20c) Whether a file's JSON is a companion's (companions.py): a name and a look, and what only they have."""
+    return isinstance(data, dict) and isinstance(data.get("name"), str) and isinstance(data.get("sprite"), str) \
+        and not any(k in data for k in ("hp", "attacks", "acts", "spawners", "sells", "buys")) \
+        and any(k in data for k in ("talk", "talks", "comments", "start", "better", "per_level", "rogue", "spells", "kind"))
+
+
 def _by_shape(data):
     if not isinstance(data, dict):
         raise ImportKindError(NOT_KNOWN)
@@ -239,6 +247,8 @@ def _by_shape(data):
         return Found("shop", name)
     if any(key in data for key in ("hp", "attacks", "acts")):
         return Found("enemy", name)
+    if is_companion(data):   # (20c)
+        return Found("companion", name)
     raise ImportKindError(NOT_KNOWN)
 
 

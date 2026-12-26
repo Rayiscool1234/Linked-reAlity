@@ -20,20 +20,26 @@ From games ({"t": "companion", "do": ...}):
                              you, or any if you're staff)
     move {x, y, facing, walking, running}      where the one you act as is
     lend {id, to, on}        let another player act as yours (/lend Name Player does the same)
+    own {id, it, lv}         (20c) one they made themselves, before it's in any list: Companion.wire()
+    who {owner, id}          (20c) tell me about that player's own companion
 To games:
     crew {id, crew}   say {owner, id, n}   walk {owner, id, ...}   home {owner, id}
     acting {owner, id, by, x, y, facing}       by: who acts as them now, or null
     moved {owner, id, x, y, facing, walking, running}
     lent {owner, id, on}     someone lets you act as theirs, or doesn't any more ("to": you let them)
     note {text}
+    own {owner, id, it, lv}  (20c) one a player made: to those who asked, and again when it changes
+    refused {id, text}       (20c) yours can't be here, and why
 The rules' "companions": {"on": false} turns them off.
 """
+import json
 import math
 import time
 from typing import Any
 
 from chat import Command
-from companions import MAX_COMMENTS, MAX_WITH_YOU
+from assets import LOOK, PORTRAITS, VOICE
+from companions import MAX_COMMENTS, MAX_OWN_BYTES, MAX_WITH_YOU, own_id, read_companion
 from netproto import FACINGS
 
 MAX_ALONG = 4
@@ -65,6 +71,9 @@ class CompanionRelay:
         self.crews: Any = {}      # Player -> [{id, lv, hp, max_hp, reserve}]
         self.acting: Any = {}     # (owner, id) -> Acted
         self.lent: Any = {}       # (owner, id) -> {Players who may act as them}
+        self.own: Any = {}        # (20c) (owner, id) -> the Companion a player made
+        self.levels: Any = {}     # (20c) ...and its LV
+        self.told: Any = {}       # (20c) ...and the Players who know about it
         server.chat.add(Command("lend", self._lend_command, "/lend Name Player", "let someone act as a companion; /lend Name off to stop",
                                 talk=False, allowed=lambda player: bool(self.crews.get(player))))
 
@@ -80,8 +89,17 @@ class CompanionRelay:
     def _in(self, room_id):
         return [p for p in self.server.players.values() if p.status == "joined" and p.room == room_id and room_id is not None]
 
-    def _known(self, cid):
-        return isinstance(cid, str) and cid in self.book
+    def who(self, player, cid) -> Any:
+        """(20c) A player's companion by its id: the world's, or one they made. None if there's no such one."""
+        if not isinstance(cid, str):
+            return None
+        return self.book.get(cid) if cid in self.book else self.own.get((player, cid))
+
+    @property
+    def own_ok(self):
+        """(20c) Whether players' own may come: the rules say, or else the world."""
+        ruled = self.server.rules.companion_own
+        return self.server.rules.companions and (self.book.own_ok if ruled is None else ruled)
 
     def _player(self, pid) -> Any:
         return next((p for p in self.server.players.values() if p.id == pid and p.status == "joined"), None)
@@ -97,7 +115,7 @@ class CompanionRelay:
     def _on_mine(self, player, message):
         crew = []
         for item in message["list"][:MAX_WITH_YOU] if isinstance(message.get("list"), list) else ():
-            if isinstance(item, dict) and self._known(item.get("id")) and item["id"] not in [c["id"] for c in crew]:
+            if isinstance(item, dict) and self.who(player, item.get("id")) is not None and item["id"] not in [c["id"] for c in crew]:
                 crew.append({"id": item["id"], "reserve": item.get("reserve") is True,
                              **{k: item[k] if type(item.get(k)) is int and 0 <= item[k] <= 999_999 else 0 for k in ("lv", "hp", "max_hp")}})
         if crew != self.crews.get(player, []):
@@ -110,7 +128,7 @@ class CompanionRelay:
     def _on_along(self, player, message):
         crew = []
         for item in message["crew"][:MAX_ALONG] if isinstance(message.get("crew"), list) else ():
-            if isinstance(item, list) and len(item) == 2 and self._known(item[0]) and self.has(player, item[0]) \
+            if isinstance(item, list) and len(item) == 2 and self.who(player, item[0]) is not None and self.has(player, item[0]) \
                     and type(item[1]) is int and 1 <= item[1] <= MAX_BEHIND:
                 crew.append(item)
         if not self.server.rules.companions:
@@ -121,6 +139,60 @@ class CompanionRelay:
                 if owner is player and cid not in [c[0] for c in crew]:
                     self._stop((owner, cid))
             self._tell_room(player, "crew", id=player.id, crew=crew)
+
+    # --- (20c) The ones players made ---
+
+    def _on_own(self, player, message):
+        cid, raw = message.get("id"), message.get("it")
+        if not own_id(cid) or not isinstance(raw, dict):
+            return
+        key = (player, cid)
+        who, why = self._read_own(cid, raw)
+        if who is None or key not in self.own and sum(k[0] is player for k in self.own) >= MAX_WITH_YOU:
+            self._forget_own(key)
+            self._send(player, "refused", id=cid, text=why or "")
+            return
+        lv = message.get("lv")
+        self.own[key], self.levels[key] = who, lv if type(lv) is int and 1 <= lv <= 9999 else 1
+        worn = who.shared()
+        self.server.want_from(player, [(kind, worn[kind]) for kind in (LOOK, VOICE, PORTRAITS) if kind in worn])
+        for other in self.told.setdefault(key, set()):
+            self._tell_own(other, key)
+
+    def _read_own(self, cid, raw) -> Any:
+        """(the Companion as it may be here, None), or (None, why it can't)."""
+        if not self.own_ok:
+            return None, "Players' own companions can't come here."
+        if len(json.dumps(raw)) > MAX_OWN_BYTES:
+            return None, "It has too much to say to come along here."
+        who: Any = read_companion(raw, cid, [], "it")
+        if who is None or LOOK not in who.shared():
+            return None, "It can't come along: its look couldn't be read."
+        checker, worn = self.server.checker, who.shared()
+        if not checker.open:
+            if not checker.allows_print(LOOK, worn[LOOK]):
+                return None, f"{who.name} stays home: its look isn't allowed on this server."
+            if VOICE in worn and not checker.allows_print(VOICE, worn[VOICE]):
+                who.voice = "default"
+            if PORTRAITS in worn and not checker.allows_print(PORTRAITS, worn[PORTRAITS]):
+                who.face = None
+                for page in (p for t in who.talks for p in t.pages):
+                    page.pop("face", None)
+        return who, None
+
+    def _tell_own(self, player, key):
+        self._send(player, "own", owner=key[0].id, id=key[1], it=self.own[key].wire(), lv=self.levels[key])
+
+    def _on_who(self, player, message):
+        key: Any = next((k for k in self.own if k[0].id == message.get("owner") and k[1] == message.get("id")), None)
+        if key is not None:
+            self.told.setdefault(key, set()).add(player)
+            self._tell_own(player, key)
+
+    def _forget_own(self, key):
+        self.own.pop(key, None)
+        self.levels.pop(key, None)
+        self.told.pop(key, None)
 
     def _on_say(self, player, message):
         n = message.get("n")
@@ -180,16 +252,16 @@ class CompanionRelay:
         if not player.agreed:
             why = "Agree to the server's rules first."
         elif not self._may(player, owner, cid):
-            why = f"{owner.name} hasn't lent {self.book.get(cid).name}. They can, with Z on another player, or /lend."
+            why = f"{owner.name} hasn't lent {self.who(owner, cid).name}. They can, with Z on another player, or /lend."
         elif (owner, cid) in self.acting:
-            why = f"{self.acting[(owner, cid)].actor.name} is {self.book.get(cid).name} right now."
+            why = f"{self.acting[(owner, cid)].actor.name} is {self.who(owner, cid).name} right now."
         elif player.battle or owner.battle:
             why = "Not during a battle."
         if why:
             self._send(player, "note", text=why)
             return
         self._on_act(player, {"on": False})
-        acted = self.acting[(owner, cid)] = Acted(owner, self.book.get(cid), player, owner.x, owner.y, owner.facing)
+        acted = self.acting[(owner, cid)] = Acted(owner, self.who(owner, cid), player, owner.x, owner.y, owner.facing)
         x, y = message.get("x"), message.get("y")
         if _is_number(x) and _is_number(y) and math.hypot(x - owner.x, y - owner.y) < 400 \
                 and self.server.rooms[owner.room].contains(x, y):
@@ -235,12 +307,12 @@ class CompanionRelay:
 
     def _on_lend(self, player, message):
         other, cid = self._player(message.get("to")), message.get("id")
-        if other is None or other is player or not self._known(cid) or not self.has(player, cid):
+        if other is None or other is player or self.who(player, cid) is None or not self.has(player, cid):
             return
         self._lend(player, cid, other, message.get("on") is True)
 
     def _lend(self, player, cid, other, on):
-        may, name = self.lent.setdefault((player, cid), set()), self.book.get(cid).name
+        may, name = self.lent.setdefault((player, cid), set()), self.who(player, cid).name
         if on == (other in may):
             return
         if on:
@@ -257,7 +329,7 @@ class CompanionRelay:
 
     def _lend_command(self, player, rest, _face):
         reply = self.server.chat.reply
-        mine = [self.book.get(c["id"]) for c in self.crews.get(player, ())]
+        mine = [self.who(player, c["id"]) for c in self.crews.get(player, ())]
         who = max((c for c in mine if rest.lower().startswith(c.name.lower())), key=lambda c: len(c.name), default=None)
         if who is None:
             reply(player, "Type /lend, a companion's name and a player's: " + ", ".join(c.name for c in mine))
@@ -296,12 +368,34 @@ class CompanionRelay:
                         self._send(other, "lent", owner=player.id, id=key[1], on=False)
             else:
                 self.lent[key].discard(player)
+        for key in list(self.own):   # (20c)
+            if key[0] is player:
+                self._forget_own(key)
+            else:
+                self.told.get(key, set()).discard(player)
 
     def battle(self, player):
         """They're in a battle: no acting meanwhile."""
         self.left_room(player)
 
+    def _send_home(self):
+        """(20c) Players' own can't be here any more (their games hear it from the rules)."""
+        for key in [k for k in self.acting if k in self.own]:
+            self._stop(key)
+        for player in {k[0] for k in self.own}:
+            gone = {k[1] for k in self.own if k[0] is player}
+            self.crews[player] = [c for c in self.crews.get(player, ()) if c["id"] not in gone]
+            if any(c[0] in gone for c in player.crew):
+                player.crew = [c for c in player.crew if c[0] not in gone]
+                self._tell_room(player, "crew", id=player.id, crew=player.crew)
+            for cid in gone:
+                self.lent.pop((player, cid), None)
+                self._forget_own((player, cid))
+            self.server.parties.crew_changed(player)
+
     def rules_changed(self):
+        if self.own and not self.own_ok:   # (20c)
+            self._send_home()
         if not self.server.rules.companions:
             for key in list(self.acting):
                 self._stop(key)

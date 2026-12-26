@@ -1778,8 +1778,8 @@ class RoomEditor(TilesTab, FormEditor):
             self._text_box(surface, pygame.Rect(x, y, PANEL.width - 16, 30), path + ("text",),
                            "What's said. Start with * as in Deltarune; Shift+Enter starts a new line.", limit=lib.MAX_TEXT)
         rows.append((ROW, text))
-        faces = [(None, "No face")] + [(f, f) for f in self.offer.faces]
-        voices = [(None, "The default voice"), ("", "Silent")] + [(v, v) for v in self.offer.voices]
+        faces = [(None, self.NO_FACE)] + [(f, f) for f in self.offer.faces]
+        voices = [(None, self.NO_VOICE), ("", "Silent")] + [(v, v) for v in self.offer.voices]
 
         def face_voice(surface, x, y):
             half = (PANEL.width - 24) // 2

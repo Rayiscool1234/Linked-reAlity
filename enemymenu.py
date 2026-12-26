@@ -93,7 +93,7 @@ class CreateHub:
 
     def __init__(self, panel, center, font, small, on_patterns, on_enemies, on_battles, on_close, on_rooms=None,
                  on_items=None, on_shops=None, on_import=None, on_looks=None, on_voices=None, on_portraits=None,
-                 on_library=None, on_transitions=None, on_souls=None, on_parts=None):
+                 on_library=None, on_transitions=None, on_souls=None, on_parts=None, on_companions=None):
         self.on_close = on_close
 
         def nothing():
@@ -113,6 +113,7 @@ class CreateHub:
         self.portraits_button = Button("Portraits", font, (0, 0), on_portraits or nothing)
         self.souls_button = Button("SOULs", font, (0, 0), on_souls or nothing)   # (19f.2)
         self.parts_button = Button("Vessel parts", font, (0, 0), on_parts or nothing)   # (19g.2)
+        self.companions_button = Button("Companions", font, (0, 0), on_companions or nothing)   # (20c)
         self.library_button = Button("Library", font, (0, 0), on_library or nothing)
         self.import_button = Button("Import", font, (0, 0), on_import or nothing)   # (17b: anything)
         self.tabs = Tabs(small, 820, [   # (19.5: three categories, instead of one long column)
@@ -129,7 +130,8 @@ class CreateHub:
                 (self.parts_button, "Hair, clothes and races for looks"),
                 (self.voices_button, "The sound of their words"),
                 (self.portraits_button, "Faces beside what they say"),
-                (self.souls_button, "Colours, and abilities to build")], small, 720)),
+                (self.souls_button, "Colours, and abilities to build"),
+                (self.companions_button, "Who comes along, in a world's story or anywhere")], small, 720)),
             ("Library", None, Lines([
                 (self.library_button, "What players share with each other"),
                 (self.import_button, "Anything made in Linked Reality, from a file")], small, 720, spacing=10))])

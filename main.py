@@ -122,6 +122,9 @@ from parties import MAX_PARTY   # (20a)
 from partsmenu import PartsScreen, sheet_kind
 from partyplay import PartyPlay   # (20a)
 from companionplay import CompanionPlay   # (20b)
+import companionlib   # (20c)
+from companioneditor import CompanionEditor
+from companionmenu import BringList, CompanionList
 from vesselmaker import VesselMaker
 from vesselset import SetError
 from vesselsteps import VesselSteps
@@ -403,7 +406,8 @@ create_hub = CreateHub(panel, screen_center, font, small_font,   # * Create (16a
                        on_voices=lambda: open_create_voices(), on_portraits=lambda: open_portrait_sets(),
                        on_library=lambda: open_library("look", back=open_create),
                        on_transitions=lambda: open_transitions(),   # (19c)
-                       on_souls=lambda: open_souls(), on_parts=lambda: open_parts())   # (19f.2, 19g.2)
+                       on_souls=lambda: open_souls(), on_parts=lambda: open_parts(),   # (19f.2, 19g.2)
+                       on_companions=lambda: open_companions())   # (20c)
 pattern_screen = PatternScreen(panel, screen_center, font, small_font,   # Create > Patterns; patternmenu.py
                                on_edit=lambda *args: open_pattern_editor(*args), on_close=lambda: open_create())
 pattern_screen.on_library = lambda: open_library("pattern", back=lambda: pattern_screen.open())   # (19a)
@@ -452,6 +456,13 @@ shop_list = ShopList(panel, screen_center, font, small_font,   # Create > Shops 
                      on_edit=lambda *args: open_shop_editor(*args), on_close=lambda: open_create())
 shop_editor = ShopEditor(font, small_font, panel)   # the shop editor; shopeditor.py
 shop_screen = ShopScreen(font, small_font, panel, audio, WINDOW_SIZE)   # a shop, as players see it; shopscreen.py
+companion_list = CompanionList(panel, screen_center, font, small_font,   # (20c) Create > Companions; companionmenu.py
+                               on_edit=lambda *args: open_companion_editor(*args), on_close=lambda: open_create(),
+                               characters=lambda: list_characters()[0])
+companion_list.on_library = lambda: open_library("companion", back=lambda: companion_list.open(), place=companion_list.place)
+companion_editor = CompanionEditor(font, small_font, panel)   # the companion editor; companioneditor.py
+bring_list = BringList(panel, screen_center, font, small_font,   # (20c) C > PARTY > Your companions
+                       on_close=lambda: open_character_menu(game.menu_from_pause, "party"))
 shop_setup = ShopSetup(font, small_font)   # (16d) /shop: your own shop; playershop.py
 trade_screen = TradeScreen(font, small_font, panel)   # (16e) a trade, over the world; tradescreen.py
 live_menu = Menu(panel, screen_center, size=(620, None), padding=(40, 20), spacing=8)   # 16c.5: /place and F
@@ -463,7 +474,8 @@ submenus = [join_menu, download_menu, host_menu, settings_menu, pause_menu, worl
             spell_menu, attack_menu, rename_menu, portrait_sets_menu, set_pick_menu,
             soul_menu, kind_menu] + pattern_screen.menus + [create_hub.menu] + enemy_screen.menus \
     + battle_list.menus + transition_list.menus + map_list.menus + room_list.menus + [live_menu] \
-    + item_list.menus + shop_list.menus + souls_screen.menus + parts_screen.menus + [import_where.menu, world_name_menu]
+    + item_list.menus + shop_list.menus + souls_screen.menus + parts_screen.menus + [import_where.menu, world_name_menu] \
+    + companion_list.menus + [bring_list.menu]
 
 
 def any_submenu_open():
@@ -489,6 +501,7 @@ def _screen_key() -> Any:
             "souls": lambda: soul_editor.visible,   # (19f.2)
             "vessel": lambda: vessel_maker.visible, "vesselsteps": lambda: vessel_steps.visible,   # (19g.1)
             "parts": lambda: (parts_editor.visible, parts_editor.painter.visible),   # (19g.2)
+            "companions": lambda: companion_editor.visible,   # (20c)
             "shops": lambda: shop_editor.visible, "patterns": lambda: pattern_editor.visible,
             "rooms": lambda: room_editor.visible, "transitions": lambda: transition_editor.visible,
             "library": lambda: library_screen.visible, "lookimport": lambda: look_importer.visible}.get(game.state)
@@ -597,6 +610,12 @@ def go_back():
     if parts_screen.visible:   # (19g.2)
         parts_screen.back()
         return
+    if companion_list.visible:   # (20c)
+        companion_list.back()
+        return
+    if bring_list.visible:
+        bring_list.back()
+        return
     if shop_list.visible:
         shop_list.back()
         return
@@ -696,6 +715,7 @@ def begin_world(world_id, character, online=None):
     try:
         world = open_world(world_id)
         problems = world.check()
+        companion_play.own_into(world, character.name)   # (20c: the player's own companions, before their progress is read)
         if online is None:
             game.soul_here = game.kind_here = None   # (19a) playing alone: your own SOUL colour
             verdict = world.checker().check(character)   # the world's rules for looks and voices
@@ -1297,6 +1317,15 @@ def party_buttons(other):
 
 char_menu.play, char_menu.invite_why = party_play, lambda pid: party_why_not(pid)
 char_menu.crew_play = companion_play   # (20b)
+
+
+def open_bring_list():
+    """(20c) C > PARTY > Your companions: bring one the player made along, or send one home."""
+    close_menu()
+    bring_list.open(game.overworld.state.crew, companion_play.own_changed)
+
+
+char_menu.on_own = open_bring_list
 
 
 def party_ids():
@@ -2224,6 +2253,7 @@ def show_session_rules():
                    people=session.server_has("rp"), players=people_choices(),   # (19f.3)
                    parties=session.server_has("parties"),   # (20a)
                    companions=session.server_has("companions"),   # (20b)
+                   own_companions=session.server_has("own_companions"),   # (20c)
                    live="Sent. Everyone online gets the new rules once the server has them.")
     else:
         open_rules("view", session.rules, world, f"Rules of {name}", back_to=pause_menu)
@@ -4370,6 +4400,9 @@ def handle_menu_event(evt):
     if evt.type == pygame.DROPFILE and (item_list.visible or shop_list.visible):   # (items aren't; 17b: shops are)
         (item_list if item_list.visible else shop_list).drop(evt.file)
         return
+    if evt.type == pygame.DROPFILE and companion_list.visible:   # (20c)
+        companion_list.drop(evt.file)
+        return
     if evt.type == pygame.DROPFILE and souls_screen.visible:   # (19f.2) a SOUL's .json or .zip
         souls_screen.drop(evt.file)
         return
@@ -4551,6 +4584,7 @@ def leave_library():
 def library_got(path, item, server):
     """Something got from the library: brought in the way Import does."""
     kind, name = item["kind"], item["name"]
+    place: Any
     try:
         if kind == "look":
             pending = prepare_look_import(path)
@@ -4590,8 +4624,19 @@ def library_got(path, item, server):
             got_done("stamp", stamp.folder, item, server, f"the stamp {name}: it's on the Stamps tab of any room's Tiles.")
             if game.library_from and game.library_from[0] == "rooms":
                 room_editor.load_stamps()
+        elif kind == "companion":   # (20c) yours, or a world's
+            place = game.library_from[2] if game.library_from else None
+            if place is not None and not place.read_only and place in companionlib.writable_places():
+                library_into(kind, path, item, server, place)
+                return
+
+            def picked_home(chosen):
+                close_menu()
+                library_into(kind, path, item, server, chosen)
+            import_where.ask(importer_found(kind, name), companionlib.writable_places(), settings["last_import_world"],
+                             on_pick=picked_home, on_cancel=close_menu)
         elif kind in ("tileset", "room", "pattern", "transition"):
-            place: Any = game.library_from[2] if game.library_from else None
+            place = game.library_from[2] if game.library_from else None
             if place is not None and not place.read_only and kind != "pattern":
                 library_into(kind, path, item, server, place)
                 return
@@ -4624,6 +4669,12 @@ def library_into(kind, path, item, server, place):
                      f"the pattern {item['name']} into {place.name if place.is_world else 'your patterns'}"
                      f" ({pattern_id}): Create > Patterns has it.")
             return
+        if kind == "companion":   # (20c)
+            companion_id = companionlib.prepare_companion_import(path, place).commit(keep_both=True)
+            got_done("companion", (place.key, companion_id), item, server, f"the companion {item['name']}" + (
+                ": it's in Create > Companions (Yours), and C > PARTY brings it along." if companionlib.is_yours(place) else
+                f" into {place.name} ({companion_id}): Create > Companions has it."))
+            return
         if kind == "transition":   # (19c) into one of your worlds
             target = transitionlib.find_place(place.key)
             if target is None or target.read_only:
@@ -4641,7 +4692,8 @@ def library_into(kind, path, item, server, place):
             room_id, note = maplib.import_room(place, path)
             got_done("room", (place.key, room_id), item, server,
                      f"the room {item['name']} into {place.name} as {room_id}." + (f" {note}" if note else ""))
-    except (maplib.MapError, patternlib.PatternImportError, transitionlib.TransitionImportError, OSError) as err:
+    except (maplib.MapError, patternlib.PatternImportError, transitionlib.TransitionImportError, companionlib.CompanionImportError,
+            OSError) as err:
         library_screen.tell(f"Couldn't bring it in: {err}", ERROR_COLOR)
 
 
@@ -5234,7 +5286,8 @@ def import_anything(path, back=None):
         toast.show(f"Imported the stamp {stamp.name}: it's on the Stamps tab of a room's Tiles (Create > Maps).",
                    OK_COLOR)
         return
-    places = [p for p in patternlib.places() if not p.read_only and (p.is_world or found.kind == "pattern")]
+    places = companionlib.writable_places() if found.kind == "companion" else \
+        [p for p in patternlib.places() if not p.read_only and (p.is_world or found.kind == "pattern")]
     close_menu()
     import_where.ask(found, places, settings["last_import_world"],
                      on_pick=lambda place: import_into(found.kind, path, place), on_cancel=back)
@@ -5513,7 +5566,7 @@ def import_into(kind, path, place):
                                           "has it.", OK_COLOR))
         return
     surface = {"pattern": pattern_screen, "enemy": enemy_screen, "battle": battle_list, "shop": shop_list,
-               "room": room_list, "transition": transition_list}[kind]
+               "room": room_list, "transition": transition_list, "companion": companion_list}[kind]
     unpin_worlds()
     close_menu()
     surface.open(place_key=place.key)
@@ -6008,6 +6061,38 @@ def handle_items_event(evt):
         send_to_open_menu(evt)
     else:
         item_editor.handle_event(evt)
+
+
+def open_companions(select=None, place_key=None):
+    """(20c) Create > Companions."""
+    close_menu()
+    companion_list.open(select=select, place_key=place_key)
+
+
+def open_companion_editor(place, companion_id, data, saved=None):
+    close_menu()
+    game.state = "companions"
+    companion_editor.open(place, companion_id, data, ask=companion_list.ask, on_exit=leave_companion_editor, saved=saved,
+                          pick=pick_for_companion if desktop.dialogs_available() else None)
+
+
+def pick_for_companion(kind):
+    """A file for the companion editor: a face, a voice, or a sheet for the look library. None if none was picked."""
+    if kind != "voice":
+        return pick_png()
+    was_fullscreen = pygame.display.is_fullscreen()
+    if was_fullscreen:
+        pygame.display.toggle_fullscreen()
+    try:
+        return desktop.pick_file("Choose a voice (.wav or .ogg)", [("Sounds", "*.wav *.ogg"), ("All files", "*.*")])
+    finally:
+        if was_fullscreen:
+            pygame.display.toggle_fullscreen()
+
+
+def leave_companion_editor(companion_id):
+    game.state = "menu"
+    companion_list.open(select=companion_id, place_key=companion_editor.place.key)
 
 
 def open_shops(select=None, place_key=None):
@@ -7280,6 +7365,8 @@ while running:
             handle_souls_event(event)
         elif game.state in ("shops", "liveshop"):
             handle_shops_event(event)
+        elif game.state == "companions":   # (20c)
+            handle_screen_event(event, companion_editor)
         elif game.state == "shoptest":
             handle_shoptest_event(event)
         elif game.state == "shop":
@@ -7407,14 +7494,15 @@ while running:
 
     elif game.state in ("patterns", "enemies", "battles", "testfight", "rooms", "liveedit", "items", "shops",
                         "shoptest", "liveshop", "lookimport", "library", "drawface", "transitions", "souls",
-                        "vessel", "vesselsteps", "parts"):
+                        "vessel", "vesselsteps", "parts", "companions"):
         asking = any_submenu_open()
         editor_view = {"patterns": pattern_editor, "enemies": enemy_editor, "battles": battle_editor,
                        "testfight": battle_screen, "rooms": room_editor, "liveedit": room_editor,
                        "items": item_editor, "shops": shop_editor, "shoptest": shop_screen,
                        "liveshop": shop_editor, "lookimport": look_importer, "library": library_screen,
                        "drawface": face_editor, "transitions": transition_editor, "souls": soul_editor,
-                       "vessel": vessel_maker, "vesselsteps": vessel_steps, "parts": parts_editor}[game.state]
+                       "vessel": vessel_maker, "vesselsteps": vessel_steps, "parts": parts_editor,
+                       "companions": companion_editor}[game.state]   # (20c)
         if not asking:
             editor_view.update(dt, pressed())
         if game.state == "enemies" and not (enemy_editor.visible or enemy_editor.importer.visible):
@@ -7479,6 +7567,8 @@ if game.state == "transitions":
     transition_editor.keep_draft()   # (19c: a transition being made)
 if library_screen.client is not None:
     library_screen.client.close()   # (18c)
+if game.state == "companions":
+    companion_editor.keep_draft()   # (20c)
 if game.state in ("shops", "shoptest") and shop_editor.server is None:
     shop_editor.keep_draft()
 leave_online()

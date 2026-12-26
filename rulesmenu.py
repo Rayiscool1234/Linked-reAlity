@@ -222,6 +222,7 @@ class RulesScreen:
     people_ok: bool
     parties_ok: bool
     companions_ok: bool
+    own_ok: bool
     players: list
     cast: Any
     person: Any
@@ -265,7 +266,7 @@ class RulesScreen:
 
     def open(self, rules, world, mode="view", title="Rules", note=None, character_note=None,
              editable=True, versions=True, placing=True, shops=True, trades=True, share=True, magic=True, built=True,
-             people=True, parties=True, companions=True, players=(), **callbacks):
+             people=True, parties=True, companions=True, own_companions=True, players=(), **callbacks):
         """callbacks: on_back(), on_agree(), on_leave(), on_save(rules) as the mode needs
         (on_save returns a problem to show, or None); live: what to say after saving.
         versions: False when the server's version has no rule for other versions."""
@@ -278,6 +279,7 @@ class RulesScreen:
         self.people_ok = people   # (19f.3) False: ...nor the People tab
         self.parties_ok = parties   # (20a) False: ...nor parties
         self.companions_ok = companions   # (20b) False: ...nor companions
+        self.own_ok = own_companions      # (20c) ...nor players' own
         self.players = list(players)   # (19f.3) [(player id, name)] who can act as someone
         self.cast = None               # (19f.3) the world's characters, once the tab asks
         self.person = None             # (19f.3) the picked one's key
@@ -397,11 +399,13 @@ class RulesScreen:
                                       empty_text="This world has no rooms", toggles=True)
         # Companions (20b): on the People tab
         self.companions_mode = Cycle("Companions", s, [True, False], True, self._set_companions, {True: "On", False: "Off"}, padding=4)
-        self.companion_twice = Cycle("The same one twice", s, [None, False, True], None, self._set_companions,
+        self.companion_twice = Cycle("Same one", s, [None, False, True], None, self._set_companions,
                                      {None: "World decides", False: "One shows", True: "Both show"}, padding=4)
         self.companion_back = Cycle("Coming back", s, [None, *BACK_NAMES], None, self._set_companions,
                                     {None: "World decides", "kept": "LV kept", "as_left": "As they left", "caught_up": "Player's LV"},
                                     padding=4)
+        self.companion_own = Cycle("Players' own", s, [None, True, False], None, self._set_companions,   # (20c)
+                                   {None: "World decides", True: "Allowed", False: "Not allowed"}, padding=4)
         # People (19f.3)
         self.people_text = TextBlock(s, BODY[0], lines=2)
         self.people_words = TextBlock(s, BODY[0], lines=5)   # (20b) for players
@@ -565,14 +569,16 @@ class RulesScreen:
                                      "their player is online. Hiding someone can stop a story that needs them.", GREY)])
         self.games_mode.set_value(rules.games)
         self.parties_mode.set_value(rules.parties)
-        switches = [self.travel_mode, self.games_mode] + ([self.parties_mode] if self.parties_ok else [])
+        switches = [self.travel_mode, self.games_mode] + ([self.parties_mode] if self.parties_ok else []) \
+            + ([self.companions_mode] if self.companions_ok else [])   # (20b)
         self.companions_mode.set_value(rules.companions)   # (20b)
         self.companion_twice.set_value(rules.companion_twice)
         self.companion_back.set_value(rules.companion_back)
-        self.companion_twice.enabled = self.companion_back.enabled = rules.companions
-        widgets = [Row(switches, spacing=60)]
+        self.companion_own.set_value(rules.companion_own)
+        self.companion_twice.enabled = self.companion_back.enabled = self.companion_own.enabled = rules.companions
+        widgets = [Row(switches, spacing=40)]
         if self.companions_ok:
-            widgets.append(Row([self.companions_mode, self.companion_twice, self.companion_back], spacing=40))
+            widgets.append(Row([self.companion_twice, self.companion_back] + ([self.companion_own] if self.own_ok else []), spacing=24))
         widgets += [self.people_text, self.people_list]
         if picked is None:
             return widgets + [Label("Click a character to change them.", self.small, color=GREY, padding=4)]
@@ -610,7 +616,8 @@ class RulesScreen:
         """(20b) Companions: whether they come along, the same one twice in a party, what one comes back with."""
         self.rules.companions = self.companions_mode.value
         self.rules.companion_twice, self.rules.companion_back = self.companion_twice.value, self.companion_back.value
-        self.companion_twice.enabled = self.companion_back.enabled = self.rules.companions
+        self.rules.companion_own = self.companion_own.value   # (20c)
+        self.companion_twice.enabled = self.companion_back.enabled = self.companion_own.enabled = self.rules.companions
         self._changed()
 
     def _set_parties(self, value):
@@ -1046,7 +1053,8 @@ class RulesScreen:
             return "off"
         twice = {None: "", True: "; the same one can be in a party twice", False: "; the same one is in a party once"}[rules.companion_twice]
         back = f"; coming back: {BACK_NAMES[rules.companion_back].lower().replace(' lv', ' LV')}" if rules.companion_back else ""
-        return "they come along" + twice + back
+        own = {None: "", True: "; players' own are allowed", False: "; no players' own"}[rules.companion_own]   # (20c)
+        return "they come along" + twice + back + own
 
     # --- (19f.1) Magic tab: SOUL abilities, monsters' magic, the old spells ---
 

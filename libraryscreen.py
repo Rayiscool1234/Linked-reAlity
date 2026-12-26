@@ -44,7 +44,7 @@ TAB_SPEED = 14.0                                   # how quickly the strip glide
 TAB_NAMES = dict(library.NAMES, mine="Mine", reports="Reports")
 NOUN = {"look": "look", "tileset": "tileset", "stamp": "stamp", "room": "room template", "voice": "voice",
         "portraits": "portrait set", "pattern": "bullet pattern", "transition": "transition", "soul": "SOUL",
-        "parts": "pack of vessel parts"}
+        "parts": "pack of vessel parts", "companion": "companion"}
 
 
 def _titled(kind):
