@@ -124,8 +124,15 @@ class SpriteError(Exception):
 
 @dataclass
 class Frame:
-    image: object             # pygame Surface
+    image: Any                # pygame Surface
     origin: tuple             # the point inside the image that stands on the ground
+    twin: Any = None          # (20.5a fix 3) this one mirrored, once it's been asked for
+
+    def flipped(self):
+        """(20.5a fix 3) The same picture the other way round, on the same spot."""
+        if self.twin is None:
+            self.twin = Frame(pygame.transform.flip(self.image, True, False), (self.image.get_width() - self.origin[0], self.origin[1]))
+        return self.twin
 
 
 class Animation:

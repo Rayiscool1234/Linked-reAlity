@@ -82,7 +82,7 @@ from rendezvous import InternetDialer, MasterQuery, master_address
 from rulesmenu import RulesScreen
 from paths import ASSETS_DIR, BUILTIN_WORLDS_DIR, FONTS_DIR, USER_DIR, USER_SPRITES_DIR, USER_VOICES_DIR, WORLDS_DIR
 from playersmenu import PlayersScreen
-from portraits import load_portraits
+from portraits import MAX_FACES, load_portraits
 from sharing import LIMITS as SHARE_LIMITS, ContentStore, Exchange, look_size
 from saves import (Progress, SaveError, load_progress, play_time_text, progress_from_dict, read_json, time_ago,
                    write_progress)
@@ -288,7 +288,7 @@ class Game:
     manage: Any = None          # (18c) "looks" or "voices": the gallery or voice list opened from Create
     library_from: Any = None         # (18c) (state, back, world place) to go back to from the library
     renaming: Any = None             # (18c) what the rename box is renaming: (kind, thing)
-    face_set: Any = None        # (18c) the portrait set a face is being drawn for
+    face_job: Any = None        # (18c) while a face is being drawn: (its portrait set, its name)
     exchange: Any = None        # sharing.Exchange for the server being joined
     importing: Any = None       # a characters.PendingCharacter waiting for Replace / Keep both
     store: Any = None           # what other players shared with us (sharing.ContentStore)
@@ -327,6 +327,7 @@ class Game:
     trade: Any = None           # 16e: the trade you're in (its id), shown by trade_screen
     import_back: Any = None          # 17b: a character import from the one Import: where to go afterwards
     duplicating: Any = None     # 17b: the world Worlds > Duplicate is copying (its entry)
+    flip_warned: Any = None     # 20.5a fix 3: the same for mirrored poses
     form_warned: Any = None     # 17c: the session already told that its server doesn't pass forms on
     look_from_gallery = False   # 17b fix 1: the look importer came from the gallery or the editor
     look_back: Any = None       # ...or where it goes back to otherwise
@@ -396,7 +397,7 @@ char_menu = CharacterMenu(font, small_font, panel)  # C in a world; see charmenu
 rules_screen = RulesScreen(panel, screen_center, font, small_font)   # a server's rules; rulesmenu.py
 players_screen = PlayersScreen(panel, screen_center, font, small_font)   # Pause > Players; playersmenu.py
 emote_menu = EmoteMenu(panel, screen_center, font, small_font, on_pick=lambda name: play_pose(name),
-                       on_form=lambda form: pick_form(form))  # E (17c: and forms)
+                       on_form=lambda form: pick_form(form), on_flip=lambda flip: flip_poses(flip))  # E (17c: and forms)
 party_play = PartyPlay(toast, small_font, lambda: free_for_party())   # (20a) your side of a party
 companion_play = CompanionPlay(toast, small_font, lambda: free_to_comment())   # (20b) companions in rooms
 games_play = GamesPlay(panel, screen_center, font, small_font, WINDOW_SIZE, audio, SimpleNamespace(   # (19f.3)
@@ -2711,7 +2712,7 @@ def open_portraits(note=None):
     if from_look:
         lines.append(("These faces come with the look. Click one to make it their usual expression."
                       + (" In a form, chat shows that form's." if len(faces.by_form) > 1 else ""), GREY))
-        lines.append(("Faces of their own (New > Use a set, or pictures in the folder) are used instead of the look's.", GREY))
+        lines.append(("To draw on them or add more: Save as a set, then Create > Portraits, then New > Use a set.", GREY))
     elif game.editing is None:
         lines.append(("Save the character first: their portraits live in their own folder.", NOTE_COLOR))
     elif faces is None:
@@ -2731,10 +2732,10 @@ def open_portraits(note=None):
     own_faces = faces is not None and not from_look
     use_set_button.enabled = game.editing is not None and (bool(portraitsets.list_sets())   # (18c)
                                                            or (own_faces and look_face_count() > 0))   # (19f.1.5)
-    save_set_button.enabled = own_faces
+    save_set_button.enabled = faces is not None   # (20.5a fix 3: the look's too)
     into_look_button.enabled = own_faces   # (19f.1.5)
     if not portrait_menu.visible:   # (19.5)
-        start_tab(portrait_tabs, own_faces)
+        start_tab(portrait_tabs, faces is not None)
     open_menu(portrait_menu)
 
 
@@ -3640,7 +3641,7 @@ def edit_vessel(asset):
                 "library may have them. Go on?", open_it, back_to=gallery_menu, yes="Go on", no="Cancel")
         elif vessels.drawn_on(asset.path):
             ask(f"You've drawn on {asset.title} since it was made. Changing its parts makes all its pictures again, "
-                "without what you drew. Go on?", open_it, back_to=gallery_menu, yes="Go on", no="Cancel")
+                "without what you drew (its faces stay). Go on?", open_it, back_to=gallery_menu, yes="Go on", no="Cancel")
         else:
             open_it()
     if found is None:
@@ -3810,7 +3811,8 @@ use_set_button = Button("Use a set", font, (0, 0), lambda: open_set_pick())   # 
 save_set_button = Button("Save as a set", font, (0, 0), lambda: save_faces_as_set())
 into_look_button = Button("Put in the look", font, (0, 0), lambda: faces_into_look())   # (19f.1.5)
 portrait_tabs = Tabs(small_font, 900, [   # (19.5)
-    ("These faces", "Keep them for other characters, or give them to the look", [save_set_button, into_look_button]),
+    ("These faces", "Keep them as a set, for other characters or to draw on, or give them to the look",
+     [save_set_button, into_look_button]),
     ("New", "Take the faces of a set (Create > Portraits)", [use_set_button]),
     ("Files", "Where this character's faces are kept", [
         portraits_folder_button,
@@ -4877,15 +4879,17 @@ rename_note = TextBlock(small_font, 680, lines=2, align="center")
 rename_menu.add(rename_title)
 rename_menu.add(rename_field)
 rename_menu.add(rename_note)
-rename_menu.add(Row([Button("Rename", font, (0, 0), lambda: finish_rename()),
+rename_button = Button("Rename", font, (0, 0), lambda: finish_rename())
+rename_menu.add(Row([rename_button,
                      Button("Cancel", font, (0, 0), lambda: leave_rename())], spacing=40))
 
 
-def start_rename(kind, thing, current, title):
+def start_rename(kind, thing, current, title, yes="Rename", hint=""):
     game.renaming = (kind, thing)
     rename_title.set_text(title)
+    rename_button.set_text(yes)
     rename_field.set_text(current)
-    rename_note.set_lines([])
+    rename_note.set_lines([(hint, GREY)] if hint else [])
     open_menu(rename_menu)
     rename_field.focus()
 
@@ -4933,6 +4937,12 @@ def finish_rename():
             game.renaming = None
             open_voice_list(note=(f"Renamed it {new}." + (f" {moved} character(s) using it use it by its new name."
                                                           if moved else ""), OK_COLOR), select=new)
+            return
+        if kind == "new face":   # (20.5a fix 3)
+            if text.endswith("-"):   # (only the form's part)
+                rename_note.set_lines([("Give it a name.", ERROR_COLOR)])
+                return
+            draw_new_face(thing, portraitsets.face_name(text))
             return
         if kind == "set":
             portraitsets.rename_set(thing, text)
@@ -5057,7 +5067,8 @@ sets_details = TextBlock(small_font, 900, lines=2, align="center")
 set_buttons = {name: Button(name, font, (0, 0), action) for name, action in (
     ("Make one", lambda: new_set_with_dialog()), ("Rename", lambda: rename_portrait_set()),
     ("Delete", lambda: delete_portrait_set()), ("Export", lambda: export_portrait_set()),
-    ("Draw a face", lambda: draw_face()), ("Rename face", lambda: rename_set_face()),
+    ("New face", lambda: name_new_face()),   # (20.5a fix 3)
+    ("Draw on it", lambda: draw_face()), ("Rename face", lambda: rename_set_face()),
     ("Earlier", lambda: move_set_face(-1)), ("Later", lambda: move_set_face(1)),
     ("Remove face", lambda: remove_set_face()))}
 portrait_sets_menu.add(Label("Portraits", font))
@@ -5066,11 +5077,12 @@ portrait_sets_menu.add(sets_list, space_before=4)
 portrait_sets_menu.add(sets_strip)
 portrait_sets_menu.add(sets_details)
 sets_tabs = list_tabs(small_font, "set", [set_buttons["Rename"], set_buttons["Delete"]],   # (19.5)
-                      [set_buttons["Make one"], set_buttons["Draw a face"]],
+                      [set_buttons["Make one"], set_buttons["New face"]],
                       [set_buttons["Export"], Button("Library", font, (0, 0), lambda: open_library("portraits", back=open_portrait_sets))],
                       extra=[("This face", "What to do with the picked face",
-                              [set_buttons[n] for n in ("Rename face", "Earlier", "Later", "Remove face")])],
-                      words={"This": "Rename or remove the picked one", "New": "A set from pictures, or one more face for this set"})
+                              [set_buttons[n] for n in ("Draw on it", "Rename face", "Earlier", "Later", "Remove face")])],
+                      words={"This": "Rename or remove the picked one",
+                             "New": "A set from pictures, or one more face for this set"})
 portrait_sets_menu.add(sets_tabs)
 portrait_sets_menu.add(Button("Back", font, (0, 0), go_back))
 game.portrait_sets = []
@@ -5109,9 +5121,9 @@ def show_portrait_set(note=None):
         lines.append((f"{one.name}: {one.count} faces.{picked} Pick a face to draw on it, rename it or move it.", GREY))
     sets_details.set_lines(lines)
     has_face = faces is not None and game.face_pick is not None
-    for name in ("Rename", "Delete", "Export", "Draw a face"):
+    for name in ("Rename", "Delete", "Export", "New face"):
         set_buttons[name].enabled = one is not None
-    for name in ("Rename face", "Earlier", "Later", "Remove face"):
+    for name in ("Draw on it", "Rename face", "Earlier", "Later", "Remove face"):
         set_buttons[name].enabled = has_face
 
 
@@ -5216,58 +5228,83 @@ def remove_set_face():
     ask(f"Remove the face {face} from {one.name}?", go, back_to=portrait_sets_menu, yes="Remove", no="Cancel")
 
 
+def back_to_set(one, note=None):
+    game.state = "menu"
+    open_portrait_sets(note, select=one.id)
+
+
+def name_new_face():
+    """(20.5a fix 3) New face: what it shows first, then the sprite maker with a copy of the picked face. One of a
+    look's form (no_hat-happy) offers that form's beginning, so the new one is that form's too."""
+    one = selected_set()
+    if one is not None:
+        picked = str(game.face_pick or "")
+        start_rename("new face", one, picked[:picked.rfind("-") + 1], "New face: what does it show? (angry, surprised...)",
+                     yes="Draw it", hint=f"It starts as a copy of {picked}." if picked else "")
+
+
+def draw_new_face(one, name):
+    """The name is given: draw it. Raises PortraitError."""
+    if name in one.faces:
+        raise portraitsets.PortraitError(f"The set has a face called {name} already.")
+    if len(one.faces) >= MAX_FACES:
+        raise portraitsets.PortraitError(f"A set can have up to {MAX_FACES} faces.")
+    game.renaming = None
+    open_face_editor(one, game.face_pick if game.face_pick in one.faces else None, name)
+
+
 def draw_face():
-    """Draw on the picked face (up to 128 x 128), or a new one when the set has none picked."""
+    """Draw on it: the picked face (up to 128 x 128), saved in its place."""
+    one = selected_set()
+    if one is not None and game.face_pick in one.faces:
+        open_face_editor(one, game.face_pick)
+
+
+def open_face_editor(one, face, new=None):
+    """The sprite maker on a set's face. new: the name of a new one that starts as a copy of it (without a face,
+    or with one that's too big to draw on: an empty picture)."""
     import pixellib
     from pixeleditor import Frame, Track
-    one = selected_set()
-    if one is None:
-        return
-    face = game.face_pick if game.face_pick in one.faces else None
+    canvas, note = pixellib.Canvas(64, 64), ""
     if face is not None:
         image = pygame.image.load(str(one.folder / f"{face}.png"))
         w, h = image.get_size()
-        if max(w, h) > pixellib.MAX_SIDE:
-            show_portrait_set((f"{face} is {w}x{h}: faces up to {pixellib.MAX_SIDE}x{pixellib.MAX_SIDE} can be drawn on "
-                               "here (bigger ones still work).", ERROR_COLOR))
-            return
-        raw = (getattr(pygame.image, "tobytes", None) or pygame.image.tostring)(image, "RGBA")
-        frames = [Frame.of(pixellib.Canvas(w, h, raw), face)]
-    else:
-        frames = [Frame(pixellib.Canvas(64, 64), None)]
-    tracks = [Track("face", face or "New face", frames)]
-    game.face_set = one
+        if max(w, h) <= pixellib.MAX_SIDE:
+            canvas = pixellib.Canvas(w, h, (getattr(pygame.image, "tobytes", None) or pygame.image.tostring)(image, "RGBA"))
+        else:
+            note = (f"{face} is {w}x{h}: faces up to {pixellib.MAX_SIDE}x{pixellib.MAX_SIDE} can be drawn on "
+                    "here (bigger ones still work).")
+            if new is None:
+                back_to_set(one, (note, ERROR_COLOR))
+                return
+    name: Any = new or face
+    game.face_job = one, name
     close_menu()
-
-    def cancel():
-        game.state = "menu"
-        open_portrait_sets()
-    error = face_editor.open(f"Drawing a face: {face or 'a new one'} ({one.name})", tracks, on_done=face_drawn,
-                             ask=screen_ask, kind="face", can_add=False, can_delete=False,
-                             pick_png=pick_png if desktop.dialogs_available() else None,
-                             on_cancel=cancel)
+    error = face_editor.open(f"Drawing a {'new ' if new else ''}face: {name} ({one.name})",
+                             [Track("face", name, [Frame.of(canvas, name)])], on_done=face_drawn, ask=screen_ask,
+                             kind="face", can_add=False, can_delete=False,
+                             pick_png=pick_png if desktop.dialogs_available() else None, on_cancel=lambda: back_to_set(one))
     if error:
-        open_portrait_sets((error, ERROR_COLOR))
+        back_to_set(one, (error, ERROR_COLOR))
         return
     game.state = "drawface"
+    if note:
+        toast.show(note + " This one starts empty.")
 
 
 def face_drawn(editor):
     import io as _io
-    frame = editor.tracks[0].frames[0]
-    canvas = frame.canvas
+    canvas = editor.tracks[0].frames[0].canvas
     image = pygame.image.frombytes(bytes(canvas.data), (canvas.w, canvas.h), "RGBA")
     out = _io.BytesIO()
     pygame.image.save(image, out, "face.png")
-    one = game.face_set
+    one, name = game.face_job
     try:
-        name = portraitsets.save_face(one, frame.ref or "new_face", out.getvalue())
+        name = portraitsets.save_face(one, name, out.getvalue())
     except (portraitsets.PortraitError, OSError) as err:
         return str(err)
     game.face_pick = name
-    game.state = "menu"
-    open_portrait_sets((f"Saved the face {name}." + (" Rename face gives it its expression's name." if frame.ref is None
-                                                     else ""), OK_COLOR), select=one.id)
+    back_to_set(one, (f"Saved the face {name}.", OK_COLOR))
     return None
 
 
@@ -5314,7 +5351,10 @@ def faces_into_look():
     def go():
         try:
             forms = [key for key, _name in load_look_file(look.path)[0].form_names()]
+            as_made = vessels.vessel_of(look.path) is not None and not vessels.drawn_on(look.path)
             count = write_faces(look.path, by_form(faces, forms))
+            if as_made:   # (20.5a fix 3: only its faces changed, so its parts still can)
+                vessels.picture_is_ours(look.path)
             portraitsets.clear_character(character)
         except (OSError, ValueError, pygame.error) as err:
             open_portraits(note=(f"Couldn't put them in: {err}", ERROR_COLOR))
@@ -5356,15 +5396,16 @@ def use_picked_set():
 
 
 def save_faces_as_set():
-    character = game.editing
-    if character is None:
+    faces, look = edit_portraits(), edit_look_asset()
+    if faces is None:
         return
+    name = game.editing.name if game.editing is not None else look.title if look is not None else "My faces"
     try:
-        one = portraitsets.from_character(character, character.name)
+        one = portraitsets.from_faces(faces, name)
     except (portraitsets.PortraitError, OSError) as err:
         open_portraits(note=(str(err), ERROR_COLOR))
         return
-    open_portraits(note=(f"Saved {character.name}'s faces as the set {one.name} (Create > Portraits).", OK_COLOR))
+    open_portraits(note=(f"Saved these faces as the set {one.name}. Create > Portraits can draw on them and add more.", OK_COLOR))
 
 
 # --- (17b) The one Import: anything the game makes, told apart by what's inside (importer.py) ---
@@ -7163,6 +7204,19 @@ def open_poses():
     emote_menu.open(names, forms, player.form, normal_name=player.sprite.normal_name)
 
 
+def flip_poses(flip):
+    """(20.5a fix 3) Your poses are mirrored from now on (or not any more): the one you're in at once, and the
+    next ones too. F while you're in a pose, or Flip in the E menu."""
+    player = game.overworld.player
+    emote_menu.flip.set_value(flip)
+    if player.action:
+        player.flip = flip
+    if flip and game.session is not None and not game.session.server_has("pose_flip") and game.flip_warned is not game.session:
+        game.flip_warned = game.session
+        toast.show(f"Others here don't see it flipped: this server's version ({shown_version(game.session.server_version)}) "
+                   f"can't pass it on (that needs {shown_version(FEATURES['pose_flip'])} or newer).")
+
+
 def pick_form(form):
     """(17c) Look like one of your look's forms (None: Normal), from the E menu or /form."""
     overworld = game.overworld
@@ -7211,6 +7265,7 @@ def play_pose(name):
         toast.show("Not now: something is happening.")
         return True
     overworld.animate(None, name)
+    overworld.player.flip = emote_menu.flip.value   # (20.5a fix 3)
     return True
 
 
@@ -7393,6 +7448,11 @@ def handle_overworld_event(evt):
         return
 
     if not any_submenu_open() and carry_event(evt):   # (16c.5: F > Move)
+        return
+    if (evt.type == pygame.KEYDOWN and evt.key == pygame.K_f and not any_submenu_open()
+            and not game.overworld.busy and game.overworld.player.action):
+        flip_poses(not game.overworld.player.flip)   # (20.5a fix 3: the pose you're in)
+        play_sound("click")
         return
     if (evt.type == pygame.KEYDOWN and evt.key == pygame.K_f and not any_submenu_open()
             and not game.overworld.busy and game.session is not None and not game.walk_test

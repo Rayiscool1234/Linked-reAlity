@@ -25,13 +25,13 @@ other versions away, serverrules.py).
 """
 import re
 
-VERSION = "20.5a fix 2"
+VERSION = "20.5a fix 3"
 OLD = "0.10"            # what every copy up to 16b called itself
 HISTORY = (OLD, "16b.5", "16c", "16c.5", "16d", "16e", "17a", "17b", "17b fix 1", "17c",
            "17c fix 1", "18a", "18a fix 1", "18b", "18c", "19a",
            "19b", "19c", "19d", "19d fix 1", "19e", "19e fix 1", "19e fix 2",
            "19e fix 3", "19f.1", "19f.1.5", "19f.1.6", "19f.2", "19f.3", "19f.3 fix 1", "19f.3 fix 2", "19f.3 fix 3", "19g.1", "19g.2", "19.5", "20a", "20b", "20c", "20.5a",
-           "20.5a fix 1", "20.5a fix 2")   # every version so far, oldest first (each delivery adds its own)
+           "20.5a fix 1", "20.5a fix 2", "20.5a fix 3")   # every version so far, oldest first (each delivery adds its own)
 
 # Things a server (or another player's game) needs for a feature, with the first version
 # that has it. Screens grey out what the other side's version doesn't have, saying why.
@@ -41,6 +41,7 @@ FEATURES = {
     "shops": "16d",            # player shops (/shop), server shops and shopkeepers placed live
     "trades": "16e",           # trades between two players (Z > Trade, /trade)
     "world_download": "17a",   # downloading the server's world when joining (worldshare.py)
+    "pose_flip": "20.5a fix 3",   # others see your pose mirrored (F, or Flip in the E menu)
     "forms": "17c",            # others see the form of your look you're in (sprites.py, the E menu)
     "big_looks": "17c fix 1",  # looks up to 1 MB, content in parts (sharing.py)
     "soul_states": "19a",      # SOUL colours and states, platforms (patterns format 2: soulstates.py)

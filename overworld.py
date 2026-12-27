@@ -77,6 +77,7 @@ class Player:
         self.idle_time = 0.0
         self.action = None
         self.action_time = 0.0
+        self.flip = False         # (20.5a fix 3) the pose is mirrored (F, or Flip in the E menu)
         self.form = None          # (17c) the form you've picked (None: Normal)
         self.lift = 0.0           # (19f.3) pixels off the ground (jumping onto a seat)
         self.mask = None          # (19f.3) hide and seek: the Sheet of what you look like instead
@@ -95,7 +96,8 @@ class Player:
             return self.mask.frame("idle", "down", 0)
         form = self.form
         if self.action:
-            return self.sprite.frame(self.action, self.facing, self.action_time, form)
+            frame = self.sprite.frame(self.action, self.facing, self.action_time, form)
+            return frame.flipped() if self.flip else frame
         if self.walking:
             name = "run" if self.running and self.sprite.has("run", form) else "walk"
             return self.sprite.frame(name, self.facing, self.anim, form)
@@ -146,6 +148,7 @@ class RemotePlayer:
         self.facing = "down"
         self.walking = self.running = False
         self.action = None
+        self.flip = False         # (20.5a fix 3) that pose is mirrored
         self.form = None          # (17c) the form they're in, as their game said
         self.battle = False       # in a battle (shown on the name tag)
         self.editing = False      # (16c.5) editing a room live (shown on the name tag too)
@@ -174,6 +177,7 @@ class RemotePlayer:
         action = data.get("action") if isinstance(data.get("action"), str) else None
         if action != self.action:
             self.action, self.action_time = action, 0.0
+        self.flip = data.get("flip") is True   # (20.5a fix 3) their pose is mirrored
         self.form = data.get("form") if isinstance(data.get("form"), str) else None   # (17c)
         if "battle" in data:
             self.battle = data["battle"] is True
@@ -219,7 +223,8 @@ class RemotePlayer:
             return self.mask.frame("idle", "down", 0)
         form = self.form if self.form in self.sheet.forms else None   # (17c)
         if self.action and self.sheet.has(self.action, form):   # (19f.1.5: a form's own poses too)
-            return self.sheet.frame(self.action, self.facing, self.action_time, form)
+            frame = self.sheet.frame(self.action, self.facing, self.action_time, form)
+            return frame.flipped() if self.flip else frame
         if self.walking:
             name = "run" if self.running and self.sheet.has("run", form) else "walk"
             return self.sheet.frame(name, self.facing, self.anim + 1 / self.sheet.animations["walk"].fps, form)
@@ -840,7 +845,7 @@ class Overworld:
             if animation == "idle" or not p.sprite.has(animation, p.form):
                 p.action = None   # a look without that pose simply stands there
                 return 0
-            p.action, p.action_time = animation, 0.0
+            p.action, p.action_time, p.flip = animation, 0.0, False   # (a story's pose is as it's drawn)
             return p.sprite.duration(animation, p.form) or 0
         actor = self._actor(who)
         if actor is None:

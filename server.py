@@ -177,6 +177,7 @@ class Player:
         self.facing = "down"
         self.walking = self.running = False
         self.action = None
+        self.flip = False         # (20.5a fix 3) that pose is mirrored
         self.form = None           # (17c) the form of their look they're in (sprites.py)
         self.moved_at = 0.0
         self.dirty = False
@@ -205,14 +206,17 @@ class Player:
         return {"id": self.id, "name": self.name, "look": self.look, "voice": self.voice,
                 "voice_fp": self.voice_fp, "portraits": self.portraits, "x": self.x, "y": self.y,
                 "facing": self.facing, "walking": self.walking, "running": self.running,
-                "action": self.action, "form": self.form, "battle": self.battle, "editing": self.editing is not None,
+                "action": self.action, "form": self.form, **self._flipped(), "battle": self.battle, "editing": self.editing is not None,
                 "shop": self.shop is not None, "shopping": self.shopping is not None,
                 "trading": self.trading is not None, **self.server.games.show(self),
                 **self.server.companions.shown(self)}   # (20b)
 
     def motion(self):
         return {"id": self.id, "x": self.x, "y": self.y, "facing": self.facing,
-                "walking": self.walking, "running": self.running, "action": self.action, "form": self.form}
+                "walking": self.walking, "running": self.running, "action": self.action, "form": self.form, **self._flipped()}
+
+    def _flipped(self):
+        return {"flip": True} if self.flip and self.action else {}
 
 
 class Server:
@@ -1128,6 +1132,7 @@ class Server:
         player.running = message.get("running") is True
         action = message.get("action")
         player.action = action if isinstance(action, str) and _ID.fullmatch(action) else None
+        player.flip = message.get("flip") is True
         form = message.get("form")   # (17c)
         player.form = form if isinstance(form, str) and _ID.fullmatch(form) else None
         player.dirty = True

@@ -154,18 +154,20 @@ class OnlineSession:
         if room != self.room_sent:
             self.client.send({"t": "enter", "room": room, "x": x, "y": y, "facing": facing})
             self.room_sent = room
-            self.sent = (x, y, facing, False, False, None, None)
+            self.sent = (x, y, facing, False, False, None, None, False)
             ow.jumped = False
             return
         self.since_send += dt
-        motion = (x, y, facing, p.walking, p.running, p.action, p.form)
+        flip = bool(p.action and p.flip)   # (20.5a fix 3: older servers leave it out)
+        motion = (x, y, facing, p.walking, p.running, p.action, p.form, flip)
         if motion == self.sent:
             return
         stopped = self.sent is not None and self.sent[3] and not p.walking
         turned = self.sent is not None and self.sent[2] != facing
         if self.since_send >= SEND_EVERY or ow.jumped or stopped or turned:
             self.client.send({"t": "move", "x": x, "y": y, "facing": facing, "walking": p.walking,
-                              "running": p.running, "action": p.action, "form": p.form, "jump": ow.jumped})
+                              "running": p.running, "action": p.action, "form": p.form, "jump": ow.jumped,
+                              **({"flip": True} if flip else {})})
             ow.jumped = False
             self.sent = motion
             self.since_send = 0.0

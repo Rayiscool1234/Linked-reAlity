@@ -11,7 +11,7 @@ the character, so it travels to servers; a character's faces can be saved as a s
     remove_face(one, "glad")
     path = export_set(one)                     # a .zip with the label "portraits" (to share)
     one = install_set(zip_path)                # from a .zip (Import, the library)
-    copy_to_character(one, character); from_character(character, "Susie")
+    copy_to_character(one, character); from_faces(faces, "Susie")   # faces: a character's own, or a look's
     pictures = read_pictures(path)             # a folder, a .zip or one .png: [(name, bytes)]
 """
 import io
@@ -31,7 +31,7 @@ SETS_DIR = USER_DIR / "portraits"
 EXPORTS = USER_DIR / "exports"
 MAX_NAME = 30
 _NAME = re.compile(r"[A-Za-z0-9_-]{1,64}")
-_SLUG = re.compile(r"[^a-z0-9]+")
+_SLUG = re.compile(r"[^a-z0-9-]+")
 
 
 class PortraitError(Exception):
@@ -51,8 +51,9 @@ class PortraitSet:
 
 
 def face_name(text):
-    """An expression's name as a file name: letters, digits, - and _."""
-    name = _SLUG.sub("_", str(text).strip().lower()).strip("_")[:64]
+    """An expression's name as a file name: letters, digits, - and _. (20.5a fix 3) A - stays: "no_hat-happy"
+    is the face happy of a look's form no_hat (lookfaces.py)."""
+    name = _SLUG.sub("_", str(text).strip().lower()).strip("_-")[:64]
     return name or "face"
 
 
@@ -135,7 +136,8 @@ def delete_set(one):
 def save_face(one, face, data):
     """A face drawn or brought in (png bytes): replaces one with that name, or is added."""
     _check_picture(face, data)
-    face = face_name(face)
+    if face not in one.faces:
+        face = face_name(face)
     if face not in one.faces:
         if len(one.faces) >= MAX_FACES:
             raise PortraitError(f"A set can have up to {MAX_FACES} faces.")
@@ -264,8 +266,9 @@ def clear_character(character):
             old.unlink()
 
 
-def from_character(character, name):
-    faces = load_portraits(character.portraits_dir)
+def from_faces(faces, name):
+    """A new set with these faces (portraits.PortraitSet: a character's own, or, 20.5a fix 3, the ones a look
+    brings)."""
     if faces is None:
-        raise PortraitError("This character has no faces to save.")
+        raise PortraitError("There are no faces to save.")
     return new_set(name, [(n, Path(faces.paths[n]).read_bytes()) for n in faces.names])

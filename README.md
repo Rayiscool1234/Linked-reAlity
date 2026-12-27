@@ -170,9 +170,9 @@ A build that fails for any other reason is left alone.
 | **T** | | Chat (**/** starts a command) | Chat | |
 | **L** | | Chat log | Chat log | |
 | **C** | Y | Character menu | | |
-| **E** | Back | Poses and forms (17c) | | |
+| **E** | Back | Poses and forms (17c), and **Flip** to mirror the poses | | |
 | **Q** | | Hide and seek: look like an object, or like yourself again (19f.3) | | |
-| **F** | | On a server: edit, move, remove or report the placed thing in front of you | | |
+| **F** | | In a pose: flip it, left to right. Otherwise, on a server: edit, move, remove or report the placed thing in front of you | | |
 | **Esc** | Start | Pause | Pause | Go back |
 
 **Menus** (19.5) are sorted into categories, one shown at a time. Lists all have the same ones, in the
@@ -374,7 +374,9 @@ frame unless you pick others; right is optional (it's left, mirrored), and so is
 - **Poses (17c):** **+ Add a pose**, call it anything (wave, dance, sleep...), click its
   frames. A pose faces every way or has four facings, and plays once or repeats until you
   move. Up to 32 (17c fix 1; past 16 the **E** menu has a second page: Left and Right),
-  played from the **E** menu or with `/name` in chat; others see them.
+  played from the **E** menu or with `/name` in chat; others see them. **F** flips the pose you're in,
+  left to right, and **Flip** in the **E** menu does it for all of them until it's off again
+  (20.5a fix 3; others see it if the server is on that version too).
 - **Forms (17c):** other ways your look can look (an outfit, a transformation), with
   their own walking, standing, running, sitting and battle poses on the same sheet. Add
   one with **+ Add a form**, any name, up to 8; anything left empty uses Normal's.
@@ -412,7 +414,8 @@ name, the look, and human or monster filled in; you can change all three.
   `#f07a3a`. Shading comes by itself. A race's own colours are under **Comes in**.
 - **Random** makes up somebody new. **Ctrl+Z** and **Ctrl+Y** undo and redo.
 - **Poses:** sit, slouch, nap, wave, cheer, laugh, sad, shrug and dance come with every vessel, and
-  three faces for when it talks.
+  three faces for when it talks. Faces you draw or add yourself (**Portraits**, below) stay when its parts
+  change.
 - **Two outfits:** **Add a Dark World outfit** dresses it a second time. They're two forms of one
   look, *Light World* and *Dark World*.
 
@@ -551,10 +554,15 @@ Shops, Transitions), *Characters* (Looks, Vessel parts, Voices, Portraits, SOULs
   when it's renamed.
 - **Portraits:** sets of faces, one picture per expression, for any character. **New > Make
   one** takes a folder of `.png` faces (or a `.zip`, or one picture; dropping them on
-  the window works too), with `neutral` first. **Draw a face** opens the sprite maker on
-  the picked face (up to 128 x 128). Faces can be renamed, moved earlier or later, and
-  removed. In the character editor, **Look > Portraits > New > Use a set** copies a set's faces into the
-  character, and **Save as a set** keeps a character's faces as a set.
+  the window works too), with `neutral` first. **New > New face** adds one to the set: say what it
+  shows, then draw it, starting from a copy of the picked face. **This face > Draw on it** opens the
+  sprite maker on the picked face itself (up to 128 x 128). Faces can be renamed, moved earlier or
+  later, and removed. In the character editor, **Look > Portraits > New > Use a set** copies a set's
+  faces into the character, and **Save as a set** keeps a character's faces as a set, the ones that came
+  with their look too.
+- **More faces for a vessel** (or any look with faces): **Look > Portraits > Save as a set**, add
+  them in **Create > Portraits**, then **Use a set** on the character. **Put in the look** gives them to
+  the look itself. A face called `dark_world-angry` is the angry face of the Dark World outfit.
 - **Deleting** a look or voice that characters use asks first, and those characters go
   back to the Default one. Characters that made it their own (**Make own**) keep their copy.
 

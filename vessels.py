@@ -210,10 +210,10 @@ def _trim(raw, w, h):
     return left, inked[0], right - left, inked[-1] + 1 - inked[0]
 
 
-def bake(vessel, name, parts=None, grid=False):
+def bake(vessel, name, parts=None, grid=False, drawn=None):
     """(its sheet, a Surface; its .json as a dict): the vessel as a look anyone can wear. grid: every
     picture the same size and in rows, for drawing on (lookimport.py wants that); else each as small as
-    it can be, so name tags and previews sit close."""
+    it can be, so name tags and previews sit close. drawn: faces to keep (drawn_faces)."""
     parts = parts or parts_for(vessel)
     w, h = parts.width, parts.height
     pictures, spots, numbers = [], [], {}        # each picture once
@@ -273,8 +273,9 @@ def bake(vessel, name, parts=None, grid=False):
     if len(forms) > 1:
         data["normal_name"] = LIGHT
         data["forms"] = {DARK_ID: {"name": DARK, "animations": forms[1]}}
-    data, image = lookfaces.put_in(data, image, faces)
-    data[KEY] = {**copy.deepcopy(vessel), "picture": _print(image)}
+    made = {str(form or ""): {n: _print(face) for n, face in pictures_} for form, pictures_ in faces.items()}
+    data, image = lookfaces.put_in(data, image, _with_drawn(faces, drawn or {}))
+    data[KEY] = {**copy.deepcopy(vessel), "picture": _print(image), "faces": made}
     packs = packs_of(vessel, parts)
     if packs:                                    # (19g.2)
         data[KEY]["packs"] = [{"id": p.id, "name": p.name, "credit": p.credit} for p in packs]
@@ -302,6 +303,52 @@ def face_pictures(vessel, number, parts=None):
         face.blit(frame, (-x, -y - drop))
         out.append((name, face))
     return out
+
+
+def drawn_faces(json_path):
+    """(20.5a fix 3) {form id or None: [(name, Surface)]}: a vessel's faces that somebody drew, or added: all but
+    the ones the maker made. They stay when its parts change."""
+    vessel, found = vessel_of(json_path), lookfaces.read_faces(json_path)
+    if vessel is None or not found:
+        return {}
+    made = _look_data(json_path).get(KEY, {}).get("faces")
+    if not isinstance(made, dict):               # (made before 20.5a fix 3: what the maker makes of it now)
+        try:
+            parts = parts_for(vessel)
+            outfits: Any = vessel["outfits"]
+            made = {str(form or ""): {n: _print(face) for n, face in face_pictures(vessel, number, parts)}
+                    for number, form in enumerate((None, DARK_ID)[:len(outfits)])}
+        except (OSError, ValueError, KeyError, IndexError, pygame.error):
+            made = {}
+    out = {}
+    for form, faces in found.items():
+        its: Any = made.get(str(form or ""))
+        its = its if isinstance(its, dict) else {}
+        ours = [name for name, _pose, _col in FACES]
+        kept = [(name, face) for name, face in faces if (its.get(name) != _print(face) if its else name not in ours)]
+        if kept:
+            out[form] = kept
+    return out
+
+
+def _with_drawn(faces, drawn):
+    """The maker's faces with the drawn ones in their places, and the added ones after them."""
+    out = {}
+    for form, pictures in faces.items():
+        kept = dict(drawn.get(form, ()))
+        out[form] = [(name, kept.pop(name, face)) for name, face in pictures] + list(kept.items())
+    return out
+
+
+def picture_is_ours(json_path):
+    """(20.5a fix 3) After its faces were changed: the picture still counts as the maker's (drawn_on)."""
+    data = _look_data(json_path)
+    json_path = Path(json_path)
+    image = pygame.image.load(str(json_path.with_name(str(data.get("image", json_path.stem + ".png")))))
+    data[KEY]["picture"] = _print(image)
+    temp = json_path.with_name(json_path.name + ".tmp")
+    temp.write_text(json.dumps(data, indent=4) + "\n", encoding="utf-8")
+    temp.replace(json_path)
 
 
 def _print(image):
@@ -367,11 +414,12 @@ def free_id(name):
 
 
 def save(vessel, name, look_id=None, parts=None):
-    """Make it one of your looks (look_id: in place of that one). Returns its id. Raises OSError."""
-    image, data = bake(vessel, name, parts)
+    """Make it one of your looks (look_id: in place of that one). Returns its id. Raises OSError.
+    Faces drawn or added since stay (20.5a fix 3)."""
     look_id = look_id or free_id(name)
     USER_SPRITES_DIR.mkdir(parents=True, exist_ok=True)
     json_path = USER_SPRITES_DIR / f"{look_id}.json"
+    image, data = bake(vessel, name, parts, drawn=drawn_faces(json_path))
     old = _look_data(json_path)
     data.update({k: old[k] for k in ("palette",) if k in old})
     try:
@@ -387,7 +435,7 @@ def for_drawing(json_path):
     vessel = vessel_of(json_path)
     if vessel is None or drawn_on(json_path):
         return json_path
-    image, data = bake(vessel, _look_data(json_path).get("name", ""), grid=True)
+    image, data = bake(vessel, _look_data(json_path).get("name", ""), grid=True, drawn=drawn_faces(json_path))
     data[KEY]["picture"] = "drawn"               # (what's saved from there isn't the maker's any more)
     folder = USER_DIR / "cache" / "vessels"
     folder.mkdir(parents=True, exist_ok=True)
