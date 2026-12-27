@@ -77,7 +77,7 @@ class LibraryScreen(EditorParts):
     panel: Any
     share: Any
     busy: Any
-    typing: Any
+    typing: Any = None
     asked: int
     previews: dict
     list_scroll: int
@@ -131,7 +131,7 @@ class LibraryScreen(EditorParts):
         if self.client is not None:
             self.client.close()
         self.visible = False
-        self.typing = None
+        self._stop_typing(commit=False)
         if self.on_close:
             self.on_close()
 
@@ -493,10 +493,14 @@ class LibraryScreen(EditorParts):
         if self.share is not None and field in ("name", "tags", "description", "author", "made_by"):
             text = self.share[field]
         self.typing = {"field": field, "text": text or ""}
+        pygame.key.start_text_input()   # (20.5a fix 2: letters only come while it's on, and other boxes turn it off)
 
     def _stop_typing(self, commit=True):
         typing, self.typing = self.typing, None
-        if typing is None or not commit:
+        if typing is None:
+            return
+        pygame.key.stop_text_input()
+        if not commit:
             return
         field, text = typing["field"], typing["text"]
         if field == "search":

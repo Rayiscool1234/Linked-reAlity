@@ -134,7 +134,7 @@ class PixelEditor(EditorParts):
     drag: Any
     selection: Any
     floating: Any
-    typing: Any
+    typing: Any = None
     space: bool
     thumb_scroll: int
     time: float
@@ -206,7 +206,8 @@ class PixelEditor(EditorParts):
 
     def close(self):
         self.visible = False
-        self.stroke = self.drag = self.floating = self.typing = None
+        self._stop_typing(commit=False)
+        self.stroke = self.drag = self.floating = None
         self._cache = {}
 
     @property
@@ -878,10 +879,14 @@ class PixelEditor(EditorParts):
 
     def _start_typing(self, what):
         self.typing = {"what": what, "text": ""}
+        pygame.key.start_text_input()   # (20.5a fix 2: letters only come while it's on, and other boxes turn it off)
 
     def _stop_typing(self, commit=True):
         typing, self.typing = self.typing, None
-        if typing is None or not commit or not typing["text"]:
+        if typing is None:
+            return
+        pygame.key.stop_text_input()
+        if not commit or not typing["text"]:
             return
         if typing["what"] == "hex":
             colour = pixels.from_hex(typing["text"])
