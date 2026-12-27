@@ -71,7 +71,12 @@ the file can also be written by hand:
                                      (both have to say yes) or "off"; left out: "agree"
                 "exp": "none",       EXP for winning one: "none", "finish" (only for finishing the other)
                                      or "win"; once a day for the same player. Left out: "none"
-                "companions": true}, (20.5b) false: no companions in them
+                "companions": true,  (20.5b) false: no companions in them
+                "rooms": true,       (20.5c) rooms the world (or a live edit) marks: players can attack each other
+                                     there without asking (attacks.py). false: nowhere here
+                "money": 0,          ...the part of their money, in %, that somebody finished there loses (0 to 100)
+                "gap": 5,            ...a player whose LV is this much lower can't be attacked. 0: anyone can
+                "help": true},       ...others nearby can join the smaller side in the first turn
     "travel": true,                  (19f.3) false: travel doors don't open here
     "games": true,                   (19f.3) false: games at signs (games.py) can't be started here
     "parties": true,                 (20a) false: players can't make parties here (parties.py)
@@ -120,6 +125,7 @@ PLAYER_SHOPS = ("off", "staff", "everyone")   # (16d) who may open their own sho
 TRADES = ("off", "staff", "everyone")         # (16e) who may ask for a trade
 SERIOUS = ("off", "agree")                    # (20.5a) how a serious fight starts
 SERIOUS_EXP = ("none", "finish", "win")       # ...and what winning one gives
+MAX_GAP = 99                                  # (20.5c) LVs
 MAX_RULES = 50
 MAX_RULE_TEXT = 200
 MAX_APPROVED = 500            # fingerprints per kind (the rules travel to every player)
@@ -190,6 +196,10 @@ class ServerRules:
     serious: str = "agree"                          # (20.5a) serious fights: "off" or "agree"
     serious_exp: str = "none"                       # ...EXP for winning one: "none", "finish" or "win"
     serious_crew: bool = True                       # (20.5b) ...companions in them
+    serious_rooms: bool = True                      # (20.5c) ...in marked rooms, without asking (attacks.py)
+    serious_money: int = 0                          # ...the part of their money somebody finished there loses, in %
+    serious_gap: int = 5                            # ...safe there: a LV this much lower than who attacks (0: nobody)
+    serious_help: bool = True                       # ...others can join the smaller side in the first turn
     travel: bool = True                             # (19f.3) travel doors work here
     games: bool = True                              # (19f.3) games can be started at their signs
     parties: bool = True                            # (20a) players can make parties
@@ -216,8 +226,7 @@ class ServerRules:
                 **({"live": self.live_dict()} if not self.live_default else {}),
                 **({"shops": {"players": self.player_shops}} if self.player_shops != "everyone" else {}),
                 **({"trades": self.trades} if self.trades != "everyone" else {}),
-                **({"serious": {"mode": self.serious, "exp": self.serious_exp, **({} if self.serious_crew else {"companions": False})}}   # (20.5a)
-                   if (self.serious, self.serious_exp, self.serious_crew) != ("agree", "none", True) else {}),
+                **({"serious": self.serious_dict()} if not self.serious_default else {}),   # (20.5a)
                 **({"travel": False} if not self.travel else {}),
                 **({"games": False} if not self.games else {}),
                 **({"parties": False} if not self.parties else {}),
@@ -274,6 +283,20 @@ class ServerRules:
         return out
 
     @property
+    def serious_default(self):
+        return (self.serious, self.serious_exp, self.serious_crew) == ("agree", "none", True) and self.marked == (True, 0, 5, True)
+
+    @property
+    def marked(self):
+        """(20.5c) The rules for rooms where players can attack each other: (on, money in %, LVs, help)."""
+        return self.serious_rooms, self.serious_money, self.serious_gap, self.serious_help
+
+    def serious_dict(self):
+        return {"mode": self.serious, "exp": self.serious_exp, **({} if self.serious_crew else {"companions": False}),
+                **({} if self.serious_rooms else {"rooms": False}), **({"money": self.serious_money} if self.serious_money else {}),
+                **({"gap": self.serious_gap} if self.serious_gap != 5 else {}), **({} if self.serious_help else {"help": False})}
+
+    @property
     def version(self):
         """A fingerprint of the rules (changes whenever they do)."""
         data = self.to_dict()
@@ -282,7 +305,7 @@ class ServerRules:
         data.pop("live", None)             # (16c.5: who may place; nothing to agree to)
         data.pop("shops", None)            # (16d: who may open a shop; likewise)
         data.pop("trades", None)           # (16e: who may ask for a trade; likewise)
-        data.pop("serious", None)          # (20.5a: both agree to each fight; likewise)
+        data.pop("serious", None)          # (20.5a: both agree to each fight, 20.5c: and a marked room says so as you come in)
         data.pop("travel", None)           # (19f.3: travel doors; likewise)
         data.pop("games", None)            # (19f.3: games at signs; likewise)
         data.pop("parties", None)          # (20a: parties; likewise)
@@ -599,6 +622,13 @@ def parse_rules(raw, world=None):
     if isinstance(serious, dict) and serious.get("mode", "agree") in SERIOUS and serious.get("exp", "none") in SERIOUS_EXP:
         result.serious, result.serious_exp = serious.get("mode", "agree"), serious.get("exp", "none")
         result.serious_crew = serious.get("companions", True) is not False   # (20.5b)
+        result.serious_rooms, result.serious_help = serious.get("rooms", True) is not False, serious.get("help", True) is not False   # (20.5c)
+        for key, most in (("money", 100), ("gap", MAX_GAP)):
+            value = serious.get(key, getattr(result, f"serious_{key}"))
+            if type(value) is int and 0 <= value <= most:
+                setattr(result, f"serious_{key}", value)
+            else:
+                problems.append(f'"serious": "{key}" must be a whole number from 0 to {most}')
     else:
         problems.append('"serious" must be {"mode": "off" or "agree", "exp": "none", "finish" or "win"}')
     result.editing = raw.get("editing", True) is not False

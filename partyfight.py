@@ -13,6 +13,9 @@ What's different from one on one:
   and their companions. The server plays every box from its player's keys.
 - Somebody whose connection goes: the others fight on, and the missing one defends and stands still. When they were the
   last one there on their side, it waits, as one on one does. After RETURN_TIME seconds they're out of it.
+- (20.5c) In an attack (`raid`: attacks.py) the side that was attacked can run, and whoever gets away is out of it at once.
+  Until the first turn is over others can come to help the smaller side: expect(fighter, side), and they're in it from
+  the next turn on.
 - The winners choose for each player who lost, by their party's mode: the leader does, or everyone votes (a tie spares).
 
 Messages, besides Fight's (every "data" has "state"):
@@ -23,6 +26,9 @@ Messages, besides Fight's (every "data" has "state"):
     soul {seat, x, y, c, f} (shared)    boxdone {seat}
     hurt {seat, damage, by}   parry {seat, damage, by}   shield {seat}
     charge {lines, hits}      gone {name, left}    back {name}   out {seat, why}
+    coming {name, team, stakes}           (20.5c) somebody comes to help, from the next turn on; then:
+    joined {who: [as in begin], own, stakes}      they get a "begin" of their own ("joined": true). stakes: [team 1's, team 2's];
+                                          in a "resolve" too, when somebody ran
     paused {name, left}       verdict {how, winner (a team), lines, left, losers: [seat], pickers: [seat]}   votes {votes}
 From games: here / plan {seat, plan} / bar {seat, accuracy} / ready / keys {a, runs} / verdict {spare: {seat: true or false}}
 """
@@ -57,6 +63,67 @@ class PartyFight(Fight):
         self.targets: Any = []    # [(attacker, pattern, target)] of this turn
         self.votes: Any = {}      # a winner's seat -> {a loser's seat: spared}
         self.crew_attacks: Any = {}
+        self.coming: Any = []     # (20.5c) [(fighter, their PartySide)] who join when the next turn begins
+
+    # --- (20.5c) Coming to help, and running ---
+
+    def everyone(self):
+        return super().everyone() + [f for f, _side in self.coming]
+
+    def heads(self, team):
+        """How many are on a side, companions too, and who's on their way."""
+        return sum(not s.out for s in self.duel.team(team)) + sum(f.team == team for f, _side in self.coming)
+
+    def stakes(self):
+        """What each side has at stake now."""
+        return [serious.together([f.stake for f in self.everyone() if f.team == team]) for team in (1, 2)]
+
+    def next_seat(self):
+        taken: Any = max(list(self.duel.order) + [f.seat for f, _side in self.coming])
+        return taken + 1
+
+    def expect(self, fighter, side):
+        """Somebody comes to help: they watch until the next turn."""
+        self.coming.append((fighter, side))
+        self.outside.watching[fighter.player] = self
+        self.watch(fighter.player, fighter.team, coming=True)
+        self._both("coming", name=fighter.name, team=fighter.team, stakes=self.stakes())
+
+    def _turn(self):
+        if self.started and self.open:
+            self.open = False
+            self.outside.attacks.statuses(self)
+        coming, self.coming = self.coming, []
+        if self.started:
+            self.duel.new_turn()
+        self.started = True
+        for fighter, side in coming:
+            self._let_in(fighter, side)
+        self._choose()
+
+    def _let_in(self, fighter, side):
+        self.outside.unwatch(fighter.player)
+        self.duel.join(side, fighter.state.items)
+        self.fighters[fighter.seat] = fighter
+        who = [w for w in self.who() if w["seat"] == fighter.seat]
+        self._both("joined", who=who, own={str(fighter.seat): fighter.me.get("own") or {}}, stakes=self.stakes())
+        fighter.returning = fighter.new = True      # (it goes on: they're in it once their game shows it)
+        fighter.away = self.clock()
+        self.begin(fighter, joined=True)
+
+    def left(self, player):
+        for one in [c for c in self.coming if c[0].player is player]:   # (gone before they were in it)
+            self.coming.remove(one)
+            one[0].player = None
+            self.outside.not_needed(self, one[0], "")
+            return
+        super().left(player)
+
+    def _run_away(self):
+        away = [f for f in self.everyone() if f.seat in self.fighters and self.side(f).out == "ran"]
+        for fighter in away:
+            self.outside.ran(self, fighter)
+        return bool(away)
 
     # --- Who's there ---
 
@@ -74,7 +141,7 @@ class PartyFight(Fight):
     def other(self, seat):
         raise TypeError("there's more than one on the other side")
 
-    def begin(self, fighter, resume=False):
+    def who(self):
         who = []
         for seat in self.duel.order:
             side = self.duel.sides[seat]
@@ -82,12 +149,13 @@ class PartyFight(Fight):
             who.append({"seat": seat, "team": side.team, "name": side.name, "owner": side.owner,
                         "id": owner.player.id if owner.player is not None else None,
                         **({"companion": side.companion} if side.companion is not None else {})})
-        mine = [f.stake for f in self.fighters.values() if f.team == fighter.team]
-        theirs = [f.stake for f in self.fighters.values() if f.team != fighter.team]
+        return who
+
+    def begin(self, fighter, resume=False, joined=False):
         fighter.player.conn.send({
             "t": "fight", "do": "begin", "party": True, "fight": self.id, "seat": fighter.seat, "team": fighter.team, "resume": resume,
-            "who": who, "own": {str(f.seat): f.me.get("own") or {} for f in self.fighters.values()},
-            "stakes": [serious.together(mine), serious.together(theirs)], "mode": self.modes[fighter.team],
+            "who": self.who(), **({"raid": True} if self.raid else {}), **({"joined": True} if joined else {}), "own": {str(f.seat): f.me.get("own") or {} for f in self.fighters.values()},
+            "stakes": self.stakes()[::1 if fighter.team == 1 else -1], "mode": self.modes[fighter.team],
             "state": self.duel.snapshot_for(fighter.seat)})
 
     # --- A game's part ---
@@ -120,8 +188,9 @@ class PartyFight(Fight):
         if fighter.returning:
             fighter.returning = False
             fighter.away = None
-            if not self.side(fighter).out:
+            if not self.side(fighter).out and not fighter.new:
                 self._tell_others(fighter, "back", name=fighter.name)
+            fighter.new = False
             self._maybe_go_on(fighter)
         elif self.phase == "opening" and self.here >= {f.seat for f in self.fighters.values() if f.away is None} and self.paused is None:
             self._turn()
@@ -130,6 +199,13 @@ class PartyFight(Fight):
         for other in self.fighters.values():
             if other is not fighter:
                 self._send(other, kind, **fields)
+        self._show(kind, **fields)
+
+    def as_sides(self, kind, fields):
+        return fields
+
+    def watched_state(self):
+        return self.duel.snapshot()
 
     # --- Choosing ---
 
@@ -169,6 +245,8 @@ class PartyFight(Fight):
         self.bars = [seat for seat, _pattern, _target in attackers if not self.duel.sides[seat].rogue]
         shown = {"hits": [list(hit) for hit in self.duel.hits], "built": [list(b) for b in self.duel.built_shown],
                  "did": {str(seat): what for seat, what in self.duel.did.items()}}
+        if self._run_away():   # (20.5c)
+            shown["stakes"] = self.stakes()
         if ending:
             self._end(ending, lines, **shown)
             return
@@ -271,6 +349,8 @@ class PartyFight(Fight):
                 fighter.player.conn.send({"t": "fight", "do": "data", "shared": True, "data": {
                     "k": "soul", "seat": box.seat, "x": round(soul.x, 1), "y": round(soul.y, 1), "c": soulstates.clean(side.soul),
                     **({"f": 1} if side.kind == "monster" else {})}})
+        self._show_soul(box.seat, {"x": round(soul.x, 1), "y": round(soul.y, 1), "c": soulstates.clean(side.soul),   # (20.5c)
+                                   "f": 1 if side.kind == "monster" else 0})
 
     def _hit(self, attacker, target):
         side = self.duel.sides[target]
@@ -300,10 +380,13 @@ class PartyFight(Fight):
     def _end(self, ending, lines, **shown):
         self.boxes, self.targets, self.paused, self.ending = {}, [], None, ending
         how, winner = ending
-        if how == "draw":
+        for one in list(self.coming):   # (20.5c: too late to be in it)
+            self.coming.remove(one)
+            self.outside.not_needed(self, one[0], "It's over already.")
+        if how in ("draw", "ran"):
             self.phase = "over"
-            self._both("verdict", how="draw", winner=None, lines=lines, left=0, losers=[], pickers=[], **shown)
-            self.outside.party_over(self, "draw", None, {})
+            self._both("verdict", how=how, winner=winner, lines=lines, left=0, losers=[], pickers=[], **shown)
+            self.outside.party_over(self, how, winner, {})
             return
         self.phase, self.votes = "verdict", {}
         self.deadline = self.clock() + VERDICT_TIME
@@ -312,7 +395,7 @@ class PartyFight(Fight):
             self._decided()
 
     def losers(self):
-        return [f.seat for f in self.fighters.values() if f.team == 3 - self.ending[1]]
+        return [f.seat for f in self.fighters.values() if f.team == 3 - self.ending[1] and not f.released]
 
     def _pickers(self):
         """Who chooses what happens to the others: the winners' leader (whoever's next, if they aren't there), or all of them."""
@@ -323,6 +406,18 @@ class PartyFight(Fight):
         for fighter in self.fighters.values() if only is None else (only,):
             self._send(fighter, "verdict", how=self.ending[0], winner=self.ending[1], lines=lines, losers=self.losers(),
                        pickers=self._pickers(), left=max(1.0, round(self.deadline - self.clock(), 1)), **shown)
+        if only is None:
+            self._show("verdict", how=self.ending[0], winner=self.ending[1], lines=lines, losers=self.losers(), pickers=self._pickers(),
+                       left=max(1.0, round(self.deadline - self.clock(), 1)), **shown)
+
+    def _now_showing(self) -> Any:
+        left = max(1.0, round(self.deadline - self.clock(), 1))
+        if self.paused is None and self.phase == "choose":
+            return {"k": "choose", "seats": [f.seat for f in self._asked()], "left": left, "rose": []}
+        if self.phase == "verdict":
+            return {"k": "verdict", "how": self.ending[0], "winner": self.ending[1], "lines": [], "losers": self.losers(),
+                    "pickers": self._pickers(), "left": left}
+        return None
 
     def _vote(self, fighter, spare):
         if fighter.seat not in self._pickers() or not isinstance(spare, dict):

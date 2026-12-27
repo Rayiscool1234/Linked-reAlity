@@ -302,6 +302,9 @@ class PartyPlay:
         self.come = None
         if room == ow.room.id:
             return
+        if self.following and self.watch is None and ow.on_door is not None \
+                and ow.on_door(room, lambda: ow.go_to(room, x, y, facing), lambda: self.follow(False)):   # (20.5c)
+            return
         if self.following or self.watch is not None:
             ow.go_to(room, x, y, facing)
 

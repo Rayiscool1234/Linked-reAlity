@@ -49,7 +49,7 @@ from other people are safe to play.
 | 🎬 **Transitions** | The screen changes with style: battles start the DELTARUNE way (the party jumps to its spots, the enemy you walked into slides in) or the UNDERTALE way (the heart blinks on you and flies to FIGHT), and end by jumping back. Fades, a closing circle, blinds, diamonds and pixelating for warps. Each world picks its own, a battle can pick another (19b), and you can make your own in the game (**Create > Transitions**): layers on a timeline, keys you drag, curves, pictures and sounds, played between the world's own rooms and battles as you work (19c) |
 | ✨ **Effects** | Sparkles, dust and smoke: placed in rooms (going on for everyone there), played in transitions, and set in bullet patterns along with screen shakes and flashes (19d). Menus slide in and fade out with a heart gliding to the button you point at, messages and speech bubbles pop in, screens fade into each other, and a bobbing Z shows what you can talk to (19d fix 1). **Settings > Animations** turns the motion off |
 | 🤝 **Together** | Co-op battles (others nearby can ask to join yours) and friendly one-on-one battles between players |
-| 🩸 **Serious fights** | On a server, two players who both say yes fight over something: an item from each side, and money both put in. Lost HP stays lost. The winner spares the other, or finishes them and gets it all, and everyone's record shows. The server runs the fight and decides what hits (20.5a). Party against party too, up to three a side, with companions in the places left (20.5b) |
+| 🩸 **Serious fights** | On a server, two players who both say yes fight over something: an item from each side, and money both put in. Lost HP stays lost. The winner spares the other, or finishes them and gets it all, and everyone's record shows. The server runs the fight and decides what hits (20.5a). Party against party too, up to three a side, with companions in the places left (20.5b). In rooms a world marks, players can attack each other without asking (20.5c) |
 | 🎨 **Pattern editor** | Make bullet patterns in the game: a timeline, a live preview, test them with your own heart, fairness warnings; use them as your own attacks |
 | 👾 **Enemy and battle editors** | Make a world's enemies (**Create > Enemies**): stats, looks (import a sprite sheet), attacks, words, ACTs with effects, item drops, sounds and music, balance warnings. Put them in battles (**Create > Battles**) with allies, a background, music and their own rules. Fight either straight away. A battle with no music of its own (nor its enemies) plays the game's battle music, or the world's own `music/battle` (19e fix 1) |
 | 🏠 **Room editor** | Fill a world's rooms in the game (**Create > Maps**, then a map's rooms): people with pages, choices and effects, signs, chests, doors (locked ones too), spawn points, triggers, enemies to bump into, walls and decorations. Drag them into place, pick looks from a sprite library, change what was made in Tiled without touching the map, and walk around the room to try it |
@@ -316,6 +316,7 @@ Every format is explained at the top of the file that reads it:
 | Trades between players | [`trades.py`](trades.py) |
 | Friendly battles, and their rules | [`duel.py`](duel.py), [`duelrules.py`](duelrules.py) |
 | Serious fights: the server's side, the game's, the stakes, and the fight on the screen | [`serious.py`](serious.py), [`seriousplay.py`](seriousplay.py), [`stakesscreen.py`](stakesscreen.py), [`seriousscreen.py`](seriousscreen.py) |
+| Rooms where players can attack each other, and who's safe there | [`attacks.py`](attacks.py) |
 | ...between two sides: the rules, the server's side, and the screen | [`partyduel.py`](partyduel.py), [`partyfight.py`](partyfight.py), [`partyfightscreen.py`](partyfightscreen.py) |
 | Parties | [`parties.py`](parties.py), [`partyplay.py`](partyplay.py) |
 | Companions | [`companions.py`](companions.py), [`companionplay.py`](companionplay.py), [`companionrelay.py`](companionrelay.py) |
@@ -991,7 +992,7 @@ server.
 They're kept in `UserData/companions/`. **Export** and the library work for both kinds; what belongs to a world's story
 stays behind when one is imported into **Yours**. Players on a game older than 20c don't see players' own.
 
-### Serious fights (20.5a, 20.5b)
+### Serious fights (20.5a, 20.5b, 20.5c)
 
 Friendly battles cost nothing. A **serious fight** does. Press **Z** on someone and pick **Challenge >
 Serious** (or use the Players screen, or type **/fight** and their name). It only begins when both say yes.
@@ -1027,6 +1028,31 @@ folder. Both players need 20.5a or newer, and so does the server.
 both parties who's in the room is in it, up to three a side. All of them are asked, and one no is enough to
 call it off. Uneven sides are fine when everyone agrees. Companions take the places players leave, also when
 you're on your own; anyone can switch them off at the stakes, and so can the server's rules (**Fights**).
+
+**Watching (20.5c).** Press **Z** on somebody who's in a serious fight and pick **Watch**. You see their side on
+the left, you can chat, and **X** ends it. You can't do anything in it.
+
+**Marked rooms (20.5c).** A world can mark rooms where players attack each other without asking. You're told as you
+come in, and a sign stays in the corner. If you've turned serious fights off in your settings, you're asked before a
+door leads you into one, and can turn back; once you're in, you can be attacked like anybody else.
+
+- **Attacking:** **Z** on somebody close by > **Attack**. It begins at once, with both parties as far as they're in
+  the room, up to three a side, and companions in the places left. **Settings > Chat > Companions help** says
+  whether companions join when it's you who's attacked.
+- **Safe:** for 10 seconds after coming in or after a fight, for a minute after losing or running away, while you're
+  busy (a shop, a trade, a battle, editing, a talk), and when your LV is 5 or more below the attacker's. An open menu
+  protects for 30 seconds; those come back while none is open. People in one party can't attack each other.
+- **Helping:** until the first turn is over, others can join the smaller side: **Z** on somebody in it > **Help**.
+  They watch until the next turn, and are in it from then on.
+- **Running:** whoever was attacked finds **Run away** under **SPARE**. It works 30% of the time in the first turn,
+  and 20% more often every turn after that. You keep what you have, and the HP you've lost stays lost. It isn't a
+  loss; the record counts it by itself.
+- **Losing** goes as in any serious fight, with nothing at stake but HP. The server's rules can put a part of
+  everybody's money at stake: whoever is finished loses it.
+
+Rooms are marked with **Attacks** on the room editor's Room tab, or a bool map property `attack` in Tiled. A
+server's staff can mark others, or take a mark away, in the live editor, and the rules (**Fights**) can turn it off
+everywhere, and change the money, the LVs and whether others can help. Everybody in it needs 20.5c or newer.
 
 - **The stakes:** one item a side, whoever's it is, and one amount of money a side, shared by its players.
 - **Everyone picks at the same time**, for themselves and for their companions. A side shares its TP. Healing,
@@ -1096,7 +1122,8 @@ Being somewhere sets the flag `been_<area>`.
 
 **Battles here** (the Room tab too): a tick each for enemies, friendly battles, serious fights (20.5a) and
 battles a story starts. All are on until you untick them, and a server's rules still come first. A room
-without friendly battles has no serious fights either, unless you tick them.
+without friendly battles has no serious fights either, unless you tick them. **Attacks** (20.5c) is off until you
+tick it: then players can attack each other in the room (see Serious fights).
 
 **Games** are for servers, started and joined with **Z** at a **More > Game sign**; after 20 seconds
 (or when whoever started it says so) the game begins. No HP is lost and there's nothing to win but
@@ -1166,7 +1193,7 @@ Releases page, and says so on the title screen with a button that opens it. Noth
 - [x] Making companions in the game, in the library, and players' own (20c)
 - [x] Serious fights between two players: stakes, sparing or finishing, and records (20.5a)
 - [x] Serious fights between parties, with companions (20.5b)
-- [ ] Rooms where anyone can be attacked (20.5c)
+- [x] Rooms where players can attack each other, running, helping, and watching (20.5c)
 
 ## ✦ Credits
 

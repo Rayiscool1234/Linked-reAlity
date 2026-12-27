@@ -39,6 +39,7 @@ DEFAULTS = {
     "word_filter": False,  # star out words on UserData/wordfilter.txt in chat (wordfilter.py)
     "party_invites": "everyone",   # (20a) who may invite you to a party: "everyone" or "nobody"
     "fight_requests": "everyone",   # (20.5a) who may challenge you to a serious fight: "everyone" or "nobody"
+    "fight_crew": True,             # (20.5c) your companions fight along when you're attacked in a marked room
     "trade_requests": "everyone",   # (16e) who may ask you to trade: "everyone" or "nobody"
     "last_import_world": "",       # (17b) the world the one Import put something into last ("world:<id>")
     "pens": [],                    # (18b) the sprite maker's saved pens: [[size, "square" or "round"], ...]

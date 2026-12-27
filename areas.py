@@ -22,6 +22,8 @@ A room also says which battles can start in it: "battles" in its placed file's "
 as the map says), or a string "no_battles" map property in Tiled ("enemies, friendly"). All are
 on unless they're turned off; a server's rules still come first. (20.5a) Where friendly battles
 are off, so are serious fights, unless the room says {"serious": true}.
+(20.5c) A room can be marked: {"attack": true} in its "room", or a bool "attack" map property in Tiled. Players can
+attack each other there without asking (attacks.py), where serious fights are on and the server's rules allow it.
 
 (19f.3) What games are played with is read here too, for the server (games.py): signs
 (kind "game"), seats ("seat") and hiding spots ("spot"), placed, or Tiled objects of class
@@ -99,6 +101,11 @@ def with_battles(off: Any, change):
     return {kind for kind in BATTLES if not change.get(kind, kind not in off)}
 
 
+def clean_attack(value):
+    """(20.5c) Whether a room is marked as one where players can attack each other: True, False, or None (it doesn't say)."""
+    return value if isinstance(value, bool) else None
+
+
 def ref(thing_id, source="placed"):
     """What a sign, a seat or a hiding spot is called in its room, wherever it was made."""
     return (f"{thing_id}" if source == "placed" else f"{source}-{thing_id}")[:64]
@@ -144,6 +151,7 @@ class Atlas:
     areas: dict = field(default_factory=dict)   # room id -> its area ("" for none)
     doors: list = field(default_factory=list)
     no_battles: dict = field(default_factory=dict)   # room id -> the battles that are off there
+    marked: set = field(default_factory=set)         # (20.5c) the rooms that say players can attack each other there
     signs: dict = field(default_factory=dict)        # (room id, sign id) -> Sign
     seats: dict = field(default_factory=dict)        # room id -> [Spot]
     spots: dict = field(default_factory=dict)        # room id -> [Spot]
@@ -185,18 +193,22 @@ def read(root, live=None, placed_now=None):
         above = (live or {}).get(room) or {}
         area = clean_area(properties_of(data).get("area"))
         off = battles_off(properties_of(data).get("no_battles"))
+        attack = clean_attack(properties_of(data).get("attack"))
         hidden = set()
         for layer in (placed, above):
             about: Any = layer.get("room") if isinstance(layer.get("room"), dict) else {}
             if "area" in about:
                 area = clean_area(about["area"])
             off = with_battles(off, clean_battles(about.get("battles")))
+            attack = clean_attack(about.get("attack")) if clean_attack(about.get("attack")) is not None else attack
             for key, change in (layer.get("tiled") or {}).items() if isinstance(layer.get("tiled"), dict) else ():
                 if isinstance(change, dict) and change.get("hidden") is True:
                     hidden.add(key)
         atlas.areas[room] = area
         if off:
             atlas.no_battles[room] = off
+        if attack:
+            atlas.marked.add(room)
         for obj in all_objects(data.get("layers")):
             cls = str(obj.get("type") or obj.get("class") or "").lower()
             if cls in GAME_CLASSES and str(obj.get("id")) not in hidden:
@@ -224,6 +236,20 @@ def read(root, live=None, placed_now=None):
         atlas.doors.append(Door(atlas.door_area(room), room, spawn,
                                 locked if isinstance(locked, str) and _ID.fullmatch(locked) else "", condition))
     return atlas
+
+
+def attack_rooms(atlas, live=None):
+    """(20.5c) The rooms where players can attack each other: marked, and with serious fights on. live: a server's live
+    layers, on top of an atlas read without them."""
+    marked, off = set(atlas.marked), {room: "serious" in kinds for room, kinds in atlas.no_battles.items()}
+    for room, layer in (live or {}).items():
+        about: Any = layer.get("room") if isinstance(layer.get("room"), dict) else {}
+        said = clean_attack(about.get("attack"))
+        if said is not None and room in atlas.areas:
+            (marked.add if said else marked.discard)(room)
+        if about.get("battles"):
+            off[room] = "serious" in with_battles(atlas.no_battles.get(room, set()), clean_battles(about["battles"]))
+    return {room for room in marked if not off.get(room)}
 
 
 @dataclass

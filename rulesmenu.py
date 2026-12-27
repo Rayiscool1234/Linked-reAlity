@@ -42,7 +42,8 @@ from ui import (GREY, WHITE, YELLOW, Button, Columns, Cycle, Label, ListBox, Men
 from versions import MISSING as VERSION_MISSING
 
 TABS = ("Rules", "Looks", "Items", "Stats", "Battles", "Fights", "Magic", "Placing", "People")   # (Magic: 19f.1; People: 19f.3; Fights: 20.5a)
-SERIOUS_NAMES = {"agree": "Both agree", "off": "Off"}   # (20.5a)
+SERIOUS_NAMES = {"rooms": "Agreed, or marked rooms", "agree": "Only when both agree", "off": "Off"}   # (20.5a; 20.5c: "rooms")
+MONEY_PARTS, LV_GAPS = (0, 5, 10, 25, 50, 100), (0, 1, 2, 3, 5, 10, 20)   # (20.5c)
 SERIOUS_EXP_NAMES = {"none": "None", "finish": "For finishing", "win": "For any win"}
 OLD_SPELL_NAMES = {None: "As the world says", True: "On", False: "Off"}
 LIVE_NAMES = {"off": "Off", "staff": "Staff only", "everyone": "Everyone"}
@@ -226,6 +227,7 @@ class RulesScreen:
     companions_ok: bool
     own_ok: bool
     serious_ok: bool
+    marked_ok: bool
     players: list
     cast: Any
     person: Any
@@ -269,7 +271,7 @@ class RulesScreen:
 
     def open(self, rules, world, mode="view", title="Rules", note=None, character_note=None,
              editable=True, versions=True, placing=True, shops=True, trades=True, share=True, magic=True, built=True,
-             people=True, parties=True, companions=True, own_companions=True, serious=True, players=(), **callbacks):
+             people=True, parties=True, companions=True, own_companions=True, serious=True, marked=True, players=(), **callbacks):
         """callbacks: on_back(), on_agree(), on_leave(), on_save(rules) as the mode needs
         (on_save returns a problem to show, or None); live: what to say after saving.
         versions: False when the server's version has no rule for other versions."""
@@ -284,6 +286,7 @@ class RulesScreen:
         self.companions_ok = companions   # (20b) False: ...nor companions
         self.own_ok = own_companions      # (20c) ...nor players' own
         self.serious_ok = serious         # (20.5a) False: ...nor serious fights
+        self.marked_ok = marked           # (20.5c) False: ...nor marked rooms
         self.players = list(players)   # (19f.3) [(player id, name)] who can act as someone
         self.cast = None               # (19f.3) the world's characters, once the tab asks
         self.person = None             # (19f.3) the picked one's key
@@ -402,10 +405,14 @@ class RulesScreen:
         self.live_room_list = ListBox(f, s, BODY[0], rows=3, on_select=self._toggle_live_room,
                                       empty_text="This world has no rooms", toggles=True)
         # Serious fights (20.5a)
-        self.serious_text = TextBlock(s, BODY[0], lines=8)
+        self.serious_text = TextBlock(s, BODY[0], lines=15)
+        self.serious_note = TextBlock(s, BODY[0], lines=11)   # (20.5c: under what the owner can change)
         self.serious_mode = Cycle("Serious fights", s, list(SERIOUS_NAMES), "agree", self._set_serious, SERIOUS_NAMES, padding=4)
         self.serious_exp = Cycle("EXP for the winner", s, list(SERIOUS_EXP_NAMES), "none", self._set_serious, SERIOUS_EXP_NAMES, padding=4)
         self.serious_crew = Toggle("Companions in them", s, True, self._set_serious, padding=4)   # (20.5b)
+        self.serious_money = Cycle("Money lost when finished", s, list(MONEY_PARTS), 0, self._set_serious, padding=4)   # (20.5c)
+        self.serious_gap = Cycle("Safe when their LV is lower by", s, list(LV_GAPS), 5, self._set_serious, padding=4)
+        self.serious_help = Toggle("Others can help the smaller side", s, True, self._set_serious, padding=4)
         # Companions (20b): on the People tab
         self.companions_mode = Cycle("Companions", s, [True, False], True, self._set_companions, {True: "On", False: "Off"}, padding=4)
         self.companion_twice = Cycle("Same one", s, [None, False, True], None, self._set_companions,
@@ -1063,6 +1070,7 @@ class RulesScreen:
             self.serious_text.set_lines([("This server's version doesn't have serious fights.", GREY)])
             return [self.serious_text]
         off = rules.serious == "off" or not rules.pvp or rules.battles == "off"
+        marked = rules.serious_rooms and self.marked_ok   # (20.5c)
         words = [("A serious fight has something at stake: an item from each side, and money both put in.", WHITE),
                  ("Lost HP stays lost. The winner spares the other, or finishes them and gets both stakes.", WHITE),
                  ("Whoever is in a party fights with everyone of it in the room"
@@ -1071,22 +1079,45 @@ class RulesScreen:
             words = [("Serious fights are off on this server." if rules.serious == "off" else
                       "There are none while battles between players are off (the Battles tab).", WHITE)]
         if editing:
-            self.serious_mode.set_value(rules.serious)
+            modes = [m for m in SERIOUS_NAMES if m != "rooms" or self.marked_ok]
+            self.serious_mode.set_options(modes, "rooms" if marked and rules.serious == "agree" else rules.serious, SERIOUS_NAMES)
             self.serious_exp.set_value(rules.serious_exp)
             self.serious_exp.enabled = rules.serious != "off"
             self.serious_crew.set_value(rules.serious_crew)
             self.serious_crew.enabled = rules.serious != "off" and rules.companions
-            self.serious_text.set_lines(words + [("A room can turn them off for itself (the room editor's Room tab).", GREY)])
-            return [Row([self.serious_mode, self.serious_exp], spacing=50), self.serious_crew, self.serious_text]
+            rows = [Row([self.serious_mode, self.serious_exp], spacing=50), self.serious_crew]
+            hint = "A room can turn them off for itself (the room editor's Room tab)."
+            if marked and rules.serious == "agree":   # (20.5c)
+                money, gaps = sorted({*MONEY_PARTS, rules.serious_money}), sorted({*LV_GAPS, rules.serious_gap})
+                self.serious_money.set_options(money, rules.serious_money, {n: f"{n}%" if n else "None" for n in money})
+                self.serious_gap.set_options(gaps, rules.serious_gap, {n: str(n) if n else "Nobody is" for n in gaps})
+                self.serious_help.set_value(rules.serious_help)
+                rows = [rows[0], Row([self.serious_crew, self.serious_help], spacing=50), Row([self.serious_money, self.serious_gap], spacing=50)]
+                words, hint = words[1:], "Rooms are marked, or turn fights off, in the room editor (the Room tab)."
+                if not off:
+                    words += [(line, WHITE) for line in marked_words(rules)]
+            self.serious_note.set_lines(words + [(hint, GREY)])
+            return rows + [self.serious_note]
         if not off:
-            words += [("They only begin when everyone in them says yes.", WHITE),
+            if marked:   # (20.5c)
+                words += [("They begin when everyone in them says yes, or at once in a marked room.", WHITE)] + [
+                    (line, WHITE) for line in marked_words(rules)]
+            else:
+                words += [("They only begin when everyone in them says yes.", WHITE)]
+            words += [
                       ({"none": "Winning gives no EXP.", "finish": "Finishing someone gives EXP, once a day for the same player.",
                         "win": "Winning gives EXP, once a day for the same player."}[rules.serious_exp if rules.rewards else "none"], WHITE)]
         self.serious_text.set_lines(words)
         return [self.serious_text]
 
     def _set_serious(self, _value=None):
-        self.rules.serious, self.rules.serious_exp = self.serious_mode.value, self.serious_exp.value
+        mode = self.serious_mode.value
+        if self.rules.serious == "agree" and self.rules.serious_rooms and mode == "rooms":   # (20.5c: they're on the screen)
+            self.rules.serious_money, self.rules.serious_gap = self.serious_money.value, self.serious_gap.value
+            self.rules.serious_help = self.serious_help.value
+        self.rules.serious, self.rules.serious_exp = "off" if mode == "off" else "agree", self.serious_exp.value
+        if mode != "off" and self.marked_ok:
+            self.rules.serious_rooms = mode == "rooms"
         self.rules.serious_crew = self.serious_crew.value
         self._changed()
         self.show_tab(self.tab)
@@ -1259,6 +1290,17 @@ class RulesScreen:
             self.rules.spells = sorted(self.rules.spells + [spell_id])
         self._changed()
         self._refresh_spells()
+
+
+def marked_words(rules):
+    """(20.5c) What goes for rooms where players can attack each other, in lines."""
+    gap = rules.serious_gap
+    return ["In a marked room anyone can be attacked without being asked. The room says so on the way in.",
+            "Safe there: who just came in or just lost, who's busy" + (
+                f", and who's {gap} LV{'s' if gap > 1 else ''} or more below the attacker." if gap else "."),
+            "Whoever is attacked can run: it can fail, and gets likelier every turn."
+            + (" Others nearby can join the smaller side in the first turn." if rules.serious_help else "")] + (
+                [f"Nothing is agreed on there: somebody who's finished loses {rules.serious_money}% of their money."] if rules.serious_money else [])
 
 
 def _magic_name(ability_id):

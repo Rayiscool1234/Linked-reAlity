@@ -151,6 +151,7 @@ class RemotePlayer:
         self.flip = False         # (20.5a fix 3) that pose is mirrored
         self.form = None          # (17c) the form they're in, as their game said
         self.battle = False       # in a battle (shown on the name tag)
+        self.fight = None         # (20.5c) ...a serious one: "on", or "help" while others can join their side
         self.editing = False      # (16c.5) editing a room live (shown on the name tag too)
         self.shop = False         # (16d) their shop is open ("(shop)"), or they're in someone's
         self.shopping = False
@@ -180,7 +181,8 @@ class RemotePlayer:
         self.flip = data.get("flip") is True   # (20.5a fix 3) their pose is mirrored
         self.form = data.get("form") if isinstance(data.get("form"), str) else None   # (17c)
         if "battle" in data:
-            self.battle = data["battle"] is True
+            self.fight = data.get("fight") if data.get("fight") in ("on", "help") else None   # (20.5c)
+            self.battle = data["battle"] is True or self.fight is not None
         if "editing" in data:
             self.editing = data["editing"] is True
         for key in ("shop", "shopping", "trading"):   # (16d, 16e)
@@ -282,6 +284,7 @@ class Overworld:
         self.gone = set()         # (19f.3) characters who aren't here on this server (people.key)
         self.on_travel = None     # (19f.3) on_travel(done): a travel door's list (main.py)
         self.on_join = None       # on_join(other): Z on another player who's in a battle (co-op)
+        self.on_door: Any = None  # (20.5c) on_door(room id, go, stay=None): True if it asks before a door is gone through
         self.on_player = None     # on_player(other): Z on another player who isn't (a challenge)
         self.name_font = name_font
         self.jumped = False       # a script moved the player at once (online: not a cheat)
@@ -1168,7 +1171,12 @@ class Overworld:
         for warp in touching:
             if id(warp) not in self.warp_lock:
                 pick = warp.obj.properties.get("transition") if warp.obj is not None else None   # (19e)
-                self._start_warp(warp, pick if isinstance(pick, str) and pick else None)
+                pick = pick if isinstance(pick, str) and pick else None
+                if self.on_door is not None and self.on_door(warp.room, lambda w=warp: self._start_warp(w, pick)):   # (20.5c)
+                    self.warp_lock.add(id(warp))     # (if they stay: asked again once they've stepped out of the door)
+                    self.player.walking = False
+                    return
+                self._start_warp(warp, pick)
                 return
 
     def _update_camera(self):

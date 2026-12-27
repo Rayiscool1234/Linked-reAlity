@@ -62,7 +62,7 @@ import contest   # (19f.3)
 import maplib
 import placelib as lib
 import worldfiles as wf
-from areas import BATTLE_NAMES, MAX_AREA, SIDES, battles_off, clean_area, clean_side, with_battles
+from areas import BATTLE_NAMES, MAX_AREA, SIDES, battles_off, clean_area, clean_attack, clean_side, with_battles
 from editorkit import DARK, HISTORY, OK, RED, WARN, History, Hot, held_ctrl, held_shift
 from formeditor import FormEditor
 from overworld import _object_box
@@ -374,6 +374,7 @@ class RoomEditor(TilesTab, FormEditor):
         self.tiled = [obj for layer in self.room.tmap.layers if isinstance(layer, ObjectLayer)
                       and layer.name != self.layer_name for obj in layer.objects]
         self.map_off = battles_off(self.room.properties.get("no_battles"))   # (19f.3)
+        self.map_attack = clean_attack(self.room.properties.get("attack")) is True   # (20.5c)
         self.map_side = clean_side(self.room.properties.get("world"))   # (19g.1)
         self.map_area = clean_area(self.room.properties.get("area"))   # (19f.3) what the map itself says
         self.offer = Offer(self.world, self.room_id)
@@ -2043,6 +2044,11 @@ class RoomEditor(TilesTab, FormEditor):
                           ("story", "Battles a story or a script starts here.")):
             on = kind not in with_battles(self.map_off, {k: v for k, v in (self.model["room"].get("battles") or {}).items() if k != kind})
             rows.append(self._toggle_row(BATTLE_NAMES[kind], ("room", "battles", kind), tip, default=on))
+        rows.append(self._toggle_row("Attacks", ("room", "attack"), "On: players can attack each other here without asking, and "   # (20.5c)
+                                     "lost HP stays lost. They're told as they come in. The server's rules can turn it off.", default=self.map_attack))
+        off = with_battles(self.map_off, self.model["room"].get("battles") or {})
+        if self.model["room"].get("attack", self.map_attack) and "serious" in off:
+            rows.append(self._note("Nobody can attack here while Serious is off."))
         has_enter = "enter" in self.model["room"]
 
         def no_enter():

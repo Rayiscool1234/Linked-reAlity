@@ -10,6 +10,9 @@ room, and companions take the places left. Those are run by partyfight.py; every
     fights.tick()                   # every server tick: clocks that ran out
     fights.stopping()               # the server closes: everybody gets back what they staked
 
+(20.5c) In marked rooms players can attack each other without asking (attacks.py); whoever was attacked can run.
+Everyone else in a room can watch a fight there ("watch": Z on somebody in it).
+
 Who may: the rules' "serious" (serverrules.py) is "agree" (the default: both have to say yes) or "off";
 battles between players have to be on, and the room has to have them ("serious" in the room's battles,
 areas.py). Everyone can turn requests off in their own settings.
@@ -35,7 +38,7 @@ then it's a loss. The attack that was going on starts again. Nobody can use that
 What's kept, in the server's data folder:
     fights.json    the stakes of the fights going on
     records.json   each character's record: won, lost, drawn, spared, finished (what they did as the
-                   winner), gave_up; and who gave whom EXP today
+                   winner), gave_up, and (20.5c) ran; and who gave whom EXP today
 
 (20.5b) Between two sides: everyone in them is asked, and all have to say yes. A side stakes one item, whoever's
 it is, and one amount of money, shared by its players. Anybody can say no to companions at the stakes. What happens
@@ -63,7 +66,9 @@ To games:
     data {data}              the same as a friendly battle's leader sends (duel.py), and "paused",
                              "verdict" (the winner picks) and "graze"
     over {how, winner, spared, changes, home, got, lost}     changes: duelrules.settle()
-                             (20.5b: "party": true with "won", "out", "you", "spared", "finished", "got", "lost")
+                             (20.5b: "party": true with "won", "out", "you", "spared", "finished", "got", "lost";
+                             20.5c: "watch": true with "text", for who was watching or on their way into it)
+    unwatch                  (20.5c) they can't watch any more
 """
 import copy
 import json
@@ -95,6 +100,7 @@ VERDICT_TIME = 30.0       # seconds the winner has to choose (then it's SPARE)
 SLACK = 4.0               # seconds an attack may take longer than it is
 AHEAD = 60                # steps of an attack a game may be ahead of the clock
 MAX_RUNS = 240            # runs of keys in one message
+MAX_WATCHERS = 12         # (20.5c) of one fight
 BLANK = {"won": 0, "lost": 0, "drawn": 0, "spared": 0, "finished": 0, "gave_up": 0}
 
 
@@ -112,6 +118,9 @@ class Ask:
 
 class Table:
     """Two sides agreeing on what's at stake. teams: ([Player], [Player]); crews: their companions, ([(Player, id)], [...])."""
+    attack = False               # (20.5c) True: nothing to agree on, somebody attacks (attacks.Attack),
+    fight: Any = None            # ...or joins this one (attacks.Help)
+    leads: Any = ()              # (an attack's: without these there's no fight)
 
     def __init__(self, table_id, teams, crews=((), ())):
         self.id = table_id
@@ -180,6 +189,8 @@ class Fighter:
         self.returning = False   # back, but their game hasn't shown the fight yet
         self.team = seat         # (20.5b) which side they're on, and their companions in it: [(seat, id)]
         self.crew: list = []
+        self.released = False    # (20.5c) they ran: the fight goes on without them
+        self.new = False         # ...they've joined it, and their game hasn't shown it yet
 
     @property
     def key(self):
@@ -206,6 +217,9 @@ class Fight:
         self.began = self.keys_at = 0.0
         self.paused = None       # when it stopped, while somebody's gone
         self.ending: Any = None
+        self.raid = False        # (20.5c) an attack in a marked room (attacks.py), and whether others can still join it
+        self.open = False
+        self.watchers: list = []   # the players who watch
 
     def other(self, seat):
         return self.fighters[2 if seat == 1 else 1]
@@ -220,6 +234,78 @@ class Fight:
     def _both(self, kind, **fields):
         for fighter in self.fighters.values():
             self._send(fighter, kind, **fields)
+        self._show(kind, **fields)
+
+    def heads(self, team):
+        """(20.5c) How many are on a side."""
+        return sum(f.team == team for f in self.fighters.values())
+
+    def everyone(self):
+        """(20.5c) The players in it, without those who ran away."""
+        return [f for f in self.fighters.values() if not f.released]
+
+    # --- (20.5c) For those who watch ---
+
+    def _show(self, kind, **fields):
+        """What goes on, to whoever watches. They have the screen for two sides, so one on one is told as that."""
+        if self.watchers:
+            data = dict({"k": kind, "state": self.watched_state()}, **self.as_sides(kind, fields))
+            for player in self.watchers:
+                player.conn.send({"t": "fight", "do": "data", "data": data})
+
+    def _show_soul(self, seat, soul):
+        for player in self.watchers:
+            player.conn.send({"t": "fight", "do": "data", "shared": True, "data": dict(soul, k="soul", seat=seat)})
+
+    def watched_state(self):
+        state = self.duel.snapshot()
+        return dict(state, sides=[dict(side, team=side["pid"], owner=side["pid"]) for side in state["sides"]],
+                    tp=[side["tp"] for side in state["sides"]])
+
+    def as_sides(self, kind, fields):
+        """A message of one on one as a fight between two sides would say it."""
+        if kind == "attack":
+            dodger, attacker = self.other(fields["attacker"]).seat, fields["attacker"]
+            return {"a": fields["a"], "boxes": [{"dodger": dodger, "seed": fields["seed"],
+                                                "hits": [[attacker, fields["pattern"], fields["strength"], dodger]]}]}
+        out = {k: v for k, v in fields.items() if k not in ("ids", "pid", "built")}
+        if "ids" in fields:
+            out["seats"] = fields["ids"]
+        if "pid" in fields:
+            out.update(seat=fields["pid"], by=self.other(fields["pid"]).seat)
+        if "built" in fields:
+            out["built"] = [[seat, self.other(seat).seat] for seat in fields["built"]]
+        if kind == "verdict" and fields.get("winner") is not None:
+            out.update(losers=[self.other(fields["winner"]).seat], pickers=[fields["winner"]])
+        return out
+
+    def who(self):
+        return [{"seat": f.seat, "team": f.seat, "name": f.name, "owner": f.seat, "id": f.player.id if f.player is not None else None}
+                for f in self.fighters.values()]
+
+    def watch(self, player, team, coming=False):
+        """Put it on somebody's screen who isn't in it. team: the side they see on the left; coming: they'll be on it soon."""
+        if player not in self.watchers:
+            self.watchers.append(player)
+        stakes = [together([f.stake for f in self.everyone() if f.team == t]) for t in (team, 3 - team)]
+        player.conn.send({
+            "t": "fight", "do": "begin", "party": True, "watch": True, "fight": self.id, "seat": None, "team": team, "resume": False,
+            "who": self.who(), "own": {str(f.seat): f.me.get("own") or {} for f in self.fighters.values()}, "stakes": stakes,
+            "mode": "leader", "state": self.watched_state(), **({"coming": True} if coming else {})})
+        now = self._now_showing()
+        if now is not None:
+            data = dict({"state": self.watched_state()}, **now)
+            player.conn.send({"t": "fight", "do": "data", "data": data})
+
+    def _now_showing(self) -> Any:
+        """What somebody who starts watching has missed, if it still goes on."""
+        left = max(1.0, round(self.deadline - self.clock(), 1))
+        if self.paused is None and self.phase == "choose":
+            return {"k": "choose", "seats": [seat for seat in self.duel.order if seat not in self.plans], "left": left, "rose": []}
+        if self.phase == "verdict":
+            fields = {"how": self.ending[0], "winner": self.ending[1], "lines": [], "left": left}
+            return dict({"k": "verdict"}, **self.as_sides("verdict", fields))
+        return None
 
     def begin(self, fighter, resume=False):
         """Put the fight on their screen."""
@@ -380,6 +466,8 @@ class Fight:
             watcher.player.conn.send({"t": "fight", "do": "data", "shared": True, "data": {
                 "k": "soul", "x": round(soul.x, 1), "y": round(soul.y, 1), "c": soulstates.clean(side.soul),
                 **({"f": 1} if side.kind == "monster" else {})}})
+        self._show_soul(seat, {"x": round(soul.x, 1), "y": round(soul.y, 1), "c": soulstates.clean(self.duel.sides[seat].soul),
+                               "f": 1 if self.duel.sides[seat].kind == "monster" else 0})
         if self.wave.done:
             self._attack_over()
 
@@ -434,7 +522,7 @@ class Fight:
 
     def back(self, player):
         """They're on again (the same player with the same character)."""
-        fighter: Any = next((f for f in self.fighters.values() if f.key == (player.player_id, player.character["id"])), None)
+        fighter: Any = next((f for f in self.everyone() if f.key == (player.player_id, player.character["id"])), None)
         if fighter is None or self.phase == "over":
             return False
         fighter.player = player
@@ -454,7 +542,9 @@ class Fight:
             self._end(("left", self.other(fighter.seat).seat), [])
             return
         other = self.other(fighter.seat)
-        self._send(other, "paused", name=fighter.name, left=max(0.0, round(RETURN_TIME - (self.clock() - fighter.away), 1)))
+        left = max(0.0, round(RETURN_TIME - (self.clock() - fighter.away), 1))
+        self._send(other, "paused", name=fighter.name, left=left)
+        self._show("paused", name=fighter.name, left=left)
 
     def _maybe_go_on(self):
         """Back from a pause once nobody's missing: from where it was, with whole clocks."""
@@ -540,6 +630,9 @@ class SeriousFights:
         server.chat.add(Command("record", self._record_command, "/record Name",
                                 "how someone's serious fights went (or, without a name, your own)", talk=False))
         self._recover()
+        self.watching: Any = {}   # (20.5c) player -> the fight they watch
+        from attacks import Attacks   # (here: it needs this one's Fight and Table)
+        self.attacks = Attacks(self)
 
     # --- Who may ---
 
@@ -574,15 +667,15 @@ class SeriousFights:
             why = f"{target.name} has to be in the same room."
         return why
 
-    def _player(self, pid) -> Any:
+    def player_of(self, pid) -> Any:
         return next((p for p in self.server.players.values() if p.id == pid and p.status == "joined"), None)
 
-    def _new_id(self):
+    def new_id(self):
         self.next_id += 1
         return self.next_id - 1
 
     @staticmethod
-    def _say(player, action, **fields):
+    def say(player, action, **fields):
         if player.status == "joined":
             player.conn.send(dict({"t": "fight", "do": action}, **fields))
 
@@ -605,10 +698,70 @@ class SeriousFights:
         if handler is not None:
             handler(player, message)
 
+    def _on_attack(self, player, message):   # (20.5c)
+        self.attacks.on_attack(player, message)
+
+    def _on_join(self, player, message):
+        self.attacks.on_join(player, message)
+
+    # --- (20.5c) Watching ---
+
+    def _on_watch(self, player, message):
+        target: Any = self.player_of(message.get("to"))
+        fight: Any = getattr(target, "serious", None)
+        if not isinstance(fight, Fight) or fight.phase == "over" or target.room != player.room:
+            why = "They aren't in a fight here."
+        elif not versions.has(player.version, "marked_rooms"):
+            why = "Your version of the game can't watch fights."
+        elif len(fight.watchers) >= MAX_WATCHERS and player not in fight.watchers:
+            why = "There are too many watching it already."
+        else:
+            why = self.server.trades.is_busy(player, you=True)
+        if why is not None:
+            self.say(player, "refused", why=why)
+            return
+        self.unwatch(player)
+        self.watching[player] = fight
+        fight.watch(player, next(f.team for f in fight.everyone() if f.player is target))
+
+    def _on_unwatch(self, player, _message):
+        self.unwatch(player)
+
+    def unwatch(self, player, tell=False):
+        fight = self.watching.pop(player, None)
+        if fight is not None and player in fight.watchers:
+            fight.watchers.remove(player)
+            if tell:
+                self.say(player, "unwatch")
+
+    def _end_watch(self, fight, text):
+        for player in list(fight.watchers):
+            self.unwatch(player)
+            self.say(player, "over", party=True, watch=True, fight=fight.id, text=text)
+
+    def status(self, player):
+        """For their name tag: {"fight": "help"} while others can join their side, {"fight": "on"} in any other fight."""
+        fight = player.serious
+        if not isinstance(fight, Fight):
+            return {}
+        team = next((f.team for f in fight.everyone() if f.player is player), None)
+        return {"fight": "help" if team is not None and self.attacks.smaller(fight) == team else "on"}
+
+    def drop_asks(self, player):
+        """They're in a fight now: what they asked, or were asked, is off."""
+        for key, ask in list(self.requests.items()):
+            if player in ask.everyone:
+                del self.requests[key]
+                for p in ask.everyone:
+                    if p is not ask.asker:
+                        self.say(p, "dropped", request=key)
+                    if p is not player:
+                        self.say(p, "gone", why=f"{player.name} is in a fight now.")
+
     def _on_ask(self, player, message):
-        target = self._player(message.get("to"))
+        target = self.player_of(message.get("to"))
         if target is None:
-            self._say(player, "refused", why="They've left.")
+            self.say(player, "refused", why="They've left.")
             return
         self._ask(player, target)
 
@@ -623,7 +776,7 @@ class SeriousFights:
         here = [p for p in party.members if p.room == player.room and p.status == "joined"]
         return sorted(here, key=lambda p: p is not party.leader)
 
-    def _crew_of(self, side):
+    def crew_of(self, side):
         """[(Player, companion's id)] who come along with a side, in the places its players leave."""
         party, crews = self.server.parties.of.get(side[0]), self.server.companions.crews
         if not (self.rules.companions and self.rules.serious_crew):
@@ -662,15 +815,15 @@ class SeriousFights:
         if why is None and at is not None and self.clock() - at < ASK_AGAIN:
             why = f"Wait a little before asking {target.name} again."
         if why is not None:
-            self._say(player, "refused", why=why)
+            self.say(player, "refused", why=why)
             return
-        request = self._new_id()
+        request = self.new_id()
         ask = self.requests[request] = Ask(player, sides, self.clock())
         names = {"sides": [[p.name for p in side] for side in sides]} if len(ask.everyone) > 2 else {}
         for p in list(ask.waiting):
-            self._say(p, "asked", request=request, **{"from": {"id": player.id, "name": player.name}},
+            self.say(p, "asked", request=request, **{"from": {"id": player.id, "name": player.name}},
                       **(dict(names, mate=p in sides[0]) if names else {}))
-        self._say(player, "sent", name=" and ".join(p.name for p in sides[1]))
+        self.say(player, "sent", name=" and ".join(p.name for p in sides[1]))
 
     def _on_answer(self, player, message):
         key: Any = message.get("request")
@@ -683,34 +836,34 @@ class SeriousFights:
                 self.declined[(ask.asker.player_id, ask.sides[1][0].player_id)] = self.clock()
                 self.declined[(ask.asker.player_id, player.player_id)] = self.clock()
             why = message.get("why")
-            self._say(ask.asker, "declined", name=player.name, why=why if why in ("nobody", "busy") else "")
+            self.say(ask.asker, "declined", name=player.name, why=why if why in ("nobody", "busy") else "")
             for p in ask.everyone:
                 if p is not player and p is not ask.asker:
-                    self._say(p, "dropped", request=key)
-                    self._say(p, "gone", why=f"{player.name} said no, so there's no fight.")
+                    self.say(p, "dropped", request=key)
+                    self.say(p, "gone", why=f"{player.name} said no, so there's no fight.")
             return
         ask.waiting.remove(player)
         if ask.waiting:
             for p in ask.everyone:
                 if p not in ask.waiting:
-                    self._say(p, "waiting", names=[w.name for w in ask.waiting])
+                    self.say(p, "waiting", names=[w.name for w in ask.waiting])
             return
         del self.requests[key]
         why = self._why_all(ask.asker, ask.sides)
         if why is not None:
             for p in ask.everyone:
-                self._say(p, "refused", why=why)
+                self.say(p, "refused", why=why)
             return
         self._open(ask.sides)
 
     def _open(self, sides):
         fits = all(versions.has(p.version, "party_fights") for p in sides[0] + sides[1])
-        table = Table(self._new_id(), sides, (self._crew_of(sides[0]), self._crew_of(sides[1])) if fits else ((), ()))
+        table = Table(self.new_id(), sides, (self.crew_of(sides[0]), self.crew_of(sides[1])) if fits else ((), ()))
         self.tables[table.id] = table
         for p in table.sides:
             p.serious = table
             others = table.others(p)
-            self._say(p, "open", table=table.id, **{"with": {"id": others[0].id, "name": " and ".join(o.name for o in others)}})
+            self.say(p, "open", table=table.id, **{"with": {"id": others[0].id, "name": " and ".join(o.name for o in others)}})
             self.server.send_status(p)
         self._send_table(table)
 
@@ -736,11 +889,11 @@ class SeriousFights:
 
     def _on_stake(self, player, message):
         table = player.serious
-        if not isinstance(table, Table):
+        if not isinstance(table, Table) or table.attack:
             return
         wanted = "Wait: the fight is about to begin." if table.holding else self._check(message)
         if isinstance(wanted, str):
-            self._say(player, "note", table=table.id, text=wanted)
+            self.say(player, "note", table=table.id, text=wanted)
             self._send_table(table, only=player)
             return
         item, money = wanted
@@ -758,7 +911,7 @@ class SeriousFights:
     def _on_crew(self, player, message):
         """(20.5b) With companions, or without: anybody's no is enough."""
         table = player.serious
-        if not isinstance(table, Table) or table.holding or not (table.crews[0] or table.crews[1]):
+        if not isinstance(table, Table) or table.holding or not (table.crews[0] or table.crews[1]):   # (an attack always holds)
             return
         if message.get("on") is True and player in table.no_crew:
             table.no_crew.remove(player)
@@ -789,7 +942,7 @@ class SeriousFights:
         self._send_table(table)
         if table.holding:
             for p in table.sides:
-                self._say(p, "hold", table=table.id, give=table.stake(p), get=table.prize(p))
+                self.say(p, "hold", table=table.id, give=table.stake(p), get=table.prize(p))
 
     def _send_table(self, table, only=None):
         wait = max(0.0, round(table.wait_until - self.clock(), 2))
@@ -802,7 +955,7 @@ class SeriousFights:
                 "by": [offer[0].name if offer is not None else None for offer in (mine, theirs)], "share": table.share(p),
                 "crew": [[self._companion_name(*c) for c in table.crews[t]] for t in (team, 1 - team)],
                 "crew_no": [m.name for m in table.no_crew], "no": p in table.no_crew}}
-            self._say(p, "update", table=table.id, you=mine[1] if mine else None, them=theirs[1] if theirs else None, money=table.money,
+            self.say(p, "update", table=table.id, you=mine[1] if mine else None, them=theirs[1] if theirs else None, money=table.money,
                       you_ok=p in table.confirmed, them_ok=all(o in table.confirmed for o in table.others(p)), wait=wait,
                       holding=table.holding, **more)
 
@@ -814,7 +967,14 @@ class SeriousFights:
         table = player.serious
         if not isinstance(table, Table) or not table.holding or message.get("table") != table.id or table.preparing is not None:
             return
-        me, state = message.get("me"), message.get("state")
+        if table.attack and player in table.held:
+            return
+        if table.attack:   # (20.5c)
+            big = message.get("me") is not None and not _small(message["me"])
+            self.attacks.on_held(player, table, {} if big else message)
+            return
+        me: Any = message.get("me")
+        state: Any = message.get("state")
         if message.get("ok") is not True or not isinstance(me, dict) or not _small(me) or not isinstance(state, dict):
             why = {"money": f"{player.name} doesn't have that much money.",
                    "full": f"{player.name} couldn't carry more if they won."}.get(
@@ -823,20 +983,23 @@ class SeriousFights:
             return
         table.held[player] = (me, state, message.get("spot"))
         if len(table.held) == len(table.sides):
-            self._prepare(table)
+            self.prepare(table)
 
     def _release(self, table, why):
         """It doesn't begin yet: the stakes go back into the bags, and the table stays."""
+        if table.attack:   # (20.5c: there's no table to go back to)
+            self.close(table, None, why)
+            return
         table.holding, table.held, table.preparing = False, {}, None
         for p in table.sides:
-            self._say(p, "release", table=table.id)
-            self._say(p, "note", table=table.id, text=why)
+            self.say(p, "release", table=table.id)
+            self.say(p, "note", table=table.id, text=why)
         self._unconfirm(table)
 
     def _on_cancel(self, player, _message):
         self._drop_requests(player, "")
-        if isinstance(player.serious, Table):
-            self._close(player.serious, player, f"{player.name} called off the fight.")
+        if isinstance(player.serious, Table) and not player.serious.attack:   # (20.5c: nobody can call off an attack)
+            self.close(player.serious, player, f"{player.name} called off the fight.")
 
     def _drop_requests(self, player, where):
         for key, ask in list(self.requests.items()):
@@ -845,16 +1008,16 @@ class SeriousFights:
             del self.requests[key]
             for p in ask.everyone:
                 if p is not player and p is not ask.asker:
-                    self._say(p, "dropped", request=key)
+                    self.say(p, "dropped", request=key)
                 if p is not player and ask.asker is not player:
-                    self._say(p, "gone", why=f"{player.name} left the {where}.")
+                    self.say(p, "gone", why=f"{player.name} left the {where}.")
 
-    def _close(self, table, ender, why, own=""):
+    def close(self, table, ender, why, own=""):
         self.tables.pop(table.id, None)
-        for p in table.sides:
+        for p in table.sides if not table.attack else [p for p in table.sides if p.serious is table]:   # (20.5c: only whose games know)
             if table.holding:
-                self._say(p, "release", table=table.id)
-            self._say(p, "closed", table=table.id, why=own if p is ender else why)
+                self.say(p, "release", table=table.id)
+            self.say(p, "closed", table=table.id, why=own if p is ender else why)
             if p.serious is table:
                 p.serious = None
                 if p.status == "joined":
@@ -862,7 +1025,7 @@ class SeriousFights:
 
     # --- The fight begins ---
 
-    def _prepare(self, table):
+    def prepare(self, table):
         """Everybody's stake is out of their bag: the fighters, as the rules let them be. Own attacks take a while to
         fit (seconds, when they're heavy), so with any the server does it on the side."""
         rules = self.rules
@@ -889,14 +1052,17 @@ class SeriousFights:
             self._start(table, work())
 
     def _start(self, table, ready):
-        """ready: {player: (what their game said about them, their own patterns)} from _prepare()."""
+        """ready: {player: (what their game said about them, their own patterns)} from prepare()."""
         table.preparing = None
+        if table.fight is not None:   # (20.5c: into one that's going on)
+            self.attacks.join(table, ready)
+            return
         fighters = []
         if ready is None or any(p.serious is not table for p in table.sides):
             self._release(table, "Something went wrong. Try again.")
             return
         for seat, p in enumerate(table.sides, 1):
-            fighter = self._fighter(seat, p, table, *ready[p])
+            fighter = self.fighter_of(seat, p, table, *ready[p])
             if fighter is None:
                 self._release(table, f"{p.name}'s character couldn't be used in a fight.")
                 return
@@ -911,13 +1077,21 @@ class SeriousFights:
         self.fights[fight.id] = fight
         for f in fighters:
             f.player.serious = fight
-        self._keep_stakes()
+        if table.attack:   # (20.5c)
+            fight.raid, fight.open, fight.duel.runners = True, self.rules.serious_help, 2
+        self.keep_stakes()
         for f in fighters:   # (what their game saved before has the stake in it: this hasn't)
-            self._write(f, f.state, here=True)
+            self.write(f, f.state, here=True)
         for f in fighters:
             fight.begin(f)
         ours, theirs = (_names([f.name for f in fighters if f.team == team]) for team in (1, 2))
-        self._announce(fighters[0].player, f"{ours} and {theirs} begin a serious fight!" if len(fighters) == 2 else
+        if table.attack:
+            self.attacks.statuses(fight)
+            one, side = len(table.teams[0]) == 1, self.attacks.smaller(fight)
+            self.announce(fighters[0].player, f"{ours} attack{'s' if one else ''} {theirs}!" + (
+                f" Z on {ours if side == 1 else theirs} to help." if side is not None else ""))
+            return
+        self.announce(fighters[0].player, f"{ours} and {theirs} begin a serious fight!" if len(fighters) == 2 else
                        f"{ours} against {theirs}: a serious fight begins!")
 
     def _how(self):
@@ -938,7 +1112,7 @@ class SeriousFights:
             side.hp = max(1, min(side.max_hp, f.state.stats["hp"]))   # (as it is, not healed for it)
             sides.append(side)
         duel = SeriousDuel(sides[0], sides[1], bags={f.seat: f.state.items for f in fighters}, **how)
-        return Fight(self, self._new_id(), fighters, duel, book.patterns, self.rules.choose_time, self.rules.pvp_states, self.clock)
+        return Fight(self, self.new_id(), fighters, duel, book.patterns, self.rules.choose_time, self.rules.pvp_states, self.clock)
 
     def _party_fight(self, table, fighters) -> Any:
         """(20.5b) Two sides, or the name of somebody whose character can't be used."""
@@ -947,10 +1121,9 @@ class SeriousFights:
         allowed, how = self._how()
         sides, by = [], {f.player: f for f in fighters}
         for f in fighters:
-            side = player_side(f.seat, f.team, f.me, book.patterns, allowed, f.own)
+            side = self.party_side(f, f.team)
             if side is None:
                 return f.name
-            side.hp = max(1, min(side.max_hp, f.state.stats["hp"]))
             sides.append(side)
         for player, cid in table.crew:
             f = by[player]
@@ -966,9 +1139,17 @@ class SeriousFights:
         parties = self.server.parties.of
         modes = {t: parties[table.teams[t - 1][0]].mode if len(table.teams[t - 1]) > 1 and table.teams[t - 1][0] in parties else "leader"
                  for t in (1, 2)}
-        return PartyFight(self, self._new_id(), fighters, duel, book.patterns, modes, self.rules.choose_time, self.rules.pvp_states, self.clock)
+        return PartyFight(self, self.new_id(), fighters, duel, book.patterns, modes, self.rules.choose_time, self.rules.pvp_states, self.clock)
 
-    def _state_of(self, player, raw):
+    def party_side(self, f, team) -> Any:
+        """A player as they're in a fight between two sides, with the HP they have, or None."""
+        allowed, _more = self._how()
+        side = player_side(f.seat, team, f.me, self.server.world.battles().patterns, allowed, f.own)
+        if side is not None:
+            side.hp = max(1, min(side.max_hp, f.state.stats["hp"]))
+        return side
+
+    def state_of(self, player, raw):
         """A character's state as their game sent it, or None. (20.5b) With the companions they made themselves, which
         aren't in the world: this server knows them from their game (companionrelay.py)."""
         rules = self.server.world.stat_rules()
@@ -984,10 +1165,10 @@ class SeriousFights:
             return None
         return state
 
-    def _fighter(self, seat, player, table, me, own):
+    def fighter_of(self, seat, player, table, me, own):
         _me, raw, spot = table.held[player]
         rules = self.rules
-        state: Any = self._state_of(player, raw)
+        state: Any = self.state_of(player, raw)
         if state is None:
             return None
         me = dict(me, name=player.name, hp=state.stats["hp"], max_hp=state.stats["max_hp"], at=state.stat("at"),
@@ -1058,16 +1239,17 @@ class SeriousFights:
         self._keep_records()
         for f in fight.fighters.values():
             changes, gone = results[f.seat]
-            self._write(f, f.state, home=gone)
+            self.write(f, f.state, home=gone)
             if f.player is not None:
                 f.player.serious = None
                 if gone:
                     self.server.parties.sent_home(f.player)   # (20.5b: nobody goes along with them)
                 other = fight.other(f.seat)
-                self._say(f.player, "over", fight=fight.id, how=how, winner=winner, spared=spared, changes=changes,
+                self.say(f.player, "over", fight=fight.id, how=how, winner=winner, spared=spared, changes=changes,
                           home=(f.home or {}) if gone else None, stake=f.stake, theirs=other.stake)
                 self.server.send_status(f.player)
-        self._keep_stakes()
+                self.attacks.after(f.player, how != "draw" and f.seat != winner)   # (20.5c)
+        self.keep_stakes()
         self._tell_room(fight, how, winner, spared)
         self.server.send_roster()   # (the records in it)
 
@@ -1075,10 +1257,11 @@ class SeriousFights:
         """(20.5b) The same for two sides. winner: a team, or None; fates: {a loser's seat: whether they're spared}."""
         self.fights.pop(fight.id, None)
         self._find(fight)
-        duel, fighters, results = fight.duel, fight.fighters, {}
+        duel, results = fight.duel, {}
+        fighters = {f.seat: f for f in fight.everyone() if f.seat in fight.fighters}   # (20.5c: who ran has theirs already)
         side = {seat: duel.sides[seat] for seat in fighters}
         finished = [f for f in fighters.values() if fates.get(f.seat) is False]
-        winners = [f for f in fighters.values() if f.team == winner and not side[f.seat].out] if how != "draw" else []
+        winners = [f for f in fighters.values() if f.team == winner and not side[f.seat].out] if how not in ("draw", "ran") else []
         won: Any = {f.seat: {"item": None, "money": 0} for f in fighters.values()}
         if winners:
             pot = sum(f.stake["money"] for f in finished)
@@ -1089,7 +1272,7 @@ class SeriousFights:
         spared_names = [f.name for f in fighters.values() if fates.get(f.seat) is True]
         for f in fighters.values():
             one, out = side[f.seat], side[f.seat].out
-            gone, lost = f in finished, how != "draw" and f.team != winner
+            gone, lost = f in finished, how not in ("draw", "ran") and f.team != winner
             stakes = ([] if gone else [f.stake]) + [won[f.seat]]
             crew = {cid: _left_with(duel.sides[seat]) for seat, cid in f.crew}
             changes: Any = {"hp": None if gone else _left_with(one), "used": dict(duel.used[f.seat]),
@@ -1101,29 +1284,60 @@ class SeriousFights:
                     changes["exp"] = exp
             settle(f.state, changes)
             results[f.seat] = changes, gone
-            self._note_party_record(f, how, lost, out, len(spared_names), len(finished))
+            if how != "ran" or out:   # (20.5c: when they all got away, nobody has won)
+                self._note_party_record(f, how, lost, out, len(spared_names), len(finished))
         self._keep_records()
         for f in fighters.values():
             changes, gone = results[f.seat]
-            self._write(f, f.state, home=gone)
+            self.write(f, f.state, home=gone)
             if f.player is None:
                 continue
             f.player.serious = None
+            self.attacks.after(f.player, how not in ("draw", "ran") and f.team != winner or bool(side[f.seat].out))   # (20.5c)
             if gone:
                 self.server.parties.sent_home(f.player)
-            self._say(f.player, "over", party=True, fight=fight.id, how=how, won=f in winners, out=side[f.seat].out,
+            self.say(f.player, "over", party=True, fight=fight.id, how=how, won=f in winners, out=side[f.seat].out,
                       mine=how != "draw" and f.team == winner, you=None if f.seat not in fates else "spared" if fates[f.seat] else "finished",
                       spared=spared_names, finished=[x.name for x in finished], changes=changes, home=(f.home or {}) if gone else None,
                       got=won[f.seat], stake=f.stake)
             self.server.send_status(f.player)
-        self._keep_stakes()
+        self.keep_stakes()
         self._tell_party_room(fight, how, winner, spared_names, [f.name for f in finished])
         self.server.send_roster()
+
+    def ran(self, fight, f):
+        """(20.5c) Somebody got away from an attack: with the HP they have left, and all that's theirs. The others go on."""
+        changes = {"hp": _left_with(fight.duel.sides[f.seat]), "used": dict(fight.duel.used[f.seat]),
+                   "crew": {cid: _left_with(fight.duel.sides[seat]) for seat, cid in f.crew}}
+        self._let_out(fight, f, changes, how="ran")
+        record = self.records.setdefault("/".join(f.key), dict(BLANK))
+        record["name"], record["ran"] = f.name, record.get("ran", 0) + 1
+        self._keep_records()
+        self.server.send_roster()
+
+    def _let_out(self, fight, f, changes, **more):
+        """One player is out of a fight that isn't over, with their stake."""
+        changes = dict(changes, give=[[f.stake["item"], 1]] if f.stake["item"] else [], money=f.stake["money"])
+        settle(f.state, changes)
+        self.write(f, f.state)
+        player, f.player, f.released, f.away = f.player, None, True, self.clock()
+        if player is not None:
+            player.serious = None
+            self.say(player, "over", party=True, fight=fight.id, changes=changes, home=None, stake=f.stake, **more)
+            self.server.send_status(player)
+            self.attacks.after(player, "how" in more)
+        self.keep_stakes()
+
+    def not_needed(self, fight, f, text):
+        """(20.5c) Somebody was on their way into a fight, and it's over (or they've gone): they get back what they brought."""
+        if f.player is not None:
+            self.unwatch(f.player)
+        self._let_out(fight, f, {}, watch=True, text=text)
 
     def _find(self, fight):
         """On again, but not in the world yet: they have what was kept without the stake."""
         for f in fight.fighters.values():
-            if f.player is None:
+            if f.player is None and not f.released:
                 f.player = next((p for p in self.server.players.values() if p.status == "joined" and p.character is not None
                                  and (p.player_id, p.character["id"]) == f.key), None)
 
@@ -1131,12 +1345,17 @@ class SeriousFights:
         ours, theirs = (_names([f.name for f in fight.fighters.values() if f.team == t]) for t in (1, 2))
         if how == "draw":
             text = f"The serious fight between {ours} and {theirs} ends in a draw."
+        elif how == "ran":   # (20.5c)
+            text = f"{theirs if winner == 1 else ours} got away from {ours if winner == 1 else theirs}."
         else:
             text = f"{ours if winner == 1 else theirs} won the serious fight against {theirs if winner == 1 else ours}." + (
                 f" Spared: {_names(spared)}." if spared else "") + (f" Finished: {_names(finished)}." if finished else "")
+            ran = [f.name for f in fight.fighters.values() if f.released]   # (20.5c)
+            text += f" {_names(ran)} got away." if ran else ""
         somebody: Any = next((f.player for f in fight.fighters.values() if f.player is not None), None)
         if somebody is not None:
-            self._announce(somebody, text)
+            self.announce(somebody, text)
+        self._end_watch(fight, text)
         a, b = fight.fighters[1], next(f for f in fight.fighters.values() if f.team == 2)
         self.server.mod.note_fight(a, b, f"{text} At stake: " + ", ".join(
             f"{self._what(together([f.stake for f in fight.fighters.values() if f.team == t]))} ({names})"
@@ -1181,7 +1400,8 @@ class SeriousFights:
                 f"{won.name} won the fight, and finished {lost.name}.")
         somebody: Any = next((f.player for f in fight.fighters.values() if f.player is not None), None)
         if somebody is not None:
-            self._announce(somebody, text)
+            self.announce(somebody, text)
+        self._end_watch(fight, text)   # (20.5c)
         self.server.mod.note_fight(a, b, f"{text} At stake: {self._what(a.stake)} ({a.name}), {self._what(b.stake)} ({b.name}).")
 
     def _what(self, stake):
@@ -1190,13 +1410,13 @@ class SeriousFights:
             parts.append(f"{stake['money']} {self.server.world.stat_rules().money_name}")
         return " and ".join(parts) or "nothing"
 
-    def _announce(self, player, text):
+    def announce(self, player, text):
         chat = self.server.chat
         chat.send_to(chat.line("system", text=text), chat.in_room(player))
 
     # --- What's kept ---
 
-    def _write(self, f, state, here=False, home=False):
+    def write(self, f, state, here=False, home=False):
         """A fighter's progress on the server: their character as it is now. here: where they stand;
         home: where they last saved before the fight (their game knows better, if they never had)."""
         path = self.server.progress_path(f.player_id, f.character["id"])
@@ -1214,9 +1434,9 @@ class SeriousFights:
         except (OSError, ValueError) as err:
             self.server.log(f"[server] couldn't keep how {f.name}'s fight went: {err}")
 
-    def _keep_stakes(self):
+    def keep_stakes(self):
         out = [{"sides": [{"player": f.player_id, "character": f.character["id"], "name": f.name, "stake": f.stake}
-                          for f in fight.fighters.values()]} for fight in self.fights.values()]
+                          for f in fight.everyone()]} for fight in self.fights.values()]
         try:
             write_json_atomic(self.stakes_path, out)
         except OSError as err:
@@ -1229,7 +1449,7 @@ class SeriousFights:
             for side in fight.get("sides") or [] if isinstance(fight, dict) else []:
                 self._return_stake(side)
         if left:
-            self._keep_stakes()
+            self.keep_stakes()
 
     def _return_stake(self, side):
         player_id, character, stake = side.get("player"), side.get("character"), side.get("stake")
@@ -1252,12 +1472,12 @@ class SeriousFights:
         fights, self.fights = self.fights, {}
         for fight in fights.values():
             fight.phase = "over"
-            for f in fight.fighters.values():
+            for f in fight.everyone():
                 self._return_stake({"player": f.player_id, "character": f.character["id"], "name": f.name, "stake": f.stake})
         for table in list(self.tables.values()):
-            self._close(table, None, "The server is closing.")
+            self.close(table, None, "The server is closing.")
         if fights:
-            self._keep_stakes()
+            self.keep_stakes()
 
     # --- The record ---
 
@@ -1286,9 +1506,10 @@ class SeriousFights:
         return self.records.get(f"{player.player_id}/{player.character['id']}")
 
     def shown(self, player):
-        """...for the list of who's on: {"record": [won, lost, drawn, spared, finished, gave up]}."""
+        """...for the list of who's on: {"record": [won, lost, drawn, spared, finished, gave up]}, and (20.5c) "ran", how
+        often they ran away (on its own: older games know the six)."""
         record = self.record_of(player)
-        return {"record": [record[key] for key in BLANK]} if record else {}
+        return {"record": [record[key] for key in BLANK], **({"ran": record["ran"]} if record.get("ran") else {})} if record else {}
 
     def _record_command(self, player, rest, _face):
         target = player
@@ -1304,9 +1525,10 @@ class SeriousFights:
 
     def entered(self, player):
         """In the world: is a fight waiting for them?"""
+        self.attacks.entered(player)   # (20.5c)
         if player.serious is None and player.character is not None:
             for fight in self.fights.values():
-                if any(f.player is None and f.key == (player.player_id, player.character["id"]) for f in fight.fighters.values()):
+                if any(f.player is None and f.key == (player.player_id, player.character["id"]) for f in fight.everyone()):
                     player.serious = fight
                     fight.back(player)
                     self.server.parties.back_again(player)   # (20.5b)
@@ -1315,8 +1537,13 @@ class SeriousFights:
     def leaving(self, player, game=False):
         where = "game" if game else "room"
         self._drop_requests(player, where)
-        if isinstance(player.serious, Table):
-            self._close(player.serious, player, f"{player.name} left the {where}, so there's no fight.",
+        self.unwatch(player, tell=not game)   # (20.5c)
+        if game:
+            self.attacks.gone(player)
+        if isinstance(player.serious, Table) and player.serious.attack and player not in player.serious.leads:
+            self.attacks.out(player.serious, player)   # (20.5c: a friend of theirs: the others can do without)
+        elif isinstance(player.serious, Table):
+            self.close(player.serious, player, f"{player.name} left the {where}, so there's no fight.",
                         "" if game else "The fight was called off: that's another room.")
         elif game and isinstance(player.serious, Fight):
             self.server.parties.keep_place(player)   # (20.5b)
@@ -1330,10 +1557,10 @@ class SeriousFights:
             if player in ask.everyone and len(ask.sides[0 if player in ask.sides[0] else 1]) > 1:
                 del self.requests[key]
                 for p in ask.everyone:
-                    self._say(p, "dropped", request=key)
-                    self._say(p, "gone", why=f"{player.name} left the party, so there's no fight.")
-        if isinstance(table, Table) and len(table.teams[table.team(player)]) > 1:
-            self._close(table, None, f"{player.name} left the party, so there's no fight.")
+                    self.say(p, "dropped", request=key)
+                    self.say(p, "gone", why=f"{player.name} left the party, so there's no fight.")
+        if isinstance(table, Table) and not table.attack and len(table.teams[table.team(player)]) > 1:
+            self.close(table, None, f"{player.name} left the party, so there's no fight.")
 
     def tick(self):
         now = self.clock()
@@ -1341,18 +1568,21 @@ class SeriousFights:
             if now - ask.at > REQUEST_TIME:
                 del self.requests[key]
                 for p in ask.waiting:
-                    self._say(p, "dropped", request=key)
+                    self.say(p, "dropped", request=key)
                 for p in ask.everyone:
                     if p not in ask.waiting:
-                        self._say(p, "gone", why=f"{_names([w.name for w in ask.waiting])} didn't answer.")
+                        self.say(p, "gone", why=f"{_names([w.name for w in ask.waiting])} didn't answer.")
         for table in list(self.tables.values()):
             if table.preparing is not None:
                 if table.preparing.done:
                     self._start(table, table.preparing.result)
+            elif table.attack:   # (20.5c)
+                self.attacks.check(table)
             elif table.holding and now - table.started > SWAP_WAIT:
                 self._release(table, "That took too long. Try again.")
         for fight in list(self.fights.values()):
             fight.tick()
+        self.attacks.tick()
 
 
 def words(record):
@@ -1365,7 +1595,8 @@ def words(record):
         text += f", {get('drawn')} drawn"
     more = [f"{get(key)} {name}" for key, name in (("spared", "spared"), ("finished", "finished"), ("gave_up", "given up"))
             if get(key)]
-    return text + (f" ({', '.join(more)})." if more else ".")
+    ran = f", ran away {get('ran')} time{'s' if get('ran') > 1 else ''}" if get("ran") else ""   # (20.5c)
+    return text + (f" ({', '.join(more)})" if more else "") + ran + "."
 
 
 def shown_record(entry):
@@ -1373,11 +1604,14 @@ def shown_record(entry):
     raw = entry.get("record") if isinstance(entry, dict) else None
     if not isinstance(raw, list) or len(raw) != len(BLANK) or not all(type(n) is int for n in raw):
         return ""
-    return words(dict(zip(BLANK, raw)))
+    ran = entry.get("ran")   # (20.5c)
+    return words(dict(zip(BLANK, raw), ran=ran if type(ran) is int and ran > 0 else 0))
 
 
 def _record(raw):
     out: Any = {key: raw[key] if type(raw.get(key)) is int and raw[key] >= 0 else 0 for key in BLANK}
+    if type(raw.get("ran")) is int and raw["ran"] > 0:   # (20.5c)
+        out["ran"] = raw["ran"]
     out["name"] = str(raw.get("name") or "?")[:40]
     return out
 

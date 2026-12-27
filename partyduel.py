@@ -11,11 +11,15 @@ one on one has (duelrules.py), with somebody to pick for everything, and more:
 Plans, as games send them (a target is a seat; one that can't be is somebody else who fits):
     ["fight", attack, target]   ["check", target]   ["spell", id, target, "attack" or "defence"]
     ["item", id, target]        ["spare"]           ["giveup"]        ["defend"]
+    ["run"]                     (20.5c) only for the side that was attacked (rules.runners): it can fail
 
 - A side shares its TP, as a party does in every battle.
 - At 0 HP you're down, and get back up slowly: a little HP every turn, as in ordinary battles. A side has lost once
   everyone in it is down at the same time, or when none of its players is in it any more.
 - Giving up (or not coming back) takes one player out, with their companions. The others go on.
+- (20.5c) Running takes them out too, but nobody has beaten them: RUN_FIRST of the time in the first turn, and RUN_MORE
+  more often every turn after it.
+- (20.5c) join(side): somebody comes to help, between two turns.
 - It's a draw when every player who's standing, on both sides, offers one in the same turn.
 - The side that acts first takes turns. Whoever falls before their turn doesn't act.
 No pygame here: the server runs it (partyfight.py).
@@ -30,7 +34,7 @@ from duelrules import Duel, Side, side_from
 
 DRAWN = 0.5             # Draw: the attack that's drawn does this much
 RISE = 8                # somebody who's down gets a part of their HP back every turn: this many turns for all of it
-OUT_WORDS = {"gave_up": "gave up", "left": "left"}
+RUN_FIRST, RUN_MORE = 0.3, 0.2      # (20.5c) how often running works in the first turn, and how much more every turn after it
 
 
 class PartySide(Side):
@@ -43,7 +47,7 @@ class PartySide(Side):
         self.hp = max(1, min(hp, self.max_hp))
         self.seat, self.team, self.owner = seat, team, owner or seat
         self.companion, self.rogue = companion, rogue
-        self.out: Any = None         # "gave_up" or "left": not in it any more
+        self.out: Any = None         # "gave_up", "left" or (20.5c) "ran": not in it any more
         self.drawing = None          # Draw: the seat of the one whose attack they take this turn
         self.target = None           # Charge: who they hit back
 
@@ -88,6 +92,18 @@ class PartyDuel(Duel):
         self.rose = []        # [seat]: who got back up as this turn began
         self.did = {}         # seat -> what they did this turn ("fight", "act", "magic", "item", "defend", "spare")
         self.drawn = {}       # attacker's seat -> the seat that drew their attack this turn
+        self.runners = None   # (20.5c) the side that was attacked without asking: only they can run
+
+    def join(self, side, bag=None):
+        """(20.5c) Another player on a side, from the next turn on."""
+        last = max(i for i, pid in enumerate(self.order) if self.sides[pid].team == side.team)
+        self.order.insert(last + 1, side.pid)
+        self.sides[side.pid] = side
+        side.pot = self.pots[side.team]
+        self.bags[side.pid], self.used[side.pid] = dict(bag or {}), {}
+
+    def run_chance(self):
+        return round(min(1.0, RUN_FIRST + RUN_MORE * self.turn), 2)
 
     # --- Who's who ---
 
@@ -160,6 +176,13 @@ class PartyDuel(Duel):
             elif kind == "giveup" and side.companion is None:
                 self.take_out(side.pid, "gave_up")
                 lines.append(f"* {side.name} gives up.")
+            elif kind == "run" and side.companion is None and side.team == self.runners:   # (20.5c)
+                self.did[side.pid] = "run"
+                if self.rng.random() < self.run_chance():
+                    self.take_out(side.pid, "ran")
+                    lines.append(f"* {side.name} ran away!")
+                else:
+                    lines.append(f"* {side.name} tried to run, but couldn't get away.")
             else:
                 self.did[side.pid] = "defend"
                 side.defending = True
@@ -368,7 +391,8 @@ class PartyDuel(Duel):
                 side.out = why
 
     def ending(self):
-        """None, ("draw", None) or (how, the side that won): how is "won", or why the last of the others went."""
+        """None, ("draw", None) or (how, the side that won): how is "won", or why the last of the others went ("ran": all
+        of them did, 20.5c, so nobody's beaten)."""
         lost = [t for t in (1, 2) if not self.standing(t) or not self.players(t)]
         if len(lost) == 2:
             return "draw", None
@@ -377,7 +401,7 @@ class PartyDuel(Duel):
         if self.players(lost[0]):
             return "won", 3 - lost[0]
         gone = [s.out for s in self.team(lost[0]) if s.companion is None]
-        return "gave_up" if "gave_up" in gone else "left", 3 - lost[0]
+        return next((why for why in ("gave_up", "left") if why in gone), "ran"), 3 - lost[0]
 
     def new_turn(self):
         self.turn += 1
@@ -399,8 +423,10 @@ class PartyDuel(Duel):
                 "old_spells": self.old_spells, "off": sorted(self.off), "built_rules": self.built_rules.to_dict()}
 
     def snapshot_for(self, seat):
-        """What one player's game is told: the fight, and only their own bag."""
-        return dict(self.snapshot(), bag=dict(self.bags.get(seat) or {}))
+        """What one player's game is told: the fight, and only their own bag. (20.5c) And how often running works, if they can."""
+        side: Any = self.sides.get(seat)
+        run = {"run": self.run_chance()} if side is not None and side.team == self.runners else {}
+        return dict(self.snapshot(), bag=dict(self.bags.get(seat) or {}), **run)
 
 
 def companion_side(seat, team, owner, state, attacks):

@@ -9,16 +9,29 @@ its own (partyfightscreen.py).
 
 `host` is what main.py lends it: overworld(), time(), toast(text, bad=False), hush(), question(text, yes, no, words),
 drop_question(), name(), takes() (the setting), can_be_asked(), free(), can_show(resume), fighter(), keeping(),
-show(begin, stakes, here), after(spot), go_home(spot).
+show(begin, stakes, here), after(spot), go_home(spot); (20.5c) can_fight(), menu_open(), close_menus(), with_crew() (the
+setting), on_view().
+
+(20.5c) Marked rooms (attacks.py) are here too: which rooms they are, being attacked, the sign in the corner, the question
+before a door that leads into one, and watching:
+    play.attack(player_id) / play.join(player_id) / play.watch(player_id)
+    play.can_attack_here                         # the room you're in is marked
+    play.ask_before(room_id, go, stay)           # True: it has asked, and calls one of them
+    play.draw_sign(surface, small_font)
 
 The stake leaves the bag when the server says "hold" (playershop.Keeping holds it, as for a trade), and is
 the server's once the fight begins. What comes back, or is won, is in the "over" message: settle()."""
+import math
 from typing import Any
+
+import pygame
 
 from characters import clean_text
 from duelrules import settle
 
 ASK_TIME = 20.0        # seconds a request waits for an answer (the server's too)
+MENU_TIME = 30.0       # (20.5c) seconds an open menu protects from an attack; they come back at the same pace
+SIGN_RED, SIGN_YELLOW = (255, 90, 90), (255, 255, 0)
 
 
 class SeriousPlay:
@@ -30,10 +43,20 @@ class SeriousPlay:
         self.table = None           # the id of the stakes being agreed on
         self.holding = None         # the key of what Keeping holds for it
         self.queue: Any = []        # what came before the fight could be shown
+        self.rooms: Any = set()     # (20.5c) the marked rooms, and how much of the money is at risk there (%)
+        self.part = 0
+        self.safe_until = 0.0       # nobody can attack you until then
+        self.menu_left = MENU_TIME
+        self.last = self.last_room = None     # the time at the last update, and the room you were in
 
     @property
     def busy(self):
         return self.table is not None or bool(self.queue) or self.screen.active
+
+    @property
+    def watching(self):
+        """(20.5c) Somebody else's fight is on the screen."""
+        return self.screen.active and getattr(self.screen, "watcher", False)
 
     def leaving(self):
         self.stakes.close()
@@ -42,20 +65,132 @@ class SeriousPlay:
                 screen.active = False
         self.asking = self.table = self.holding = self.session = None
         self.queue = []
+        self.rooms, self.part, self.safe_until, self.menu_left = set(), 0, 0.0, MENU_TIME   # (20.5c)
+        self.last = self.last_room = None
 
     def ask(self, player_id):
         if self.session is not None:
             self.session.send_fight("ask", to=player_id)
 
+    # --- (20.5c) Marked rooms ---
+
+    def attack(self, player_id):
+        self.session.send_fight("attack", to=player_id)
+
+    def join(self, player_id):
+        self.session.send_fight("join", to=player_id)
+
+    def watch(self, player_id):
+        self.session.send_fight("watch", to=player_id)
+
+    @property
+    def can_attack_here(self):
+        overworld = self.host.overworld()
+        return overworld is not None and overworld.room is not None and overworld.room.id in self.rooms
+
+    def ask_before(self, room_id, go, stay=None):
+        """Somebody who has serious fights turned off is about to go into a marked room: they're asked first."""
+        if self.session is None or room_id not in self.rooms or self.can_attack_here or self.host.takes():
+            return False
+        self.host.question("Players can attack each other in there without asking, also those who have serious fights turned off."
+                           + self._cost() + " Go in anyway?", go, stay or (lambda: None), ("Go in", "Stay"))
+        return True
+
+    def _cost(self):
+        return f" Whoever is finished loses {self.part}% of their money." if self.part else ""
+
+    def _clock(self):
+        """How long an open menu still protects, and a word on the way into a marked room."""
+        now = self.host.time()
+        overworld: Any = self.host.overworld()
+        dt, self.last = 0.0 if self.last is None else max(0.0, now - self.last), now
+        self.menu_left = max(0.0, min(MENU_TIME, self.menu_left + (-dt if self.host.menu_open() else dt)))
+        room = getattr(getattr(overworld, "room", None), "id", None)
+        if room != self.last_room and not getattr(overworld, "busy", False):
+            before, self.last_room = self.last_room, room
+            if room in self.rooms and before not in self.rooms:
+                self.host.toast("Players can attack each other here. An open menu protects for 30 seconds." + self._cost())
+
+    def _on_rooms(self, message):
+        rooms, part = message.get("rooms"), message.get("money")
+        before, self.rooms = self.rooms, {r for r in rooms if isinstance(r, str)} if isinstance(rooms, list) else set()
+        self.part = part if type(part) is int and 0 < part <= 100 else 0
+        if self.last_room in self.rooms and self.last_room not in before:   # (marked while they're in it)
+            self.last_room = None
+
+    def _on_safe(self, message):
+        left = message.get("left")
+        self.safe_until = self.host.time() + (left if isinstance(left, (int, float)) and not isinstance(left, bool) else 0)
+
+    def _on_attacked(self, message):
+        """A fight without being asked: this game sends its character, or says why it can't."""
+        table, side, by = message.get("table"), message.get("side"), _name(message.get("by"))
+        overworld: Any = self.host.overworld()
+        held, why = False, self._cant_fight(side)
+        part = message.get("part")
+        part = part if type(part) is int and 0 <= part <= 100 else 0
+        money, key = 0, ("fight", table)
+        if why is None:
+            if self.watching:
+                self.screen.stop_watching(told=True)
+            if self.asking is not None:
+                self._drop_ask()
+            self.host.close_menus()
+            self.host.hush()
+            overworld.player.walking = False
+            money = max(0, overworld.state.stat("money")) * part // 100
+            held, why = self.host.keeping().hold_bundle(overworld.state, key, {"items": [], "money": money}, {"items": [], "money": 0})
+        if not held:
+            self.session.send_fight("held", table=table, ok=False, why=why)
+            return
+        self.table, self.holding = table, key
+        self.session.send_fight("held", table=table, ok=True, why="", me=self.host.fighter(), state=overworld.state.to_dict(),
+                                spot=overworld.save_spot, money=money, crew=self.host.with_crew())
+        if side == "defend":
+            self.host.toast(f"{by} attacks!", True)
+
+    def _cant_fight(self, side):
+        """Why an attack can't begin in this game now: "busy", "menu" or None."""
+        if self.host.overworld() is None or (self.busy and not self.watching) or not self.host.can_fight(self.watching):
+            return "busy"
+        return "menu" if side == "defend" and self.host.menu_open() and self.menu_left > 0 else None
+
+    def _on_unwatch(self, _message):
+        if self.watching:
+            self.screen.stop_watching(told=True)
+
+    def draw_sign(self, surface, small):
+        """In the corner, all the time in a marked room."""
+        if not self.can_attack_here:
+            return
+        left = self.safe_until - self.host.time()
+        lines = [small.render("Players can attack here", True, SIGN_RED)]
+        if left > 0:
+            lines.append(small.render(f"Safe for {math.ceil(left)} s", True, SIGN_YELLOW))
+        widest: int = max(i.get_width() for i in lines)
+        back = pygame.Rect(14, 14, widest + 20, sum(i.get_height() for i in lines) + 12)
+        surface.fill((0, 0, 0), back)
+        pygame.draw.rect(surface, SIGN_RED, back, width=2)
+        y = back.y + 6
+        for image in lines:
+            surface.blit(image, (back.x + 10, y))
+            y += image.get_height()
+
     # --- Every frame ---
+
+    def _can_begin(self, message):
+        if message.get("joined") is True and self.watching:   # (20.5c: they've watched until now)
+            return self.host.on_view()
+        return self.host.can_show(message.get("resume") is True)
 
     def update(self, session):
         self.session = session
         for message in session.take_fights():
             self._handle(message)
+        self._clock()
         while self.queue:
             first = self.queue[0]
-            if first.get("do") == "begin" and not self.host.can_show(first.get("resume") is True):
+            if first.get("do") == "begin" and not self._can_begin(first):
                 break
             self.queue.pop(0)
             self._show(first)
@@ -160,8 +295,10 @@ class SeriousPlay:
         self.session.send_fight("held", table=self.table, ok=ok, why=why,
                                 **({"me": self.host.fighter(), "state": overworld.state.to_dict(), "spot": overworld.save_spot} if ok else {}))
 
-    def _on_release(self, _message):
+    def _on_release(self, message):
         overworld, key = self.host.overworld(), self.holding
+        if key is not None and message.get("table") not in (None, key[1]):   # (20.5c: not the one it's held for)
+            return
         self.holding = None
         if overworld is not None and key is not None:
             self.host.keeping().cancel(overworld.state, key)
@@ -188,13 +325,13 @@ class SeriousPlay:
             stakes = (raw + [None, None])[:2]
             self.host.hush()
             self.screen = self.screens[1] if message.get("party") is True and self.screens[1] is not None else self.screens[0]
-            self.host.show(message, (self._what(stakes[0]), self._what(stakes[1])), lambda: self.session.send_fight("tell", data={"k": "here"}))
+            self.host.show(message, (self.in_words(stakes[0]), self.in_words(stakes[1])), lambda: self.session.send_fight("tell", data={"k": "here"}))
         elif action == "data":
             self.screen.receive(message)
         else:
             self._over(message)
 
-    def _what(self, stake):
+    def in_words(self, stake):
         """A stake in words: "Scarf and 50 G", or "nothing"."""
         stake = stake if isinstance(stake, dict) else {}
         world = self.host.overworld().world
@@ -210,13 +347,20 @@ class SeriousPlay:
         if overworld is None:
             return
         got = settle(overworld.state, message.get("changes"))
+        if message.get("watch") is True:   # (20.5c)
+            text = _words(message.get("text"))
+            if self.watching:
+                self.screen.watch_over(text)
+            elif text:
+                self.host.toast(text)
+            return
         if message.get("party") is True:
             self._party_over(message, got)
             return
         how, spared, showing = message.get("how"), message.get("spared") is True, self.screen.active and not self.screen.ended
         won = how != "draw" and message.get("winner") == self.screen.you if showing else message.get("home") is None
         name = self.screen.fight.foes[0].name if showing else "They"
-        mine, theirs = self._what(message.get("stake")), self._what(message.get("theirs"))
+        mine, theirs = self.in_words(message.get("stake")), self.in_words(message.get("theirs"))
         nothing = mine == theirs == "nothing"
         if how == "draw":
             outcome, lines = "draw", ["* It's a draw."]
@@ -247,8 +391,10 @@ class SeriousPlay:
         """(20.5b) The same after a fight between two sides."""
         won, mine, you = message.get("won") is True, message.get("mine") is True, message.get("you")
         spared, finished = _list(message.get("spared")), _list(message.get("finished"))
-        prize, stake = self._what(message.get("got")), self._what(message.get("stake"))
-        if message.get("how") == "draw":
+        prize, stake = self.in_words(message.get("got")), self.in_words(message.get("stake"))
+        if message.get("how") == "ran":   # (20.5c)
+            outcome, lines = "draw", ["* They got away."] if mine else ["* You got away!"]
+        elif message.get("how") == "draw":
             outcome, lines = "draw", ["* It's a draw."] + (["* Everyone keeps their stake."] if stake != "nothing" else [])
         elif mine:
             outcome = "won" if won else "lost"
@@ -269,7 +415,7 @@ class SeriousPlay:
             self.host.after(home)
             return
         self.host.toast({"draw": "The serious fight was a draw.", "won": "The serious fight is over: your side won."}.get(
-            outcome, "The serious fight is over."))
+            outcome if message.get("how") != "ran" else "", "The serious fight is over."))
         if home is not None:
             self.host.go_home(home)
 

@@ -194,6 +194,7 @@ class Player:
         self.customer = None       # (16d) who's in their shop
         self.trading = None        # (16e) the trade they're in (name tag: "(trading)"), trades.py
         self.serious = None        # (20.5a) the stakes they're agreeing on, or the fight they're in (serious.py)
+        self.lv = None             # (20.5c) as they last saved: who can be attacked goes by it (attacks.py; None: not known yet)
         self.purpose = "join"      # (17a) or "download": a connection only fetching the world
         self.download = None       # (17a) worldshare.Download
         self.version = None        # their game's version, as their hello said (16b.5)
@@ -208,7 +209,7 @@ class Player:
                 "facing": self.facing, "walking": self.walking, "running": self.running,
                 "action": self.action, "form": self.form, **self._flipped(), "battle": self.battle, "editing": self.editing is not None,
                 "shop": self.shop is not None, "shopping": self.shopping is not None,
-                "trading": self.trading is not None, **self.server.games.show(self),
+                "trading": self.trading is not None, **self.server.games.show(self), **self.server.serious.status(self),
                 **self.server.companions.shown(self)}   # (20b)
 
     def motion(self):
@@ -1191,6 +1192,7 @@ class Server:
                 raise ValueError("that room isn't in this world")
             state = GameState.from_dict(progress.state, self.world.stat_rules())
             state.limit(self.limits)   # items that aren't allowed go, stats keep their limits
+            player.lv = state.stats["lv"]   # (20.5c)
             state = state.to_dict()
             data = {"format": 1, "world": self.world.info.id, "saved_at": time.time(),
                     "play_time": round(progress.play_time, 1), "room": progress.room,
@@ -1220,7 +1222,7 @@ class Server:
         (16d) (shop), (shopping), (16e) (trading)."""
         message = {"t": "status", "id": player.id, "battle": player.battle, "editing": player.editing is not None,
                    "shop": player.shop is not None, "shopping": player.shopping is not None,
-                   "trading": player.trading is not None, **self.games.show(player)}
+                   "trading": player.trading is not None, **self.games.show(player), **self.serious.status(player)}
         for other in self._in_room(player.room) if player.room else []:
             if other is not player:
                 other.conn.send(message)

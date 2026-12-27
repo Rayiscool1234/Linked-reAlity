@@ -9,7 +9,12 @@ on the left, theirs on the right, and everyone's HP is in one row below, the sam
 You pick for yourself and for your companions, one after the other. An attack is dodged by everyone it's for at the same
 time: you see your own box, with what's coming for your companions in it too. With nothing to dodge, or once you're
 done, you watch somebody else's. The server only believes keys (seriousscreen.py says how).
+
+(20.5c) Whoever was attacked in a marked room can run (SPARE > Run away). Somebody who comes to help is put on everyone's
+screen as a turn begins. And others can watch: they see one side as if it were theirs, pick nothing, and X ends it
+(watcher; begin's "watch"). Who's about to come and help watches until then (coming).
 """
+import math
 from types import SimpleNamespace
 from typing import Any
 
@@ -34,6 +39,7 @@ from ui import GREY, WHITE, YELLOW, fit_line, fit_text, short_name, wrap_text
 
 BOX_W, GAP, MIDDLE = 176, 6, 28      # everyone's HP boxes, and the space between the sides
 NEWS_TIME = 5.0
+FOE_STEP = 6.0       # (20.5c) how quickly the other side moves up for somebody who joins it
 
 
 class PartyFoe(Foe):
@@ -107,46 +113,44 @@ class PartyFightScreen(BattleScreen):
     picked: int
     verdict_until: Any
     fell: bool
+    watcher = False          # (20.5c)
+    coming = False
+    run: Any = None          # how often running works now (0 to 1), if you can
+    look_for: Any = None
+    fit: Any = None          # fit(patterns) -> {"@id": Pattern}, for somebody who comes later
+    stake_words: Any = None  # stake_words(what a side has at stake) -> words, for when that changes
+    foe_at: dict             # id(foe) -> where they are, on their way to another place
 
     def __init__(self, font, small, panel, audio=None, screen_size=(1280, 720)):
         super().__init__(font, small, panel, audio, screen_size)
         self.at: Any = {}         # seat -> their Member or PartyFoe
         self.ended = True
         self.watching = False
+        self.foe_at = {}
 
     # --- Starting ---
 
     def start_fight(self, begin, stakes, world, on_end=None, net=None, choose_time=30, patterns=None, look_for=None, alert=None,
-                    lock=None, spells=None, own=None, blocked=None):
+                    lock=None, spells=None, own=None, blocked=None, fit=None, stake_words=None):
         """look_for(entry of "who") -> (Sheet or None, form). own: {seat: {"@id": Pattern}}. blocked: as in duel.py."""
+        self.watcher, self.coming = begin.get("watch") is True, begin.get("coming") is True   # (20.5c)
+        self.run, self.fit, self.foe_at, self.stake_words = None, fit, {}, stake_words
         self.seat, self.team, self.stakes = begin.get("seat"), begin.get("team"), stakes
         self.net = net or (lambda action, **fields: None)
         self.own, self.blocked, self.patterns = own or {}, list(blocked or []), patterns
         self.choose_time, self.mode_of = choose_time, begin.get("mode")
-        look_for = look_for or (lambda _who: (None, None))
+        self.look_for = look_for or (lambda _who: (None, None))
         party, foes, self.at = [], [], {}
-        for entry in listed(begin.get("who")):
-            if not isinstance(entry, dict) or type(entry.get("seat")) is not int:
-                continue
-            sheet, form = look_for(entry)
-            name, mine = str(entry.get("name") or "?")[:20], entry.get("owner") == self.seat
-            if entry.get("team") == self.team:
-                one: Any = Member(name, 1, 1, 0, 0, sheet=sheet, player=entry.get("companion") is None, pid=entry.get("id"),
-                                  remote=entry.get("companion") is None and not mine)
-                if entry.get("companion") is not None:
-                    one.companion, one.pid = [entry.get("id"), entry["companion"]], None
-                    one.chooser = None if mine else entry.get("id") or -1
-                party.append(one)
-            else:
-                one = PartyFoe(EnemyDef(f"seat{entry['seat']}", name, scale=3, tires=False), len(foes))
-                one.sheet, one.companion = sheet or placeholder_sheet(), entry.get("companion")
-                foes.append(one)
-            one.seat, one.owner, one.form, one.out = entry["seat"], entry.get("owner"), form, None
-            self.at[entry["seat"]] = one
+        self._take_in(listed(begin.get("who")), party, foes)
+        them = names_of([f.name for f in foes if f.companion is None])
         intro = f"* A serious fight against {names_of([f.name for f in foes])}!"
+        if self.watcher:
+            intro = f"* {names_of([m.name for m in party if m.player])} against {them}!"
+        elif begin.get("raid") is True:
+            intro = f"* {them} attack{'s' if sum(f.companion is None for f in foes) == 1 else ''}!" if self.team == 2 else f"* An attack on {them}!"
         fight = Sides(BattleDef("party", [f.enemy.id for f in foes], intro=intro), [f.enemy for f in foes], party, flee=False)
         fight.foes = foes
-        self.bag, self.runs, self.keys_wait, self.count = None, [], 0.0, 0
+        self.bag, self.runs, self.keys_wait, self.count = SimpleNamespace(items={}) if self.watcher else None, [], 0.0, 0
         self.boxes, self.done, self.watched = {}, set(), None
         self.began = 0.0
         self.hearts = {}
@@ -169,6 +173,44 @@ class PartyFightScreen(BattleScreen):
         self.last_hp = {id(m): m.hp for m in party}
         self.bars = {}
 
+    def _take_in(self, who, party, foes):
+        """The server's entries as people on the screen, added to a side each."""
+        for entry in who:
+            if not isinstance(entry, dict) or type(entry.get("seat")) is not int:
+                continue
+            sheet, form = self.look_for(entry)
+            name, mine = str(entry.get("name") or "?")[:20], entry.get("owner") == self.seat
+            if entry.get("team") == self.team:
+                one: Any = Member(name, 1, 1, 0, 0, sheet=sheet, player=entry.get("companion") is None, pid=entry.get("id"),
+                                  remote=entry.get("companion") is None and not mine)
+                if entry.get("companion") is not None:
+                    one.companion, one.pid = [entry.get("id"), entry["companion"]], None
+                    one.chooser = None if mine else entry.get("id") or -1
+                party.append(one)
+            else:
+                one = PartyFoe(EnemyDef(f"seat{entry['seat']}", name, scale=3, tires=False), len(foes))
+                one.sheet, one.companion = sheet or placeholder_sheet(), entry.get("companion")
+                foes.append(one)
+            one.seat, one.owner, one.form, one.out = entry["seat"], entry.get("owner"), form, None
+            self.at[entry["seat"]] = one
+
+    def _joined(self, data):
+        """(20.5c) Somebody came to help, as this turn begins."""
+        new = [e for e in listed(data.get("who")) if isinstance(e, dict) and e.get("seat") not in self.at]
+        raw = data.get("own") if isinstance(data.get("own"), dict) else {}
+        for seat, patterns in raw.items():
+            if str(seat).isdigit() and self.fit is not None:
+                self.own[int(seat)] = self.fit(patterns)
+        party, foes = self.fight.party, self.fight.foes
+        self._take_in(new, party, foes)
+        self._apply(data.get("state") if isinstance(data.get("state"), dict) else {})
+        for entry in new:
+            one: Any = self.at.get(entry.get("seat"))
+            if isinstance(one, Member):
+                self.last_hp[id(one)] = one.hp
+                self.arrivals[id(one)] = self.time
+        self._news(f"{names_of([str(e.get('name') or '?')[:20] for e in new])} joins the fight!")
+
     def _apply(self, state):
         fight = self.fight
         fight.old_spells = state.get("old_spells") is True
@@ -187,7 +229,7 @@ class PartyFightScreen(BattleScreen):
             take_kind(one, data)
             one.buffs = clean_buffs(data.get("buffs"))
             one.charging = 0 if data.get("charging") is True else None
-            one.out = data.get("out") if data.get("out") in ("gave_up", "left") else None
+            one.out = data.get("out") if data.get("out") in ("gave_up", "left", "ran") else None
             one.rogue = data.get("rogue") is True
             one.attacks = [a for a in listed(data.get("attacks")) if isinstance(a, str)]
             if isinstance(one, Member):
@@ -197,12 +239,13 @@ class PartyFightScreen(BattleScreen):
             else:
                 one.enemy.attack, one.enemy.defense = one.at, one.df
                 one.spared = one.spared or bool(one.out)      # (they fade away)
+        self.run = state["run"] if _is_number(state.get("run")) and not self.watcher else None   # (20.5c)
         if isinstance(state.get("bag"), dict):
             self.bag = SimpleNamespace(items={k: n for k, n in state["bag"].items() if type(n) is int and n > 0})
         fight.state, fight.items = self.bag, self.world.items() if self.world is not None else None
 
     def _tell(self, kind, **fields):
-        if not self.ended:
+        if not self.ended and not self.watcher:
             self.net("tell", data=dict({"k": kind}, **fields))
 
     def _me(self):
@@ -287,7 +330,8 @@ class PartyFightScreen(BattleScreen):
                 out.append((pattern.name if pattern is not None else attack, "yours" if attack.startswith(OWN) else "", True))
             return out + ([(name, "can't use here", False) for name, _reason in self.blocked] if member is self._me() else [])
         if self.mode == "mercy":
-            return [("Offer a draw", "", True), ("Give up", "", True)]
+            return [("Offer a draw", "", True), ("Give up", "", True)] + (
+                [("Run away", f"{round(self.run * 100)}%", True)] if self.run is not None else [])   # (20.5c)
         return super()._options()
 
     def _confirm(self):
@@ -306,7 +350,7 @@ class PartyFightScreen(BattleScreen):
             return None
         if self.mode == "mercy":
             self._sound("click")
-            self._plan(["spare"] if self.cursor == 0 else ["giveup"])
+            self._plan([("spare", "giveup", "run")[self.cursor]])
             return None
         if self.mode == "commands" and self.commands[self.cursor] == ("SPARE", True):
             self.chosen[self.member] = self.cursor
@@ -555,7 +599,7 @@ class PartyFightScreen(BattleScreen):
         self.away_until = None
         self._show_hits(data)
         lines, how, winner = _lines(data), data.get("how"), data.get("winner")
-        if how == "draw":
+        if how in ("draw", "ran"):
             self._messages(lines, lambda: setattr(self, "phase", "wait"))
             return
         self.losers = [s for s in listed(data.get("losers")) if s in self.at]
@@ -567,7 +611,9 @@ class PartyFightScreen(BattleScreen):
             if not one.down:
                 self.set_pose(one, "victory")
         them = names_of([self.at[s].name for s in self.losers])
-        if how == "won":
+        if self.watcher:   # (20.5c)
+            lines = lines + ([f"* {them} can't fight any more."] if how == "won" else [f"* {them} didn't come back in time."] if how == "left" else [])
+        elif how == "won":
             lines = lines + [f"* {them} can't fight any more." if won else "* Your side can't fight any more."]
         elif how == "left":
             lines = lines + [f"* {them} didn't come back in time." if won else "* That took too long to come back."]
@@ -600,6 +646,25 @@ class PartyFightScreen(BattleScreen):
                 foe.spared, foe.defeated = False, True      # (up in dust, companions too)
         self._messages(list(lines), self._break if self.fell else lambda: self._finish(None))
 
+    def watch_over(self, text):
+        """(20.5c) The fight you watched is over."""
+        if self.wave is not None or self.phase != "messages":
+            self._stand_by()
+        self.ended, self.away_until, self.verdict_until, self.coming = True, None, None, False
+        self.result = self.outcome = "draw"
+        self._messages([f"* {text}"] if text else [], lambda: self._finish(None))
+
+    def stop_watching(self, told=False):
+        """Back to the room, at once. told: the server knows."""
+        if not self.active or not self.watcher:
+            return
+        if not told:
+            self.net("unwatch")
+        self.lock(False)
+        self.alert(False)
+        self.ended, self.outcome = True, "watched"
+        self._finish_now(None)
+
     def _break(self):
         x, y = self._member_spot(self._me())
         self.phase, self.shatter_time, self.shards, self.heart_at = "shatter", 0.0, [], (x, y - 40)
@@ -614,7 +679,7 @@ class PartyFightScreen(BattleScreen):
     def leave(self):
         if self.active and not self.ended:
             self.ended = True
-            self.net("leave")
+            self.net("unwatch" if self.watcher else "leave")
 
     @property
     def shared(self):
@@ -622,7 +687,7 @@ class PartyFightScreen(BattleScreen):
 
     @property
     def chat_free(self):
-        return super().chat_free or (self.active and self.phase == "wait" and not self.box.active)
+        return self.watcher or super().chat_free or (self.active and self.phase == "wait" and not self.box.active)
 
     # --- The server ---
 
@@ -637,6 +702,9 @@ class PartyFightScreen(BattleScreen):
             return
         if isinstance(data.get("state"), dict):
             self._apply(data["state"])
+        if len(listed(data.get("stakes"))) == 2 and self.stake_words is not None:   # (20.5c: somebody came, or ran)
+            words = [self.stake_words(stake) for stake in data["stakes"]]
+            self.stakes = tuple(words if self.team == 1 else words[::-1])
         if kind in ("choose", "resolve", "charge", "attack"):
             self.away_until = None
         seat, damage, by = data.get("seat"), data.get("damage"), data.get("by")
@@ -675,6 +743,10 @@ class PartyFightScreen(BattleScreen):
             self._verdict(data)
         elif kind == "votes" and isinstance(data.get("votes"), dict):
             self.votes = data["votes"]
+        elif kind == "joined":   # (20.5c)
+            self._joined(data)
+        elif kind == "coming":
+            self._news(f"{data.get('name')} is coming to help!")
 
     def _news(self, text):
         self.news = (str(text)[:120], self.time)
@@ -683,6 +755,10 @@ class PartyFightScreen(BattleScreen):
 
     def handle_event(self, evt):
         if self.active and evt.type == pygame.KEYDOWN and not self.ended:
+            if self.watcher and evt.key in BACK:   # (20.5c: who's coming to help is in it already)
+                if not self.coming:
+                    self.stop_watching()
+                return True
             if self.phase == "verdict":
                 if evt.key in LEFT + RIGHT:
                     self.picked = 1 - self.picked
@@ -710,6 +786,9 @@ class PartyFightScreen(BattleScreen):
             self.wait_text = f"* {self.away_name} is gone. Waiting for them... {left}"
         elif self.active and self.phase == "wait" and self.choosing:
             slow = names_of([self.at[s].name for s in self.asked if s in self.at and s != self.seat])
+            if self.watcher:   # (20.5c)
+                self.wait_text = f"* Waiting for {slow}..." if slow else "* ..."
+                return
             down = "" if self.plans else "You're down. " if self._me().hp <= 0 and not self._me().out else ""
             self.wait_text = f"* {down}Waiting for {slow}..." if slow else f"* {down}..."
             if self.plans:
@@ -732,6 +811,8 @@ class PartyFightScreen(BattleScreen):
             draw_clock(surface, self.small, self.clock_until - self.time, dy)
         if self.phase in ("verdict", "wait") and self.verdict_until is not None and not self.ended:
             draw_clock(surface, self.small, self.verdict_until - self.time, dy)
+        if self.watcher and not self.ended:   # (20.5c)
+            self._draw_watching(surface)
         text, when = self.news
         if text and self.time - when < NEWS_TIME:
             image = self.small.render(fit_line(self.small, text, self._names_here(), UNDER_W), True, YELLOW)
@@ -739,8 +820,23 @@ class PartyFightScreen(BattleScreen):
             surface.fill((0, 0, 0), back)
             surface.blit(image, (back.x + 10, back.y + 5))
 
+    def _draw_watching(self, surface):
+        words = "In it from the next turn" if self.coming else "Watching  (X: stop)"
+        image = self.small.render(words, True, GREY)
+        surface.fill((0, 0, 0), (24, 10, image.get_width() + 12, image.get_height() + 6))
+        surface.blit(image, (30, 13))
+
+    def _foe_spot(self, foe):
+        at: Any = self.foe_at.get(id(foe))
+        return (round(at[0]), round(at[1])) if at is not None else super()._foe_spot(foe)
+
     def _motion(self, dt):
         super()._motion(dt)
+        for foe in self.fight.foes:   # (20.5c: to their places, when somebody comes to help them)
+            x, y = super()._foe_spot(foe)
+            at: Any = self.foe_at.get(id(foe))
+            k = 1.0 if at is None or not ui.ANIMATIONS else 1.0 - math.exp(-FOE_STEP * dt)
+            self.foe_at[id(foe)] = (x, y) if at is None else (at[0] + (x - at[0]) * k, at[1] + (y - at[1]) * k)
         for foe in self.fight.foes:
             self._slide(id(foe), max(0, foe.hp), foe.max_hp, dt)
 
@@ -755,9 +851,9 @@ class PartyFightScreen(BattleScreen):
         if any(words != "nothing" for words in self.stakes):
             for i, words in enumerate(self.stakes):
                 image = self.small.render(fit_text(self.small, f"Stake: {words}", total // 2 - 20), True, GREY)
-                back = pygame.Rect(left if i == 0 else left + total - image.get_width() - 8, BOXES_Y - 26, image.get_width() + 8, 24)
+                back = pygame.Rect(left if i == 0 else left + total - image.get_width() - 8, BOXES_Y - 28, image.get_width() + 8, 26)
                 surface.fill((0, 0, 0), back)
-                surface.blit(image, (back.x + 4, back.y + 1))
+                surface.blit(image, (back.x + 4, back.y))
 
     def _draw_box(self, surface, rect, who, active):
         when: Any = self.box_shakes.get(id(who))

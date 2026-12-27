@@ -204,7 +204,8 @@ class OnlineSession:
         elif kind == "status":
             other = ow.others.get(message.get("id"))
             if other is not None:
-                other.battle = message.get("battle") is True
+                other.fight = message.get("fight") if message.get("fight") in ("on", "help") else None   # (20.5c)
+                other.battle = message.get("battle") is True or other.fight is not None
                 other.editing = message.get("editing") is True
                 other.shop = message.get("shop") is True          # (16d)
                 other.shopping = message.get("shopping") is True

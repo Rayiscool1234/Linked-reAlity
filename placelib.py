@@ -11,8 +11,9 @@ Tiled map is never written to.
              "enter": TALK,            out: the map's own), what happens on entering it, and
              "area": "Field",          (19f.3) the area it's in, for travel doors (areas.py)
              "world": "dark",          (19g.1) "light" or "dark": which outfit it puts people in
-             "battles": {"enemies": false}},   (19f.3) battles that can't start in it: "enemies"
+             "battles": {"enemies": false},   (19f.3) battles that can't start in it: "enemies"
                                        (they aren't there), "friendly", "story"
+             "attack": true},          (20.5c) marked: players can attack each other here (areas.py)
     "tiled": {"12": {"hidden": true},  changes to things made in Tiled, by their object id:
               "14": {"x": 120, "y": 80, "sprite": "pip", "talk": {...}}}
                                        hidden, moved (the Tiled x and y), another look, other words
@@ -103,7 +104,7 @@ from dataclasses import dataclass
 from typing import Any
 
 import worldfiles as wf
-from areas import GAMES, TRAVEL_CLASS, battles_off, clean_area, clean_battles, clean_side, ref, spawn_name, with_battles
+from areas import GAMES, TRAVEL_CLASS, battles_off, clean_area, clean_attack, clean_battles, clean_side, ref, spawn_name, with_battles
 from events import ScriptReader
 from tiled import MapObject, ObjectLayer
 
@@ -218,6 +219,8 @@ def check_layer(raw, where="placed"):
         battles = clean_battles(room.get("battles"))   # (19f.3)
         if battles:
             layer["room"]["battles"] = battles
+        if clean_attack(room.get("attack")) is not None:   # (20.5c)
+            layer["room"]["attack"] = room["attack"]
     tiled = raw.get("tiled", {})
     if isinstance(tiled, dict):
         for key, change in list(tiled.items())[:MAX_THINGS]:
@@ -1081,6 +1084,8 @@ def apply(world, room_id, tmap, layer, source="placed", cleaned=None):
         tmap.properties["world"] = room["world"]
     if room.get("battles"):
         tmap.properties["no_battles"] = with_battles(battles_off(tmap.properties.get("no_battles")), room["battles"])
+    if "attack" in room:   # (20.5c)
+        tmap.properties["attack"] = room["attack"]
 
     objects = []
     first = _NEXT_OBJECT_ID if source == "placed" else _NEXT_OBJECT_ID * 2

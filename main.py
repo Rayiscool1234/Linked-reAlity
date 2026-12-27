@@ -486,8 +486,9 @@ stakes_screen = StakesScreen(font, small_font, panel)   # (20.5a) what's at stak
 
 
 def table_open():
-    """(20.5a) Whether a trade or the stakes of a serious fight are on the table: they stand still for it."""
-    return trade_screen.visible or stakes_screen.visible
+    """(20.5a) Whether a trade or the stakes of a serious fight are on the table: they stand still for it. (20.5c) And
+    while an attack is about to begin."""
+    return trade_screen.visible or stakes_screen.visible or serious_play.table is not None
 
 
 live_menu = Menu(panel, screen_center, size=(620, None), padding=(40, 20), spacing=8)   # 16c.5: /place and F
@@ -795,7 +796,8 @@ def begin_world(world_id, character, online=None):
         overworld.on_shop = start_shop   # (16d)
         overworld.on_travel = start_travel   # (19f.3)
         join_games(overworld)
-        overworld.on_join = lambda other: ask_to_join(other.id, None)   # Z on someone "(in battle)"
+        overworld.on_join = lambda other: offer_fight(other) if other.fight else ask_to_join(other.id, None)   # Z on someone "(in battle)"
+        overworld.on_door = serious_play.ask_before   # (20.5c)
         overworld.on_player = lambda other: offer_player(other)   # Z on someone else (14c; 16d: their shop)
     except WorldError as err:
         print(f"[world] {err}")
@@ -871,7 +873,7 @@ def leave_world_from_pause():
     if game.server is not None and others:
         ask(f"Stop hosting? {len(others)} other player{'s' if len(others) != 1 else ''} "
             "will be disconnected.", on_yes=return_to_title, back_to=pause_menu)
-    elif game.state == "battle" and game.view in (serious_screen, party_fight_screen) and not game.view.ended:   # (20.5a)
+    elif game.state == "battle" and game.view in (serious_screen, party_fight_screen) and not game.view.ended and not serious_play.watching:   # (20.5a)
         ask("Leave in the middle of a serious fight? It waits for a minute. After that, it counts as a loss.",
             on_yes=return_to_title, back_to=pause_menu, yes="Leave", no="Cancel")
     else:
@@ -1325,6 +1327,8 @@ def offer_player(other):
         close_menu()
         what()
     buttons += [(label, lambda do=what: then(do), True) for label, what in companion_play.choices_about(other)]
+    if serious_play.can_attack_here and other.id not in party_ids() and versions_has(session.version_of(other.id), "marked_rooms"):   # (20.5c)
+        buttons.append(("Attack", lambda: then(lambda: serious_play.attack(other.id)), True))
     buttons += [("Challenge", challenge, True),
                 ("Back", close_menu, True)]
     if shop:
@@ -1335,6 +1339,20 @@ def offer_player(other):
     if record:   # (20.5a)
         note = f"{note}  Serious fights: {record}".strip()
     show_live_menu(f"{other.name}'s shop" if shop else other.name, note, buttons)
+    return True
+
+
+def offer_fight(other):
+    """(20.5c) Z on somebody in a serious fight: watch it, or help their side while that's possible."""
+    if game.session is None or game.state != "overworld" or game.overworld.busy:
+        return False
+
+    def then(what):
+        close_menu()
+        what(other.id)
+    buttons = [(f"Help {other.name}", lambda: then(serious_play.join), True)] if other.fight == "help" else []
+    show_live_menu(other.name, "In a serious fight." + (" Others can join their side until the first turn is over." if buttons else ""),
+                   buttons + [("Watch", lambda: then(serious_play.watch), True), ("Back", close_menu, True)])
     return True
 
 
@@ -1544,6 +1562,31 @@ class FightHost:
     def fighter():
         return my_side()
 
+    # (20.5c) Attacks
+
+    with_crew = staticmethod(lambda: settings.get("fight_crew") is not False)
+
+    @staticmethod
+    def can_fight(watching):
+        """Whether an attack can begin now, as far as what's going on here goes (menus aside)."""
+        return (game.state == "battle" if watching else FightHost.can_be_asked()) and game.transition is None \
+            and not game.battle_starting and not game.overworld.busy and companion_play.acting is None
+
+    @staticmethod
+    def menu_open():
+        return any_submenu_open() or shop_setup.visible
+
+    @staticmethod
+    def close_menus():
+        close_menu()
+        if shop_setup.visible:
+            shop_setup.close()
+
+    @staticmethod
+    def on_view():
+        """Whether the fight somebody watches is on the screen, its intro over."""
+        return game.state == "battle" and game.view is party_fight_screen and game.transition is None and not game.battle_starting
+
     @staticmethod
     def can_show(resume):
         """Whether the fight can go on the screen now. When it was waiting for them to come back, whatever
@@ -1627,6 +1670,9 @@ def show_party_fight(begin, stakes, here):
         return getattr(other, "sheet", None), getattr(other, "form", None)
     raw: Any = begin.get("own") if isinstance(begin.get("own"), dict) else {}
     own = {int(seat): fitted_already({"own": patterns}) for seat, patterns in raw.items() if str(seat).isdigit()}
+    joined = begin.get("joined") is True and serious_play.watching   # (20.5c: it's on the screen already)
+    if begin.get("joined") is True:
+        my_fighter()
     close_menu()
     overworld.player.walking = False
     game.battle_done = None
@@ -1635,7 +1681,13 @@ def show_party_fight(begin, stakes, here):
     party_fight_screen.start_fight(
         begin, stakes, world, on_end=finish_battle, net=session.send_fight, choose_time=rules.choose_time,
         patterns=world.battles().patterns, look_for=look_for, alert=chat.alert, lock=chat.lock, spells=rules.spells,
-        own=own, blocked=game.duel_blocked)
+        own=own, blocked=game.duel_blocked, fit=lambda patterns: fitted_already({"own": patterns}),
+        stake_words=serious_play.in_words)
+    if joined:
+        party_fight_screen.show_ui(at_once=True)
+        session.send_status(True)
+        here()
+        return
     on_screen(party_fight_screen, here)
 
 
@@ -1647,7 +1699,8 @@ def on_screen(view, here):
         game.battle_starting = False
         game.view, game.state = view, "battle"
         chat.enter_battle(view)
-        session.send_status(True)
+        if not serious_play.watching:
+            session.send_status(True)
         battle_music(overworld.world, None)
     battle_intro(overworld.world.transition("battle_start", None), overworld, swap, walked_into=False, then=here, view=view)
 
@@ -1718,7 +1771,7 @@ def finish_battle(outcome, choice):
     overworld = game.overworld
     view = game.view if game.view in (serious_screen, party_fight_screen) else battle_screen   # (20.5a)
     fight = view.fight
-    if outcome == "cancelled" or choice is not None or fight is None:
+    if outcome in ("cancelled", "watched") or choice is not None or fight is None:   # (20.5c: "watched")
         overworld.hidden.clear()
         end_battle(outcome, choice)
         return
@@ -1751,6 +1804,8 @@ def end_battle(outcome: Any, choice):
     done, game.battle_done = game.battle_done, None
     if outcome == "cancelled":
         toast.show("The battle was cancelled.")
+        return
+    if outcome == "watched":   # (20.5c)
         return
     if outcome == "lost" and choice == "title":
         return_to_title(save=False)   # (your last save is where you'll be next time)
@@ -2465,10 +2520,11 @@ def show_session_rules():
                    parties=session.server_has("parties"),   # (20a)
                    companions=session.server_has("companions"),   # (20b)
                    own_companions=session.server_has("own_companions"),   # (20c)
-                   serious=session.server_has("serious"),   # (20.5a)
+                   serious=session.server_has("serious"), marked=session.server_has("marked_rooms"),   # (20.5a, 20.5c)
                    live="Sent. Everyone online gets the new rules once the server has them.")
     else:
-        open_rules("view", session.rules, world, f"Rules of {name}", back_to=pause_menu, serious=session.server_has("serious"))
+        open_rules("view", session.rules, world, f"Rules of {name}", back_to=pause_menu, serious=session.server_has("serious"),
+                   marked=session.server_has("marked_rooms"))
 
 
 def show_changed_rules():
@@ -4555,7 +4611,9 @@ settings_tabs = Tabs(small_font, 920, [   # (19.5)
         (watch(Cycle("Serious fights", font, ["everyone", "nobody"], settings["fight_requests"],
                      lambda value: set_setting(settings, "fight_requests", value),
                      {"everyone": "Everyone", "nobody": "Nobody"}), "fight_requests"),   # (20.5a)
-         "Who may ask for a serious fight")], small_font, SETTINGS_WIDTH, spacing=6)),
+         "Who may ask for a serious fight"),
+        (watch(Toggle("Companions help", font, settings["fight_crew"], lambda on: set_setting(settings, "fight_crew", on)),
+               "fight_crew"), "When somebody attacks, in a marked room")], small_font, SETTINGS_WIDTH, spacing=6)),
     ("Online", None, Column([Row([master_mode_pick, master_field], spacing=24), master_note,   # (19e fix 2)
                              Button("Copy my player ID", font, (0, 0), copy_player_id),
                              Label("Server owners need it to make someone staff", small_font, color=GREY, padding=0)], spacing=8)),
@@ -6504,7 +6562,13 @@ def start_travel(done):
             overworld.unstick()
         done()
     close_menu()
-    travel_menu.open(travel_entries(), lambda entry: overworld.warp(entry.room, entry.spawn, arrived), done)
+
+    def go(entry):
+        def through():
+            overworld.warp(entry.room, entry.spawn, arrived)
+        if not serious_play.ask_before(entry.room, through, done):   # (20.5c)
+            through()
+    travel_menu.open(travel_entries(), go, done)
 
 
 # --- Games at signs (19f.3; gamesplay.py, and the server's games.py) ---
@@ -7734,6 +7798,7 @@ while running:
         companion_play.draw(screen)   # (20b: what companions say)
         chat.draw_world(screen, game.overworld)   # speech bubbles and "*" boxes
         games_play.draw(screen)   # (19f.3)
+        serious_play.draw_sign(screen, small_font)   # (20.5c)
         if shop_setup.visible:   # (16d: /shop's screen, over the world, which goes on)
             shop_setup.update(dt)
             shop_setup.draw(screen)

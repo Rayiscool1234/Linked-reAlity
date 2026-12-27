@@ -47,6 +47,7 @@ How a room is built in Tiled (custom properties are set in Tiled's Properties pa
                         World or Dark World form
     Map property        string "no_battles": battles that can't start here ("enemies, friendly,
                         story"; see areas.py)
+    Map property        bool "attack" (20.5c): on: players can attack each other here (areas.py)
     Any object          string "if": a condition (see gamestate.py), e.g. "!gate_open", or
                         "!companion:dot" (20b) for who stands there until Dot comes along.
                         While it's false the object isn't there: not drawn, not solid,
