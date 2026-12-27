@@ -270,6 +270,7 @@ class Overworld:
         self.hidden = set()       # (19b) not drawn while a battle's transition shows them: "player",
         # id(obj) for the room's characters, ("other", id) for other players
         self.others = {}          # other players in this room (online), by their id
+        self.unasked = True       # (20.5b fix 2) online: the server still has to be asked who's in this room
         self.on_battle = None     # on_battle(args, done): starts a script's battle (main.py)
         self.on_shop = None       # (16d) on_shop(args, done): opens a script's shop (main.py)
         self.on_game = self.on_spot = None   # (19f.3) on_game(sign), on_spot(spot): gamesplay.py
@@ -358,6 +359,10 @@ class Overworld:
         return self.room.id, round(p.x, 2), round(p.y, 2), p.facing
 
     def arrive(self, room, x, y, facing):
+        """Put down in a room: another one, or somewhere else in the same one (a door within it, back at the last save).
+        In the same one the server isn't asked who's there again, so everyone stays as they are (20.5b fix 2)."""
+        same = self.room is not None and self.room.id == room.id
+        moved = dict(self.npc_spots) if same and self.on_npc_move is not None else {}   # (online: where others' cutscenes left them)
         self._put_back_moved()   # (19e) characters walked about in the room you're leaving go home
         self.movers = []
         self.cam = None
@@ -375,11 +380,15 @@ class Overworld:
         self._dress(room)
         self.actors = {id(obj): Actor(obj, sheet) for obj, sheet in room.npcs}
         self.talking_to = None
-        self.others = {}          # the server sends who's in the new room
+        self.place_npcs(moved)
+        if same:
+            self.jumped = True    # (online: however far it is, it's not a cheat)
+        else:
+            self.others, self.unasked = {}, True   # the server sends who's in the new room
         if self.party is not None:
             self.party.arrived()   # (20a)
         if self.companions is not None:
-            self.companions.arrived()   # (20b)
+            self.companions.arrived(same)   # (20b)
         # Arriving on top of a warp or trigger mustn't set it off: leave it first
         self.warp_lock = {id(w) for w in self._touching_warps()}
         self.trigger_lock = {id(t) for t in self._touching_triggers()}

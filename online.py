@@ -151,9 +151,9 @@ class OnlineSession:
     def _send_position(self, dt):
         ow, p = self.overworld, self.overworld.player
         room, x, y, facing = ow.snapshot()
-        if room != self.room_sent:
+        if room != self.room_sent or ow.unasked:   # (20.5b fix 2: out of a room and back in at once, too)
             self.client.send({"t": "enter", "room": room, "x": x, "y": y, "facing": facing})
-            self.room_sent = room
+            self.room_sent, ow.unasked = room, False
             self.sent = (x, y, facing, False, False, None, None, False)
             ow.jumped = False
             return

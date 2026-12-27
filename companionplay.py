@@ -330,10 +330,14 @@ class CompanionPlay:
         other = self.ow.others.get(pid)
         return (other.draw_x, other.draw_y, other.facing) if other is not None else None
 
-    def arrived(self):
-        """In another room: everyone starts from where their player stands."""
-        self._stop_acting()
-        self.present, self.trails, self.said = {}, {}, set()
+    def arrived(self, same=False):
+        """In another room: everyone starts from where their player stands. same: somewhere else in this one, so only
+        your own do; the others', and whoever is acted as, stay as they are (20.5b fix 2)."""
+        if not same:
+            self._stop_acting()
+        self.present = {key: w for key, w in self.present.items() if same and (key[0] != self.you or w.by is not None)}
+        self.trails = {pid: trail for pid, trail in self.trails.items() if same and pid != self.you}
+        self.said = set()
         self.comment_at = self.time + random.uniform(*FIRST_COMMENT)
         self.bubbles.clear()
 
