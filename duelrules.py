@@ -390,7 +390,8 @@ LITTLE = 0.25            # of their max HP: what somebody spared at 0 HP has lef
 def settle(state, changes: Any):
     """A serious fight is over: its changes to one player's character (a GameState), in their own game
     and in the server's copy of it. changes: {"hp": n, "used": {item: n}, "give": [[item, n], ...],
-    "money": n, "exp": n}; an "hp" of None is all of it. The lines to show about it."""
+    "money": n, "exp": n}; an "hp" of None is all of it. (20.5b) "crew": {companion's id: their HP}, those who were in
+    it; then EXP is theirs too. The lines to show about it."""
     changes = changes if isinstance(changes, dict) else {}
     used: Any = changes.get("used") if isinstance(changes.get("used"), dict) else {}
     for item, count in used.items():
@@ -417,6 +418,16 @@ def settle(state, changes: Any):
             lines.append(f"* Your LV increased to {state.stats['lv']}.")
     if rested:
         state.heal()
+    crew: Any = changes.get("crew") if isinstance(changes.get("crew"), dict) else None
+    if crew is not None:   # (20.5b)
+        if rested:
+            state.crew.heal()
+        for cid, left in crew.items():
+            companion = state.crew.get(cid)
+            if companion is not None and type(left) is int:
+                companion.change("hp", set_to=max(1, left))
+        if type(exp) is int and exp > 0:
+            lines += state.crew.gain(exp)
     return lines
 
 

@@ -49,7 +49,7 @@ from other people are safe to play.
 | 🎬 **Transitions** | The screen changes with style: battles start the DELTARUNE way (the party jumps to its spots, the enemy you walked into slides in) or the UNDERTALE way (the heart blinks on you and flies to FIGHT), and end by jumping back. Fades, a closing circle, blinds, diamonds and pixelating for warps. Each world picks its own, a battle can pick another (19b), and you can make your own in the game (**Create > Transitions**): layers on a timeline, keys you drag, curves, pictures and sounds, played between the world's own rooms and battles as you work (19c) |
 | ✨ **Effects** | Sparkles, dust and smoke: placed in rooms (going on for everyone there), played in transitions, and set in bullet patterns along with screen shakes and flashes (19d). Menus slide in and fade out with a heart gliding to the button you point at, messages and speech bubbles pop in, screens fade into each other, and a bobbing Z shows what you can talk to (19d fix 1). **Settings > Animations** turns the motion off |
 | 🤝 **Together** | Co-op battles (others nearby can ask to join yours) and friendly one-on-one battles between players |
-| 🩸 **Serious fights** | On a server, two players who both say yes fight over something: an item from each side, and money both put in. Lost HP stays lost. The winner spares the other, or finishes them and gets it all, and everyone's record shows. The server runs the fight and decides what hits (20.5a) |
+| 🩸 **Serious fights** | On a server, two players who both say yes fight over something: an item from each side, and money both put in. Lost HP stays lost. The winner spares the other, or finishes them and gets it all, and everyone's record shows. The server runs the fight and decides what hits (20.5a). Party against party too, up to three a side, with companions in the places left (20.5b) |
 | 🎨 **Pattern editor** | Make bullet patterns in the game: a timeline, a live preview, test them with your own heart, fairness warnings; use them as your own attacks |
 | 👾 **Enemy and battle editors** | Make a world's enemies (**Create > Enemies**): stats, looks (import a sprite sheet), attacks, words, ACTs with effects, item drops, sounds and music, balance warnings. Put them in battles (**Create > Battles**) with allies, a background, music and their own rules. Fight either straight away. A battle with no music of its own (nor its enemies) plays the game's battle music, or the world's own `music/battle` (19e fix 1) |
 | 🏠 **Room editor** | Fill a world's rooms in the game (**Create > Maps**, then a map's rooms): people with pages, choices and effects, signs, chests, doors (locked ones too), spawn points, triggers, enemies to bump into, walls and decorations. Drag them into place, pick looks from a sprite library, change what was made in Tiled without touching the map, and walk around the room to try it |
@@ -316,6 +316,7 @@ Every format is explained at the top of the file that reads it:
 | Trades between players | [`trades.py`](trades.py) |
 | Friendly battles, and their rules | [`duel.py`](duel.py), [`duelrules.py`](duelrules.py) |
 | Serious fights: the server's side, the game's, the stakes, and the fight on the screen | [`serious.py`](serious.py), [`seriousplay.py`](seriousplay.py), [`stakesscreen.py`](stakesscreen.py), [`seriousscreen.py`](seriousscreen.py) |
+| ...between two sides: the rules, the server's side, and the screen | [`partyduel.py`](partyduel.py), [`partyfight.py`](partyfight.py), [`partyfightscreen.py`](partyfightscreen.py) |
 | Parties | [`parties.py`](parties.py), [`partyplay.py`](partyplay.py) |
 | Companions | [`companions.py`](companions.py), [`companionplay.py`](companionplay.py), [`companionrelay.py`](companionrelay.py) |
 | The companion editor (Create > Companions), and where companions of your own are | [`companionlib.py`](companionlib.py), [`companioneditor.py`](companioneditor.py), [`companionmenu.py`](companionmenu.py) |
@@ -963,6 +964,8 @@ duplicate). **New** starts from a simple one, a copy, or one of your characters:
 - **Stats:** what it starts with and wears, and what each LV adds, or the same as players. The preview says what it
   has at any LV.
 - **Battle:** human or monster like a character, or up to four spells, and whether it picks its own moves.
+  **Attacks** (20.5b): up to four patterns it attacks with in serious fights between players. Yours can have
+  your own patterns; with none picked it's Rain and Aimed shots.
 - **Talk:** what **Z** on it says, made like the pages in the room editor, effects and all. It can have eight talks with
   an **Only when** each: the first that fits is said, so its words change with the story.
 - **Comments:** each with the rooms it's for, an **Only when**, and **Once**.
@@ -988,7 +991,7 @@ server.
 They're kept in `UserData/companions/`. **Export** and the library work for both kinds; what belongs to a world's story
 stays behind when one is imported into **Yours**. Players on a game older than 20c don't see players' own.
 
-### Serious fights (20.5a)
+### Serious fights (20.5a, 20.5b)
 
 Friendly battles cost nothing. A **serious fight** does. Press **Z** on someone and pick **Challenge >
 Serious** (or use the Players screen, or type **/fight** and their name). It only begins when both say yes.
@@ -1019,6 +1022,27 @@ give the winner some EXP, once a day for the same player. A room can be without 
 the room editor's Room tab. The server decides what hits by playing each attack itself with the keys that
 were pressed, and keeps what's at stake in `fights.json` and the records in `records.json` in its data
 folder. Both players need 20.5a or newer, and so does the server.
+
+**Party against party (20.5b).** Challenge somebody who's in a party, or while you're in one, and everyone of
+both parties who's in the room is in it, up to three a side. All of them are asked, and one no is enough to
+call it off. Uneven sides are fine when everyone agrees. Companions take the places players leave, also when
+you're on your own; anyone can switch them off at the stakes, and so can the server's rules (**Fights**).
+
+- **The stakes:** one item a side, whoever's it is, and one amount of money a side, shared by its players.
+- **Everyone picks at the same time**, for themselves and for their companions. A side shares its TP. Healing,
+  items and abilities can be for a friend, and attacks are for whoever you pick.
+- **Everyone who's attacked dodges at the same time**, each in a box of their own. Several attacks on you come
+  in one box, each a little gentler, with your companions' in it too. With nothing to dodge, you watch.
+- **At 0 HP you're down**, and get back up slowly, with a little HP every turn. A side has lost once everyone
+  in it is down at the same time.
+- **Giving up** takes one player out, with their companions, and counts as a loss for them. The others go on.
+  Someone whose connection goes defends in the meantime, and is out of it after a minute. When nobody of a
+  side is there any more, the fight waits for them.
+- **The winners choose for each player:** the party's leader does, or everyone votes, by the party's mode (a
+  tie spares). Spared, they keep their stake. Finished, they lose their part of the money, and the item if it
+  was theirs. The winners split the money; the item goes to whoever staked their side's, or its leader.
+- What companions lose stays lost too. Everyone in it needs 20.5b, and so does the server; with an older game
+  it's one on one, without companions.
 
 ### Building a SOUL's ability (19f.2)
 
@@ -1141,7 +1165,7 @@ Releases page, and says so on the title screen with a button that opens it. Noth
 - [x] Companions a world's story sends along: walking behind, battles, equipment, talks and comments, and acting as one (20b)
 - [x] Making companions in the game, in the library, and players' own (20c)
 - [x] Serious fights between two players: stakes, sparing or finishing, and records (20.5a)
-- [ ] Serious fights between parties, with companions (20.5b)
+- [x] Serious fights between parties, with companions (20.5b)
 - [ ] Rooms where anyone can be attacked (20.5c)
 
 ## ✦ Credits

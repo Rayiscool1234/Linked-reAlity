@@ -12,6 +12,8 @@ A world has one file for each, companions/<id>.json:
     "spells": ["rude_buster"],          up to 4 of the game's own (battle.SPELLS), or:
     "kind": "monster", "elements": ["fire", "dark"],    abilities, like a player's (19f.1)
     "rogue": false,                     true: picks their own moves in battle
+    "attacks": ["ring", "sweep"],       (20.5b) up to 4 patterns they attack with in fights between players: the
+                                        game's or the world's (none: Rain and Aimed shots)
     "talk": ["* Hey.", {"if": "met_pip", "then": ["* Your robot friend is weird."]}],
                                         for Z on her: steps, or the name of a script
     "comments": [{"room": "hall", "text": "It's too quiet."},
@@ -41,7 +43,8 @@ rest wait in reserve. A server's rules can turn companions off, and overrule "ba
 these) and bring them into worlds, where the world ("own_companions" in its manifest) and the server's
 rules allow it. Theirs have ids that start with "@", so they're never a world's. They start as a new
 player does there and grow like one; "better": {"hp": 2, "at": -1, "df": -1} is all their maker says
-about that (BETTER up or down, never more up than down). They have abilities, not spells; what they
+about that (BETTER up or down, never more up than down). They have abilities, not spells; their attacks can be
+their player's own patterns too ("@spiral", ownattacks.py); what they
 say has no conditions but "from_lv", and does nothing (no effects); their comments are for any room.
 "{player}" in their words is the name of the player they're with.
 On a server everyone gets one as wire() has it, with its look, voice and faces by their
@@ -73,6 +76,7 @@ from gamestate import DEFAULT_START, MAX_LV, SLOTS, STAT_LIMIT, ConditionError, 
 FOLDER = "companions"
 MAX_FILES = 64
 MAX_FILE_BYTES = 64 * 1024
+MAX_ATTACKS = 4           # (20.5b)
 MAX_WITH_YOU = 12         # companions one player can have, reserve included
 MAX_KEPT = 40             # entries in a save (those who left are remembered)
 MAX_COMMENTS = 60
@@ -130,6 +134,7 @@ class Companion:
     talks: list = field(default_factory=list)     # (20c)
     better: dict = field(default_factory=dict)    # (20c) a player's own: {"max_hp": 2, "at": -1, "df": -1}
     base: str = ""                                # (20c) what the scripts of its talks start with
+    attacks: list = field(default_factory=list)   # (20.5b) pattern ids; "@id": its player's own (a player's one only)
 
     def __post_init__(self):
         short = self.id if len(self.id) <= 40 else f"{self.id[:30]}-{zlib.crc32(self.id.encode()):x}"
@@ -168,6 +173,8 @@ class Companion:
             out["kind"], out["elements"] = self.kind, list(self.elements)
         if self.rogue:
             out["rogue"] = True
+        if self.attacks:
+            out["attacks"] = list(self.attacks)
         if self.talks:
             out["talks"] = [{"pages": t.pages, **({"from_lv": t.from_lv} if t.from_lv > 1 else {})} for t in self.talks]
         if self.comments:
@@ -335,6 +342,7 @@ def _read_own(raw, cid, name, problems, where) -> Any:
     if raw.get("kind") in KINDS:
         out.kind, out.elements = raw["kind"], tuple(clean_elements(raw.get("elements")))
     out.rogue = raw.get("rogue") is True
+    out.attacks = read_attacks(raw.get("attacks"), own=True)
     for item in raw["talks"][:MAX_OWN_TALKS] if isinstance(raw.get("talks"), list) else ():
         pages = _own_pages(item.get("pages")) if isinstance(item, dict) else []
         if pages:
@@ -435,6 +443,15 @@ def _read_battle(raw, out, problems, where):
     elif raw.get("kind") is not None:
         problems.append(f"{where}: \"kind\" must be {' or '.join(KINDS)}")
     out.rogue = raw.get("rogue") is True
+    out.attacks = read_attacks(raw.get("attacks"))
+    if raw.get("attacks") is not None and not isinstance(raw["attacks"], list):
+        problems.append(f"{where}: \"attacks\" must be a list of patterns")
+
+
+def read_attacks(raw, own=False):
+    """(20.5b) The ids of the patterns one attacks with. own: "@id" is fine too (its player's own patterns)."""
+    return [a for a in dict.fromkeys(a for a in (raw if isinstance(raw, list) else []) if isinstance(a, str))
+            if _ID.fullmatch(a.removeprefix(OWN) if own else a)][:MAX_ATTACKS]
 
 
 def _read_comments(raw, problems, where):

@@ -232,6 +232,8 @@ class PartyPlay:
             self.me["following"] = False   # (this was on its way when you stepped out)
         if was != (self.following, checked["leader"]):
             self.trail = None
+        if was[0] and not self.following and self.watch is None:
+            self.come = None   # (20.5b: out of the line, so not through its door either)
 
     def update(self, dt):
         """Every frame on a server, also while a menu is open or a battle is on."""

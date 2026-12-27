@@ -1540,6 +1540,8 @@ class BattleScreen:
             if foe.index in self.hurt:   # (19d: shaking side to side, dying down)
                 x += effects.shake(SHAKE_TIME - self.hurt[foe.index], SHAKE_TIME,
                                    effects.gentle_shake(FOE_SHAKE, SHAKE_TIME)[0])
+            if getattr(foe, "down", False) and not foe.gone:   # (20.5b: as on your own side)
+                image.set_alpha(110)
             if foe.gone:
                 image.set_alpha(round(255 * fade))
                 x += round((1 - fade) * (60 if foe.spared else 0))

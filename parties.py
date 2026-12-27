@@ -80,6 +80,7 @@ class Parties:
         self.invites: Any = {}  # invite id -> (who asked, who's asked, when)
         self.declined = {}      # (asker's player id, asked's) -> when
         self.vitals = {}        # Player -> (lv, hp, max_hp)
+        self.kept: Any = {}     # (20.5b) who left in the middle of a serious fight: (player's id, character's id) -> (their Party, led it)
         self.next_id = 1
         for command in (
                 Command("party", self._party_command, "/party Name", "invite someone to the party; also /party leave, "
@@ -371,6 +372,7 @@ class Parties:
     def _out(self, party, player, others_text, own_text):
         if party.talk is not None:
             self._out_of_talk(party, player)
+        self.server.serious.left_party(player)   # (20.5b: a fight they were agreeing on together)
         party.members.remove(player)
         party.following.discard(player)
         party.coming.discard(player)
@@ -435,6 +437,52 @@ class Parties:
         return player.agreed and not player.battle and player not in self.server.coop.of and all(
             getattr(player, key) is None for key in ("editing", "shop", "shopping", "trading", "spot", "serious")) \
             and not self.server.games.playing(player)
+
+    # (20.5b) Serious fights
+
+    def keep_place(self, player):
+        """Their connection went in the middle of a serious fight: when they're back in it, they're back in the party."""
+        party = self.of.get(player)
+        if party is not None:
+            self.kept[(player.player_id, player.character["id"])] = party, party.leader is player, [p for p in party.members if p is not player]
+
+    def back_again(self, player):
+        """They're back in their fight. Their party may be over by now, when it was the two of them."""
+        party, led, mates = self.kept.pop((player.player_id, player.character["id"]), (None, False, []))
+        if party is None or player in self.of or not self.server.rules.parties:
+            return
+        there = [p for p in party.members if self.of.get(p) is party]
+        if not there:
+            mates = [p for p in mates if p.status == "joined" and p not in self.of]
+            if not mates:
+                return
+            mode, party = party.mode, Party(mates[0])
+            party.mode, party.members = mode, list(mates)
+            for mate in mates:
+                self.of[mate] = party
+        elif len(there) >= MAX_PARTY:
+            return
+        party.members.append(player)
+        self.of[player] = party
+        if led:
+            party.leader = player
+        party.following = {p for p in party.members if p is not party.leader and p.room is not None and p.room == party.leader.room}
+        self._note(party, f"{player.name} is back in the party.", skip=player)
+        self._changed(party)
+
+    def sent_home(self, player):
+        """They were finished in a serious fight, and wake up where they last saved: nobody follows them there, and
+        nobody is waiting for them behind another door."""
+        party = self.of.get(player)
+        if party is None:
+            return
+        if party.leader is player:
+            party.following.clear()
+            party.coming.clear()
+        else:
+            party.following.discard(player)
+            party.coming.discard(player)
+        self._changed(party)
 
     def leaving(self, player):
         for key, (asker, asked, _when) in list(self.invites.items()):

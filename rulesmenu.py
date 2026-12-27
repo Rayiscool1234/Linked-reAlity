@@ -405,6 +405,7 @@ class RulesScreen:
         self.serious_text = TextBlock(s, BODY[0], lines=8)
         self.serious_mode = Cycle("Serious fights", s, list(SERIOUS_NAMES), "agree", self._set_serious, SERIOUS_NAMES, padding=4)
         self.serious_exp = Cycle("EXP for the winner", s, list(SERIOUS_EXP_NAMES), "none", self._set_serious, SERIOUS_EXP_NAMES, padding=4)
+        self.serious_crew = Toggle("Companions in them", s, True, self._set_serious, padding=4)   # (20.5b)
         # Companions (20b): on the People tab
         self.companions_mode = Cycle("Companions", s, [True, False], True, self._set_companions, {True: "On", False: "Off"}, padding=4)
         self.companion_twice = Cycle("Same one", s, [None, False, True], None, self._set_companions,
@@ -1063,7 +1064,9 @@ class RulesScreen:
             return [self.serious_text]
         off = rules.serious == "off" or not rules.pvp or rules.battles == "off"
         words = [("A serious fight has something at stake: an item from each side, and money both put in.", WHITE),
-                 ("Lost HP stays lost. The winner spares the other, or finishes them and gets both stakes.", WHITE)]
+                 ("Lost HP stays lost. The winner spares the other, or finishes them and gets both stakes.", WHITE),
+                 ("Whoever is in a party fights with everyone of it in the room"
+                  + (", and companions take the places left." if rules.serious_crew and rules.companions else "."), WHITE)]
         if off:
             words = [("Serious fights are off on this server." if rules.serious == "off" else
                       "There are none while battles between players are off (the Battles tab).", WHITE)]
@@ -1071,10 +1074,12 @@ class RulesScreen:
             self.serious_mode.set_value(rules.serious)
             self.serious_exp.set_value(rules.serious_exp)
             self.serious_exp.enabled = rules.serious != "off"
+            self.serious_crew.set_value(rules.serious_crew)
+            self.serious_crew.enabled = rules.serious != "off" and rules.companions
             self.serious_text.set_lines(words + [("A room can turn them off for itself (the room editor's Room tab).", GREY)])
-            return [Row([self.serious_mode, self.serious_exp], spacing=50), self.serious_text]
+            return [Row([self.serious_mode, self.serious_exp], spacing=50), self.serious_crew, self.serious_text]
         if not off:
-            words += [("They only begin when both say yes.", WHITE),
+            words += [("They only begin when everyone in them says yes.", WHITE),
                       ({"none": "Winning gives no EXP.", "finish": "Finishing someone gives EXP, once a day for the same player.",
                         "win": "Winning gives EXP, once a day for the same player."}[rules.serious_exp if rules.rewards else "none"], WHITE)]
         self.serious_text.set_lines(words)
@@ -1082,6 +1087,7 @@ class RulesScreen:
 
     def _set_serious(self, _value=None):
         self.rules.serious, self.rules.serious_exp = self.serious_mode.value, self.serious_exp.value
+        self.rules.serious_crew = self.serious_crew.value
         self._changed()
         self.show_tab(self.tab)
 

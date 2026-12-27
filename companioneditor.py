@@ -30,7 +30,7 @@ import roomeditor
 from abilities import ABILITIES, ELEMENT_NAMES, KIND_NAMES, abilities_of
 from assets import PORTRAITS, VOICE
 from chatui import Bubbles
-from companions import BACK_NAMES, BETTER, MAX_COMMENT, MAX_COMMENTS, MAX_NAME, MAX_OWN_COMMENTS, MAX_OWN_PAGES, MAX_OWN_TALKS, \
+from companions import BACK_NAMES, BETTER, MAX_ATTACKS, MAX_COMMENT, MAX_COMMENTS, MAX_NAME, MAX_OWN_COMMENTS, MAX_OWN_PAGES, MAX_OWN_TALKS, \
     MAX_TALKS, CompanionState, own_start, read_better
 from editorkit import DARK, OK, RED, WARN, History, Hot, held_ctrl, held_shift
 from formeditor import FormEditor
@@ -581,6 +581,7 @@ class CompanionEditor(FormEditor):
             rows.append(self._note("In battles: " + ", ".join(names) + "."))
         rows.append(self._toggle_row("Own moves", ("rogue",), "On: it picks its own moves in battles. Off: whoever plays it picks them.",
                                      default=False))
+        rows += self._rows_attacks()
         if self.yours:
             return rows
         spells = self.model["spells"]
@@ -595,6 +596,27 @@ class CompanionEditor(FormEditor):
         left = [s for s, _n in self.choices.spells if s not in spells]
         rows.append(self._buttons_row([("Add a spell", lambda: self._add(("spells",), left[0], 4), "A spell it can use (4 at most).",
                                         bool(left) and len(spells) < 4 and not self.place.read_only)]))
+        return rows
+
+    def _rows_attacks(self):
+        """(20.5b) What it attacks with when players fight each other: patterns, dodged like any player's."""
+        attacks, writable = self.model["attacks"], not self.place.read_only
+        rows = [self._header("Attacks", "in fights between players, up to 4")]
+        for i in range(len(attacks)):
+            def attack(surface, x, y, n=i):
+                options = [(a, name) for a, name in self.choices.attacks if a == attacks[n] or a not in attacks]
+                if attacks[n] not in [a for a, _name in self.choices.attacks]:
+                    options.insert(0, (attacks[n], f"{attacks[n].removeprefix('@')} (gone)"))
+                self._choice(surface, pygame.Rect(x, y, PANEL.width - 56, 30), ("attacks", n), options, "Which bullets the other side dodges.")
+                self._button(surface, (PANEL.right - 36, y, 30, 30), "x", lambda: self._remove(("attacks",), n), "Take it away.",
+                             enabled=writable)
+            rows.append((ROW, attack))
+        left = [a for a, _name in self.choices.attacks if a not in attacks]
+        rows.append(self._buttons_row([("Add an attack", lambda: self._add(("attacks",), left[0], MAX_ATTACKS),
+                                        "The bullets the other side dodges when it picks FIGHT.",
+                                        bool(left) and len(attacks) < MAX_ATTACKS and writable)]))
+        if not attacks:
+            rows.append(self._note("With none picked, it has Rain and Aimed shots."))
         return rows
 
     def _rows_talk(self):
@@ -701,7 +723,7 @@ def _normal(place, data):
     """A companion's JSON ready to edit: checked, with its lists there."""
     out = lib.clean(lib.fit(place, data if isinstance(data, dict) else {}))
     out.setdefault("sprite", "player")
-    for key, empty in (("start", {}), ("better", {}), ("spells", []), ("talks", []), ("comments", [])):
+    for key, empty in (("start", {}), ("better", {}), ("spells", []), ("attacks", []), ("talks", []), ("comments", [])):
         out.setdefault(key, empty)
     out["elements"] = list(lib.clean_elements(out.get("elements")))
     for comment in out["comments"]:

@@ -34,6 +34,7 @@ from typing import Any
 import pygame
 
 import importer
+import patternlib
 import placelib
 import worldfiles as wf
 from abilities import KINDS, clean_elements
@@ -41,9 +42,10 @@ from assets import LOOK, PORTRAITS, VOICE, character_look, character_portraits, 
 from battle import SPELLS
 from characters import EXPORTS_DIR
 from companions import FOLDER, MAX_COMMENT, MAX_COMMENTS, MAX_FILE_BYTES, MAX_FILES, MAX_NAME, MAX_OWN_COMMENTS, \
-    MAX_OWN_TALKS, MAX_TALKS, OWN, read_companion
+    MAX_OWN_TALKS, MAX_TALKS, OWN, read_attacks, read_companion
 from items import ItemBook
 from patternlib import Place
+from patterns import PatternBook
 from paths import FACES_DIR, OBJECTS_DIR, SPRITES_DIR, USER_DIR, VOICES_DIR
 from portraits import PortraitSet, load_portraits
 from sharing import LIMITS, look_size, size_text
@@ -57,7 +59,7 @@ DRAFTS = wf.Drafts("companions", "companion")
 ZIP_FOLDERS = ("sprites", "faces", "voices")
 _ID = wf.ID_SHAPE
 
-KEYS = ("name", "sprite", "face", "voice", "start", "per_level", "better", "kind", "elements", "spells", "rogue", "talk", "talks",
+KEYS = ("name", "sprite", "face", "voice", "start", "per_level", "better", "kind", "elements", "spells", "rogue", "attacks", "talk", "talks",
         "comments", "back", "twice")
 ONLY_WORLDS = ("start", "per_level", "spells", "talk", "back", "twice")   # (what one of yours can't say)
 DEFAULTS = {"voice": "default", "rogue": False, "twice": False, "back": "kept"}
@@ -221,6 +223,8 @@ def clean(data):
             value = list(clean_elements(value)) if data.get("kind") == "monster" else None
         elif key == "spells":
             value = [s for s in dict.fromkeys(value or []) if s][:4]
+        elif key == "attacks":   # (20.5b)
+            value = read_attacks(value, own=True)
         elif key == "talks":
             value = [t for t in (_clean_talk(t) for t in value or []) if t][:MAX_TALKS]
         elif key == "comments":
@@ -269,6 +273,8 @@ def fit(place, data):
     data = copy.deepcopy(data)
     if not is_yours(place):
         data.pop("better", None)
+        if isinstance(data.get("attacks"), list):   # (20.5b: a player's own patterns aren't in a world)
+            data["attacks"] = [a for a in data["attacks"] if isinstance(a, str) and not a.startswith(OWN)]
         for talk in data.get("talks") or []:
             if isinstance(talk, dict):
                 talk.pop("from_lv", None)
@@ -388,6 +394,7 @@ class Choices:
     rooms: list = field(default_factory=list)      # room ids
     scripts: list = field(default_factory=list)
     spells: list = field(default_factory=list)     # [(id, name)]
+    attacks: list = field(default_factory=list)    # (20.5b) the same, of patterns
 
 
 def _names(folder, suffixes):
@@ -402,7 +409,10 @@ def choices(place):
     out.sprites = own + [n for n in _names(SPRITES_DIR, (".json",)) if n not in own]
     out.faces = list(dict.fromkeys(_names(root / "faces", (".png",)) + _names(FACES_DIR, (".png",))))
     out.voices = [n for n, _world in wf.audio_names(root / "voices", VOICES_DIR, wf.SOUND_SUFFIXES) if n != "default"]
+    book = PatternBook(None if is_yours(place) else root)   # (20.5b)
+    out.attacks = [(p, book.get(p).name) for p in book.names()]
     if is_yours(place):
+        out.attacks += [(OWN + e.id, f"{e.name} (yours)") for e in patternlib.list_patterns(patternlib.yours()) if e.usable]
         return out
     items = ItemBook(root).items
     out.weapons = [(i, item.name) for i, item in items.items() if item.type == "weapon"]
@@ -484,6 +494,9 @@ def from_character(place, character):
     data["kind"] = character.kind if character.kind in KINDS else "human"
     if data["kind"] == "monster":
         data["elements"] = list(clean_elements(character.elements))
+    attacks = [a for a in character.attacks if is_yours(place) or not a.startswith(OWN)]   # (20.5b)
+    if attacks:
+        data["attacks"] = attacks
     return data
 
 

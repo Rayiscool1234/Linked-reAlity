@@ -37,7 +37,7 @@ from coop import (ASK_TIME as JOIN_ASK_TIME, MAX_PLAYERS, Coop, CoopBattleScreen
 from duel import DuelScreen
 from duelrules import Duel, side_from
 from patterns import PatternBook
-from ownattacks import OWN as OWN_ATTACK, Limits, pack as pack_own, unpack as unpack_own
+from ownattacks import OWN as OWN_ATTACK, Limits, pack as pack_own, unpack as unpack_own, fitted_already
 from patternlib import USER_PATTERNS_DIR, list_patterns, yours
 from patterneditor import PatternEditor
 from patternmenu import PatternScreen
@@ -55,6 +55,7 @@ from playershop import Keeping, PlayerShopView, ShopSetup, keep_setup, load_setu
 from tradescreen import TradeScreen
 from stakesscreen import StakesScreen   # (20.5a: serious fights)
 from seriousscreen import SeriousScreen
+from partyfightscreen import PartyFightScreen   # (20.5b)
 from seriousplay import SeriousPlay
 from charmenu import CharacterMenu
 from chatui import Chat
@@ -127,7 +128,7 @@ from partseditor import PartsEditor
 from parties import MAX_PARTY   # (20a)
 from partsmenu import PartsScreen, sheet_kind
 from partyplay import PartyPlay   # (20a)
-from companionplay import CompanionPlay   # (20b)
+from companionplay import PLACES as CREW_PLACES, CompanionPlay   # (20b)
 import companionlib   # (20c)
 from companioneditor import CompanionEditor
 from companionmenu import BringList, CompanionList
@@ -211,6 +212,7 @@ chat = Chat(font, small_font, panel, audio, settings, report=toast.show, textbox
 battle_screen = CoopBattleScreen(font, small_font, panel, audio, WINDOW_SIZE)   # battlescreen.py, coop.py
 duel_screen = DuelScreen(font, small_font, panel, audio, WINDOW_SIZE)   # battles between players: duel.py
 serious_screen = SeriousScreen(font, small_font, panel, audio, WINDOW_SIZE)   # (20.5a) with something at stake: seriousscreen.py
+party_fight_screen = PartyFightScreen(font, small_font, panel, audio, WINDOW_SIZE)   # (20.5b) between two sides: partyfightscreen.py
 version_label = small_font.render(f"Version {shown_version(GAME_VERSION)}", True, GREY)   # (16b.5)
 version_over_rooms = shadowed(small_font, f"Version {shown_version(GAME_VERSION)}")
 title_rooms = TitleRooms(main_menu_surface)   # (20.5a fix 1) the title screen's right side
@@ -869,7 +871,7 @@ def leave_world_from_pause():
     if game.server is not None and others:
         ask(f"Stop hosting? {len(others)} other player{'s' if len(others) != 1 else ''} "
             "will be disconnected.", on_yes=return_to_title, back_to=pause_menu)
-    elif game.state == "battle" and game.view is serious_screen and not serious_screen.ended:   # (20.5a)
+    elif game.state == "battle" and game.view in (serious_screen, party_fight_screen) and not game.view.ended:   # (20.5a)
         ask("Leave in the middle of a serious fight? It waits for a minute. After that, it counts as a loss.",
             on_yes=return_to_title, back_to=pause_menu, yes="Leave", no="Cancel")
     else:
@@ -1267,6 +1269,19 @@ def my_fighter():
     return me
 
 
+def my_side():
+    """(20.5b) my_fighter(), with the patterns of yours that your companions attack with (the server knows the rest of
+    them: seriousplay.SeriousPlay sends it with your progress)."""
+    me, rules = my_fighter(), game.session.rules
+    crew = game.overworld.state.crew
+    wanted = [a for companion in (crew.active(CREW_PLACES) if crew else []) for a in companion.who.attacks
+              if a.startswith(OWN_ATTACK)]
+    if wanted:
+        ids, own, _blocked = pack_own(list(dict.fromkeys(wanted))[:8], Limits.of(rules), rules.own_attacks, USER_PATTERNS_DIR)
+        me = dict(me, crew_attacks=ids, own={**own, **me["own"]})
+    return me
+
+
 def duel_own(you_me, opponent):
     """Both players' own attacks for the battle, as the server passed them on (fitted to its
     limits), checked again here with the same code."""
@@ -1527,7 +1542,7 @@ class FightHost:
 
     @staticmethod
     def fighter():
-        return my_fighter()
+        return my_side()
 
     @staticmethod
     def can_show(resume):
@@ -1544,7 +1559,7 @@ class FightHost:
 
     @staticmethod
     def show(begin, stakes, here):
-        show_fight(begin, stakes, here)
+        (show_party_fight if begin.get("party") is True else show_fight)(begin, stakes, here)
 
     @staticmethod
     def after(home):
@@ -1569,7 +1584,6 @@ def show_fight(begin, stakes, here):
     session, overworld = game.session, game.overworld
     world, rules = overworld.world, session.rules
     other: Any = begin.get("with") if isinstance(begin.get("with"), dict) else {}
-    limits = Limits.of(rules)
     if begin.get("resume") is True:
         my_fighter()   # (which of their own attacks can't be used here: game.duel_blocked)
 
@@ -1589,20 +1603,56 @@ def show_fight(begin, stakes, here):
     serious_screen.start_fight(
         begin, stakes, world, on_end=finish_battle, net=session.send_fight, choose_time=rules.choose_time,
         patterns=world.battles().patterns, sheet_for=sheet_for, alert=chat.alert, lock=chat.lock, spells=rules.spells,
-        own={begin.get("seat"): unpack_own(begin.get("you") or {}, limits, rules.own_attacks),
-             other.get("seat"): unpack_own(begin.get("them") or {}, limits, rules.own_attacks)},
+        own={begin.get("seat"): fitted_already(begin.get("you")), other.get("seat"): fitted_already(begin.get("them"))},
         blocked=game.duel_blocked, form_for=form_for)
+    on_screen(serious_screen, here)
+
+
+def show_party_fight(begin, stakes, here):
+    """(20.5b) The same for a fight between two sides."""
+    session, overworld = game.session, game.overworld
+    world, rules = overworld.world, session.rules
+    if begin.get("resume") is True:
+        my_fighter()
+
+    def look_for(entry):
+        """(the look, the form) of somebody in it: a player, or a companion."""
+        pid, mine = entry.get("id"), entry.get("id") == session.you
+        if entry.get("companion") is not None:
+            who = world.companions().of(pid, entry["companion"])
+            return (world.sheet(who.sprite)[0] if who is not None else None), None
+        if mine:
+            return overworld.player.sprite, overworld.player.form
+        other = overworld.others.get(pid)
+        return getattr(other, "sheet", None), getattr(other, "form", None)
+    raw: Any = begin.get("own") if isinstance(begin.get("own"), dict) else {}
+    own = {int(seat): fitted_already({"own": patterns}) for seat, patterns in raw.items() if str(seat).isdigit()}
+    close_menu()
+    overworld.player.walking = False
+    game.battle_done = None
+    game.invite, game.invite_shown = None, False
+    party_fight_screen.soul_fill, party_fight_screen.states = soul_now(), rules.pvp_states
+    party_fight_screen.start_fight(
+        begin, stakes, world, on_end=finish_battle, net=session.send_fight, choose_time=rules.choose_time,
+        patterns=world.battles().patterns, look_for=look_for, alert=chat.alert, lock=chat.lock, spells=rules.spells,
+        own=own, blocked=game.duel_blocked)
+    on_screen(party_fight_screen, here)
+
+
+def on_screen(view, here):
+    """The intro of a serious fight, and then here()."""
+    session, overworld = game.session, game.overworld
 
     def swap():
         game.battle_starting = False
-        game.view, game.state = serious_screen, "battle"
-        chat.enter_battle(serious_screen)
+        game.view, game.state = view, "battle"
+        chat.enter_battle(view)
         session.send_status(True)
-        battle_music(world, None)
-    battle_intro(world.transition("battle_start", None), overworld, swap, walked_into=False, then=here, view=serious_screen)
+        battle_music(overworld.world, None)
+    battle_intro(overworld.world.transition("battle_start", None), overworld, swap, walked_into=False, then=here, view=view)
 
 
-serious_play = SeriousPlay(serious_screen, stakes_screen, FightHost())
+serious_play = SeriousPlay(serious_screen, stakes_screen, FightHost(), party_fight_screen)
 
 
 def start_duel(opponent):
@@ -1666,7 +1716,7 @@ def finish_battle(outcome, choice):
     room with the battle's end transition, unless it was cancelled or ended in a Game Over
     (that has its own: the shattering heart, then Respawn or the title screen)."""
     overworld = game.overworld
-    view = game.view if game.view is serious_screen else battle_screen   # (20.5a)
+    view = game.view if game.view in (serious_screen, party_fight_screen) else battle_screen   # (20.5a)
     fight = view.fight
     if outcome == "cancelled" or choice is not None or fight is None:
         overworld.hidden.clear()
@@ -7772,7 +7822,7 @@ while running:
     if game.transition is not None:
         game.transition.draw(screen)   # (19b: over everything but the toasts)
     toast.update(dt)
-    toast.lift = max(chat.bottom_space(), battle_screen.bottom_space())   # (20.5a fix 1: over the party's boxes, too)
+    toast.lift = max(chat.bottom_space(), (game.view if game.state == "battle" else battle_screen).bottom_space())   # (20.5a fix 1: over the party's boxes, too)
     toast.draw(screen)
     pygame.display.flip()
     # Capped so a long pause (a file dialog, dragging the window) isn't one giant frame

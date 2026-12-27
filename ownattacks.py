@@ -31,6 +31,7 @@ nobody thinks they're safe) and leaves out bullet pictures (your own patterns us
 import copy
 import json
 import math
+import threading
 from dataclasses import dataclass
 from typing import Any
 
@@ -261,6 +262,36 @@ def fit_me(me, limits, allowed):
     me["own"] = fitted
     me["attacks"] = [a for a in attacks if not a.startswith(OWN) or a[1:] in fitted]
     return me
+
+
+class Soon:
+    """(20.5b) Fitting on the side: a server can't stop for the seconds that heavy attacks take. work() makes the
+    result; it's there once .done (None if it went wrong)."""
+
+    def __init__(self, work):
+        self.result: Any = None
+        self.done = False
+        self.work = work
+        threading.Thread(target=self._run, name="attacks", daemon=True).start()
+
+    def _run(self):
+        try:
+            self.result = self.work()
+        finally:
+            self.done = True
+
+
+def fitted_already(me):
+    """(20.5b) {"@id": Pattern} from attacks the server has fitted, for a fight the server plays itself: they're only
+    read here, not measured again (that would hold up the game as the fight begins)."""
+    raw: Any = me.get("own") if isinstance(me, dict) and isinstance(me.get("own"), dict) else {}
+    out = {}
+    for pattern_id, data in raw.items():
+        pattern = parse_pattern("own", data, [], "own", None) if isinstance(data, dict) else None
+        if pattern is not None:
+            pattern.id = OWN + pattern_id
+            out[OWN + pattern_id] = pattern
+    return out
 
 
 def unpack(me, limits, allowed):

@@ -69,8 +69,9 @@ the file can also be written by hand:
                                      "everyone"
     "serious": {"mode": "agree",     (20.5a) serious fights (serious.py), where "pvp" is on too: "agree"
                                      (both have to say yes) or "off"; left out: "agree"
-                "exp": "none"},      EXP for winning one: "none", "finish" (only for finishing the other)
+                "exp": "none",       EXP for winning one: "none", "finish" (only for finishing the other)
                                      or "win"; once a day for the same player. Left out: "none"
+                "companions": true}, (20.5b) false: no companions in them
     "travel": true,                  (19f.3) false: travel doors don't open here
     "games": true,                   (19f.3) false: games at signs (games.py) can't be started here
     "parties": true,                 (20a) false: players can't make parties here (parties.py)
@@ -188,6 +189,7 @@ class ServerRules:
     trades: str = "everyone"                        # (16e) "off", "staff" or "everyone"
     serious: str = "agree"                          # (20.5a) serious fights: "off" or "agree"
     serious_exp: str = "none"                       # ...EXP for winning one: "none", "finish" or "win"
+    serious_crew: bool = True                       # (20.5b) ...companions in them
     travel: bool = True                             # (19f.3) travel doors work here
     games: bool = True                              # (19f.3) games can be started at their signs
     parties: bool = True                            # (20a) players can make parties
@@ -214,8 +216,8 @@ class ServerRules:
                 **({"live": self.live_dict()} if not self.live_default else {}),
                 **({"shops": {"players": self.player_shops}} if self.player_shops != "everyone" else {}),
                 **({"trades": self.trades} if self.trades != "everyone" else {}),
-                **({"serious": {"mode": self.serious, "exp": self.serious_exp}}   # (20.5a)
-                   if (self.serious, self.serious_exp) != ("agree", "none") else {}),
+                **({"serious": {"mode": self.serious, "exp": self.serious_exp, **({} if self.serious_crew else {"companions": False})}}   # (20.5a)
+                   if (self.serious, self.serious_exp, self.serious_crew) != ("agree", "none", True) else {}),
                 **({"travel": False} if not self.travel else {}),
                 **({"games": False} if not self.games else {}),
                 **({"parties": False} if not self.parties else {}),
@@ -596,6 +598,7 @@ def parse_rules(raw, world=None):
     serious: Any = raw.get("serious", {})   # (20.5a)
     if isinstance(serious, dict) and serious.get("mode", "agree") in SERIOUS and serious.get("exp", "none") in SERIOUS_EXP:
         result.serious, result.serious_exp = serious.get("mode", "agree"), serious.get("exp", "none")
+        result.serious_crew = serious.get("companions", True) is not False   # (20.5b)
     else:
         problems.append('"serious" must be {"mode": "off" or "agree", "exp": "none", "finish" or "win"}')
     result.editing = raw.get("editing", True) is not False

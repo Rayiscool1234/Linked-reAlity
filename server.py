@@ -448,6 +448,7 @@ class Server:
             self.games.tick()   # (19f.3)
             self.parties.tick()   # (20a: invites nobody answered)
             self.serious.tick()   # (20.5a: turns and requests that ran out)
+            self.coop.tick()   # (20.5b: friendly battles whose attacks are ready)
             self.public_info = self.info()
             if self.router is not None and self.router.due():
                 threading.Thread(target=self.router.renew, name="upnp", daemon=True).start()

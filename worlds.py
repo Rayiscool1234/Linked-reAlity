@@ -531,6 +531,8 @@ class World:
             if isinstance(who.talk, str) and self.dialogue().get(who.talk) is None:
                 problems.append(f"{where}: script '{who.talk}' doesn't exist")
             problems += [f"{where}: spell '{s}' isn't one of the game's" for s in who.spells if s not in SPELLS]
+            problems += [f"{where}: attack '{a}' isn't in patterns/, nor one of the game's"   # (20.5b)
+                         for a in who.attacks if a not in self.battles().patterns]
             problems += [f"{where}: comments on room '{r}', which doesn't exist"
                          for r in sorted({r for c in who.comments for r in c.rooms} - rooms)]
         return problems

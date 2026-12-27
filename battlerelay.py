@@ -52,7 +52,7 @@ import time
 from typing import Any
 
 from areas import NO_BATTLES
-from ownattacks import Limits, fit_me
+from ownattacks import Limits, Soon, fit_me
 
 MAX_PLAYERS = 3                # players in one battle (world allies fill free spots)
 MAX_DATA = 16 * 1024           # bytes of one message's data (JSON) at most
@@ -82,6 +82,7 @@ class BattleRelay:
         self.of = {}               # Player -> Battle they're in
         self.challenges = {}       # challenge id -> (challenger, challenged, their "me", when)
         self.next_id = 1
+        self.preparing = []        # (20.5b) friendly battles whose own attacks are being fitted: [(Soon, Battle)]
 
     # --- Messages ---
 
@@ -270,8 +271,30 @@ class BattleRelay:
         self.of[challenger] = self.of[player] = battle
         rules = self.server.rules   # own attacks: fitted to the host's limits, once, for both
         limits = Limits.of(rules)
-        their = fit_me(their, limits, rules.own_attacks)
-        mine = fit_me(message["me"], limits, rules.own_attacks)
+        mine, allowed = message["me"], rules.own_attacks
+
+        def fitted():
+            return fit_me(their, limits, allowed), fit_me(mine, limits, allowed)
+        if isinstance(their, dict) and their.get("own") or mine.get("own"):   # (20.5b: on the side, it can take a while)
+            self.preparing.append((Soon(fitted), battle))
+        else:
+            self._begin_duel(battle, *fitted())
+
+    def tick(self):
+        """(20.5b) Every server tick: friendly battles that are ready."""
+        for entry in [e for e in self.preparing if e[0].done]:
+            self.preparing.remove(entry)
+            soon, battle = entry
+            if self.battles.get(battle.id) is not battle or not battle.members:
+                continue   # (somebody left in the meantime)
+            if soon.result is None:
+                self.left(battle.leader)
+                continue
+            self._begin_duel(battle, *soon.result)
+
+    @staticmethod
+    def _begin_duel(battle, their, mine):
+        challenger, player = battle.leader, battle.members[0]
         challenger.conn.send({"t": "coop", "do": "duel", "battle": battle.id, "lead": True, "you": their,
                               "opponent": {"id": player.id, "name": player.name, "me": mine}})
         player.conn.send({"t": "coop", "do": "duel", "battle": battle.id, "lead": False, "you": mine,
