@@ -619,7 +619,7 @@ class ShopEditor(FormEditor):
 
             def box(surface, x, y, its_key=key, its_default=default, its_what=what):
                 self._text_box(surface, pygame.Rect(x, y, PANEL.width - 50, 30), ("lines", its_key),
-                               f"{its_what}. The game's own words: {its_default!r}".replace("\n", " / "), preview=its_key)
+                               f"{its_what}. The game's own words: {its_default!r}".replace("\\n", " / "), preview=its_key)
                 self._button(surface, (PANEL.right - 36, y, 30, 30), "x",
                              lambda: self._set(("lines", its_key), its_default), "Back to the game's own words.",
                              enabled=self._get(("lines", its_key)) != its_default)

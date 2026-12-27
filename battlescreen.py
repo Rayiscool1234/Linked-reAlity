@@ -48,7 +48,7 @@ from textbox import HEART, HEART_RED, TextBox
 from transitions import LEFT_EDGE
 from tween import ease, lerp, lerp_colour
 import ui   # (19d fix 1: ui.ANIMATIONS, ui.GLIDE)
-from ui import DISABLED, GREY, WHITE, YELLOW, fit_text, wrap_text
+from ui import DISABLED, GREY, WHITE, YELLOW, fit_line, fit_text, short_name, wrap_text
 
 CONFIRM = (pygame.K_z, pygame.K_RETURN, pygame.K_KP_ENTER)
 BACK = (pygame.K_x, pygame.K_LSHIFT, pygame.K_RSHIFT)
@@ -130,6 +130,8 @@ ASIDE = ("talk", "bullets")
 BETWEEN = ("wait", "wait_ready", "remote_bar", "resolving", "joining")   # they stay as they are in these, a moment
 ASIDE_TIME, ASIDE_DROP, ASIDE_WAIT = 0.4, 274, 0.6
 BOXES_Y = 386                       # the party's boxes, up
+BUBBLE_W = 520                      # the longest line of what an enemy says
+UNDER_W = 700                       # ...and of what stands under the bullet box
 PANEL_TOP = 340                     # nothing that slides is drawn above this
 TP_SLIDE = 110                      # the TP bar slides in from the left
 TP_RISE = 5.0                       # (19e fix 1) TP gained eases in: the gap closes at this rate (per second)...
@@ -1627,21 +1629,28 @@ class BattleScreen:
             active = self.phase == "choose" and i == self.member
             pygame.draw.rect(surface, (0, 0, 0), rect)
             pygame.draw.rect(surface, YELLOW if active else GREY, rect, width=2)
-            name = self.small.render(member.name, True, YELLOW if active else WHITE)
-            surface.blit(name, (rect.x + 10, rect.y + 8))
-            bar = pygame.Rect(rect.x + 130, rect.y + 12, 90, 20)
-            surface.fill(HP_BG, bar)
-            shown, lag, _wait = self.bars.get(id(member)) or (max(0, member.hp), max(0, member.hp), 0)
-
-            def width_of(v: float):
-                return round(bar.width * max(0.0, min(float(member.max_hp), v)) / member.max_hp)
-            if lag > shown:   # (19d) what was just lost, catching up a moment later
-                surface.fill(LAG_COLOUR, (bar.x, bar.y, width_of(lag), bar.height))
-            surface.fill((255, 255, 0) if not member.down else RED, (bar.x, bar.y, width_of(shown), bar.height))
-            text = "DOWN" if member.down else f"{round(shown)}/{member.max_hp}"
-            value = self.small.render(text, True, RED if member.down else WHITE)
-            surface.blit(value, (bar.right + 8, rect.y + 8))
+            self._draw_hp(surface, rect, member.name, id(member), member.hp, member.max_hp, YELLOW if active else WHITE, member.down)
             self._draw_buffs(surface, rect, member)
+
+    def _names_here(self):
+        """Everyone's names, for lines that have to be shorter."""
+        return [m.name for m in self.fight.party] + [f.name for f in self.fight.foes]
+
+    def _draw_hp(self, surface, rect, name, key, hp, max_hp, colour, down=False):
+        """What's in somebody's box: their name, shortened when it's long, then the bar, which gives way to big numbers."""
+        room = self.small.size(f"{max_hp}/{max_hp}")[0]
+        bar = pygame.Rect(rect.x + 130, rect.y + 12, max(16, min(90, rect.width - 148 - room)), 20)
+        surface.blit(self.small.render(short_name(self.small, name, bar.x - rect.x - 18), True, colour), (rect.x + 10, rect.y + 8))
+        surface.fill(HP_BG, bar)
+        shown, lag, _wait = self.bars.get(key) or (max(0, hp), max(0, hp), 0)
+
+        def width_of(v: float):
+            return round(bar.width * max(0.0, min(float(max_hp), v)) / max(1, max_hp))
+        if lag > shown:   # (19d) what was just lost, catching up a moment later
+            surface.fill(LAG_COLOUR, (bar.x, bar.y, width_of(lag), bar.height))
+        surface.fill((255, 255, 0) if not down else RED, (bar.x, bar.y, width_of(shown), bar.height))
+        text = fit_text(self.small, "DOWN" if down else f"{max(0, round(shown))}/{max_hp}", rect.right - bar.right - 16)
+        surface.blit(self.small.render(text, True, RED if down else WHITE), (bar.right + 8, rect.y + 8))
 
     @staticmethod
     def _draw_buffs(surface, rect, who):
@@ -1671,7 +1680,7 @@ class BattleScreen:
         surface.blit(self.menu_back, rect)
         if self.mode == "commands":
             self._draw_commands(surface)
-            text = fit_text(self.font, self.flavor, rect.width - 80)
+            text = fit_line(self.font, self.flavor, self._names_here(), rect.width - 80)
             surface.blit(self.font.render(text, True, WHITE), (rect.x + 40, rect.y + 30))
             return
         if self._buttons_stay():
@@ -1694,8 +1703,8 @@ class BattleScreen:
                 self._draw_foe_bars(surface, foes[i], x + 330, y)
             else:
                 d: Any = self.small.render(detail, True, GREY if enabled else DISABLED) if detail else None
-                if columns > 1:   # (19f.2: a name of your own can be long)
-                    label = fit_text(self.font, label, col_w - 48 - (d.get_width() + 8 if d is not None else 0))
+                room = col_w - 48 if columns > 1 else 400 if d is not None else rect.width - 110
+                label = fit_text(self.font, label, room - (d.get_width() + 8 if d is not None else 0))   # (19f.2: a name of your own can be long)
                 surface.blit(self.font.render(label, True, colours[i] if enabled else DISABLED), (x, y))
                 if d is not None:
                     surface.blit(d, (x + (col_w - 40 if columns > 1 else 400) - d.get_width(), y + 6))
@@ -1749,11 +1758,12 @@ class BattleScreen:
         """An enemy's name in a list: yellow when it can be spared, blue when it's TIRED (19f.1), half
         and half when it's both, as in DELTARUNE."""
         colour = YELLOW if foe.sparable else TIRED_COLOUR if foe.tired else WHITE
-        name = self.font.render(fit_text(self.font, foe.name, 310), True, colour)
+        shown = short_name(self.font, foe.name, 310)
+        name = self.font.render(shown, True, colour)
         surface.blit(name, (x, y))
         if foe.sparable and foe.tired:
             half = name.get_width() // 2
-            blue = self.font.render(fit_text(self.font, foe.name, 310), True, TIRED_COLOUR)
+            blue = self.font.render(shown, True, TIRED_COLOUR)
             surface.blit(blue, (x + half, y), (half, 0, blue.get_width() - half, blue.get_height()))
 
     MERCY_BARS = True
@@ -1807,8 +1817,8 @@ class BattleScreen:
     def _draw_bar(self, surface):
         rect = self.box.bottom_rect
         surface.blit(self.menu_back, rect)
-        who = self.small.render(f"{self.striker.name} attacks {self.target.name}: press Z on the mark",
-                                True, GREY)
+        who = self.small.render(fit_line(self.small, f"{self.striker.name} attacks {self.target.name}: press Z on the mark",
+                                         (self.striker.name, self.target.name), BAR.width), True, GREY)
         surface.blit(who, (BAR.x, BAR.y - 40))
         pygame.draw.rect(surface, (0, 0, 0), BAR)
         pygame.draw.rect(surface, WHITE, BAR, width=2)
@@ -1819,14 +1829,21 @@ class BattleScreen:
             surface.fill(WHITE, (x - 3, BAR.y - 6, 6, BAR.height + 12))
 
     def _draw_bubbles(self, surface):
-        for foe, text in self.bubbles:
+        below = 0
+        for foe, text in self.bubbles:   # (20.5b fix 1: a long one takes more lines, and starts under the one before)
             x, y = self._foe_spot(foe)
-            label = self.small.render(text, True, (0, 0, 0))
-            rect = label.get_rect(midright=(x - 70, y - 80)).inflate(24, 16)
+            lines = wrap_text(self.small, text, BUBBLE_W)
+            line_h = self.small.get_height()
+            widest: int = max(self.small.size(line)[0] for line in lines)
+            rect = pygame.Rect(0, 0, widest + 24, line_h * len(lines) + 16)
+            rect.midright = (x - 58, y - 80)
+            rect.top = max(rect.top, below, 8)
+            below = rect.bottom + 6
+            at = max(rect.top + 10, min(rect.bottom - 10, y - 80))
             pygame.draw.rect(surface, WHITE, rect)
-            pygame.draw.polygon(surface, WHITE, [(rect.right - 2, rect.centery - 8), (rect.right - 2, rect.centery + 8),
-                                                 (rect.right + 16, rect.centery)])
-            surface.blit(label, label.get_rect(center=rect.center))
+            pygame.draw.polygon(surface, WHITE, [(rect.right - 2, at - 8), (rect.right - 2, at + 8), (rect.right + 16, at)])
+            for i, line in enumerate(lines):
+                surface.blit(self.small.render(line, True, (0, 0, 0)), (rect.x + 12, rect.y + 8 + i * line_h))
 
     def _draw_bullets(self, surface, soul=True):
         left, top, width, height = self._drawn_box()   # (19d: growing or shrinking to the attack's size)

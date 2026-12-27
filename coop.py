@@ -45,13 +45,13 @@ from abilities import BOOSTS, clean_buffs
 import builtabilities as ba   # (19f.2)
 from battle import SPELLS, BattleDef, BattleError, Fight, Member, apply_effect
 from battlerelay import LEFT_REASON, MAX_PLAYERS
-from battlescreen import BACK, PARRY_COLOUR, RESOLVED_POSES, TALK_TIME, BattleScreen, _fire, _move
+from battlescreen import BACK, PARRY_COLOUR, RESOLVED_POSES, TALK_TIME, UNDER_W, BattleScreen, _fire, _move
 import souldraw   # (19a)
 import soulstates
 from bullets import Wave
 from companions import own_id, read_companion   # (20c)
 from duelrules import take_kind   # (19f.1; moved there in 20.5a)
-from ui import DISABLED, GREY, WHITE, YELLOW, fit_text, wrap_text
+from ui import DISABLED, GREY, WHITE, YELLOW, fit_line, fit_text, wrap_text
 from versions import note as version_note
 
 WAIT_LIMIT = 30.0     # seconds the leader waits for someone's timing bar, or for them to read
@@ -1071,7 +1071,7 @@ class CoopBattleScreen(BattleScreen):
             elif self.phase == "wait" and self.role == "follower" and self.plans:
                 names = [m.name for m in self.fight.party if m.pid in self.waiting_ids and m.remote]
                 text = f"* Waiting for {_names(names)}...  (X: change your mind)" if names else text
-            surface.blit(self.font.render(fit_text(self.font, text, rect.width - 80), True, WHITE),
+            surface.blit(self.font.render(fit_line(self.font, text, self._names_here(), rect.width - 80), True, WHITE),
                          (rect.x + 40, rect.y + 30))
         self._draw_clock(surface)
 
@@ -1123,7 +1123,8 @@ class CoopBattleScreen(BattleScreen):
             left, top, width, height = self._drawn_box()   # (19d)
             pygame.draw.rect(surface, (0, 0, 0), (left, top, width, height))
             pygame.draw.rect(surface, DISABLED, (left - 4, top - 4, width + 8, height + 8), width=4)
-            label = self.small.render(self.safe_text or "You're knocked down. The others are dodging.", True, GREY)
+            words = fit_line(self.small, self.safe_text or "You're knocked down. The others are dodging.", self._names_here(), UNDER_W)
+            label = self.small.render(words, True, GREY)
             surface.blit(label, label.get_rect(midtop=(left + width // 2, top + height + 14)))
         state = self.wave.state if self.wave is not None else None
         for pid, (x, y, when, *colour) in self.ghosts.items():

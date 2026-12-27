@@ -20,7 +20,7 @@ from coop import draw_clock
 from duel import DuelScreen
 from duelrules import listed
 import ui   # (ui.GLIDE)
-from ui import GREY, WHITE, YELLOW, fit_text
+from ui import GREY, WHITE, YELLOW, fit_line, fit_text
 
 KEYS_EVERY = 0.05        # seconds between two messages of keys
 VERDICTS = ("SPARE", "FINISH")
@@ -214,7 +214,7 @@ class SeriousScreen(DuelScreen):
         rect = self.box.bottom_rect.move(0, self._ui_dy())
         surface.blit(self.menu_back, rect)
         name = self.fight.foes[0].name
-        surface.blit(self.font.render(fit_text(self.font, f"* What happens to {name}?", rect.width - 80), True, WHITE), (rect.x + 40, rect.y + 26))
+        surface.blit(self.font.render(fit_line(self.font, f"* What happens to {name}?", (name,), rect.width - 80), True, WHITE), (rect.x + 40, rect.y + 26))
         for i, word in enumerate(VERDICTS):
             image = self.font.render(word, True, (YELLOW if i == 0 else RED) if i == self.picked else WHITE)
             x = rect.x + rect.width * (1 + 2 * i) // 4 - image.get_width() // 2
@@ -224,4 +224,4 @@ class SeriousScreen(DuelScreen):
         theirs = "" if self.stakes[1] == "nothing" else f" Their stake is lost: {self.stakes[1]}."
         about = (f"{name} stays here with a little HP." + ("" if self.stakes == ("nothing", "nothing") else " Everyone keeps their stake.")
                  if self.picked == 0 else f"{name} wakes up where they last saved.{theirs}")
-        surface.blit(self.small.render(fit_text(self.small, about, rect.width - 80), True, GREY), (rect.x + 40, rect.bottom - 44))
+        surface.blit(self.small.render(fit_line(self.small, about, (name,), rect.width - 80), True, GREY), (rect.x + 40, rect.bottom - 44))

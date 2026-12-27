@@ -858,7 +858,7 @@ class PartsEditor(VesselMaker):
     def _draw_outfits(self, surface):
         words = "A whole set, with a body of its own." if self.pack.kind == "set" else "Parts for the game's body." \
             if self.pack.base == "starter" else f"Parts for the body of {self.parts.name}."
-        self._text(surface, words + " " + FIRST, (VIEW.x, VIEW.y + 4), GREY)
+        self._text(surface, fit_text(self.small, words + " " + FIRST, VIEW.width), (VIEW.x, VIEW.y + 4), GREY)
         if self.others:
             names = {"starter": "The game's body", **{p.id: p.name for p in self.others}}
             values = list(names)

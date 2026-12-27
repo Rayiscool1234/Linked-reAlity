@@ -363,7 +363,7 @@ class BattleEditor(FormEditor):
         self.scene_rect = pygame.Rect(STAGE.x, top, width, height)
         label = "Preview" + ("" if background is not None or not self.model.get("background")
                              else f": background '{self.model['background']}' not found")
-        self._text(surface, label, (STAGE.x + 10, STAGE.y + 8), GREY, font=self.tiny)
+        self._text(surface, fit_text(self.tiny, label, STAGE.width - 20), (STAGE.x + 10, STAGE.y + 8), GREY, font=self.tiny)
         names = ", ".join(e.name for e in self.enemies) or "no enemies yet"
         self._text(surface, fit_text(self.tiny, f"You{', ' + ', '.join(a.name for a in self.battle.party) if self.battle and self.battle.party else ''}"
                                      f"  vs  {names}", STAGE.width - 20),

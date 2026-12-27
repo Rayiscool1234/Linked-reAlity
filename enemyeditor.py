@@ -533,7 +533,7 @@ class EnemyEditor(FormEditor):
         if self.sheet is None:
             label = "No look: a placeholder (Look tab)" if not self.enemy.sprite else \
                 f"The look '{self.enemy.sprite}' can't be shown (Look tab)"
-        self._text(surface, label, (STAGE.x + 10, STAGE.y + 8), GREY, font=self.tiny)
+        self._text(surface, fit_text(self.tiny, label, STAGE.width - 20), (STAGE.x + 10, STAGE.y + 8), GREY, font=self.tiny)
         if self.shown is not None and self.shown[0] == "bubble":
             self._draw_bubble(surface, self.shown[1], (x + round(image.get_width() * 0.35) + 20,
                                                        y - image.get_height() + 10))
@@ -561,9 +561,9 @@ class EnemyEditor(FormEditor):
             if left - b.r <= b.x <= left + width + b.r and top - b.r <= b.y <= top + height + b.r:
                 souldraw.draw_bullet(surface, b)
         souldraw.draw_over(surface, wave)
-        self._text(surface, f"{self.preview['name']} at strength {self.preview['strength']:.1f}: arrow keys move, "
-                   f"Space or Escape stops. Hits: {self.preview['hits']}",
-                   (STAGE.x + 10, STAGE.y + 8), GREY, font=self.tiny)
+        words = f" at strength {self.preview['strength']:.1f}: arrow keys move, Space or Escape stops. Hits: {self.preview['hits']}"
+        name = fit_text(self.tiny, self.preview["name"], STAGE.width - 20 - self._width(words, self.tiny))
+        self._text(surface, name + words, (STAGE.x + 10, STAGE.y + 8), GREY, font=self.tiny)
 
     def _draw_box(self, surface):
         pygame.draw.rect(surface, (0, 0, 0), BOX)

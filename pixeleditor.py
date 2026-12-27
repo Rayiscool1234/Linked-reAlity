@@ -1244,8 +1244,8 @@ class PixelEditor(EditorParts):
         x, y = PANEL.x + 8, PANEL.y + 330
         frames = self.track.frames
         label = "Tiles" if self.kind == "tile" else "Frames"
-        self._text(surface, f"{label}: {self.track.label}" if len(self.tracks) > 1 or self.kind != "tile" else label,
-                   (x, y), WHITE)
+        shown = f"{label}: {self.track.label}" if len(self.tracks) > 1 or self.kind != "tile" else label
+        self._text(surface, fit_text(self.small, shown, PANEL.right - 90 - x), (x, y), WHITE)
         self._text(surface, f"{self.index + 1} of {len(frames)}", (PANEL.right - 10, y + 2), GREY, font=self.tiny,
                    right=True)
         y += 26

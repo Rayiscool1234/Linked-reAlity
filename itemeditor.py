@@ -213,7 +213,7 @@ class ItemEditor(FormEditor):
         box = pygame.Rect(VIEW.x, y + 22, VIEW.width, 220)
         _frame(surface, box)
         name = item.name if item is not None else self.model.get("name", "")
-        self._text(surface, name, (box.x + 30, box.y + 18), YELLOW, font=self.font)
+        self._text(surface, fit_text(self.font, name, box.width - 60), (box.x + 30, box.y + 18), YELLOW, font=self.font)
         kind_line = lib.TYPE_NAMES.get(item.type if item else "item", "Item")
         if item is not None and item.type == "consumable" and item.heal:
             kind_line += f" - heals {item.heal} HP"
@@ -248,7 +248,8 @@ class ItemEditor(FormEditor):
         else:
             lines = [("No worth: shops only sell it at a price they set,", GREY),
                      ("and only buy it if they set a buy price.", GREY)]
-        self._text(surface, fit_text(self.font, name, 380), (shop.x + 30, shop.y + 20), WHITE, font=self.font)
+        price = self._width(f"{worth}{money}", self.font) + 16 if worth else 0
+        self._text(surface, fit_text(self.font, name, min(380, shop.width - 60 - price)), (shop.x + 30, shop.y + 20), WHITE, font=self.font)
         if worth and (item is None or item.type != "key"):
             self._text(surface, f"{worth}{money}", (shop.right - 30, shop.y + 20), WHITE, font=self.font, right=True)
         for i, (text, color) in enumerate(lines):

@@ -502,9 +502,11 @@ class Chat:
         self.input.draw(surface)
         if self.alerting and int(self.input.frames // 15) % 2 == 0:
             label = self.small.render("Bullets incoming!", True, (255, 90, 90))
-            bottom = (self.input.area_top - 10) if self.input.visible and not self.input.top \
-                else surface.get_height() - 30
-            box = label.get_rect(midbottom=(surface.get_width() // 2, bottom)).inflate(20, 10)
+            box = label.get_rect(midbottom=(surface.get_width() // 2, surface.get_height() - 30)).inflate(20, 10)
+            if self.input.visible:   # (beside what's being typed; 20.5b fix 1: under it, when that's at the top)
+                box.midbottom = (box.centerx, self.input.area_top - 5)
+                if self.input.top:
+                    box.midtop = (box.centerx, self.input.area_bottom + 10)
             pygame.draw.rect(surface, (0, 0, 0), box)
             pygame.draw.rect(surface, (255, 90, 90), box, width=2)
             surface.blit(label, label.get_rect(center=box.center))
@@ -515,7 +517,8 @@ class Chat:
                 "T: chat   L: chat log" if self.hint > 0 and not self.input.visible else None)
         if note:
             text = self.small.render(note, True, OOC_COLOR if unread else GREY)
-            box = text.get_rect(topright=(surface.get_width() - 24, 24)).inflate(16, 8)
+            top = self.input.area_bottom + 14 if self.input.visible and self.input.top else 24
+            box = text.get_rect(topright=(surface.get_width() - 24, top)).inflate(16, 8)
             pygame.draw.rect(surface, (0, 0, 0), box)
             pygame.draw.rect(surface, OOC_COLOR if unread else DISABLED, box, width=2)
             surface.blit(text, text.get_rect(center=box.center))
@@ -567,6 +570,10 @@ class ChatInput:
     @property
     def area_top(self):
         return min(self.rect.top, self.strip_area.top) if self.faces else self.rect.top
+
+    @property
+    def area_bottom(self):
+        return max(self.rect.bottom, self.strip_area.bottom) if self.faces else self.rect.bottom
 
     def open(self, faces, face, text="", swallow=None):
         self.visible = True
@@ -706,7 +713,8 @@ class ChatInput:
             _shade(surface, self.strip_area, 215)
             pygame.draw.rect(surface, DISABLED, self.strip_area, width=2)
             self.strip.draw(surface)
-            label = self.small.render(f"Face: {self.faces.label(self.face)}    Ctrl+1-9 or click", True, GREY)
+            words = fit_text(self.small, f"Face: {self.faces.label(self.face)}    Ctrl+1-9 or click", self.strip_area.right - self.strip.rect.right - 34)
+            label = self.small.render(words, True, GREY)
             surface.blit(label, label.get_rect(midleft=(self.strip.rect.right + 24, self.strip.rect.centery)))
         rect = self.rect
         _shade(surface, rect, 230)

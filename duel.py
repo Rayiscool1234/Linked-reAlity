@@ -38,7 +38,7 @@ import pygame
 from abilities import clean_buffs
 import builtabilities as ba   # (19f.2)
 from battle import BattleDef, EnemyDef, Fight, Member
-from battlescreen import (BACK, BOX_SHAKE, BOXES_Y, LAG_COLOUR, PARRY_COLOUR, BattleScreen, _fire, _move,
+from battlescreen import (BACK, BOX_SHAKE, BOXES_Y, PARRY_COLOUR, UNDER_W, BattleScreen, _fire, _move,
                           plan_look)
 import effects   # (19d)
 import souldraw   # (19a)
@@ -48,7 +48,7 @@ from bullets import Wave
 from coop import WAIT_LIMIT, draw_clock
 from duelrules import DUEL_SPELLS, STRENGTH_LOW, listed, take_kind   # (20.5a: the rules moved there)
 from ownattacks import OWN
-from ui import GREY, WHITE, fit_text, wrap_text
+from ui import GREY, WHITE, fit_line, wrap_text
 
 SOUL_EVERY = 0.05
 SLACK = 4.0
@@ -752,7 +752,7 @@ class DuelScreen(BattleScreen):
         if self.phase == "wait":
             rect = self.box.bottom_rect.move(0, self._ui_dy())   # (19d: it slides with the rest)
             surface.blit(self.menu_back, rect)
-            surface.blit(self.font.render(fit_text(self.font, self.wait_text or "* ...", rect.width - 80), True, WHITE),
+            surface.blit(self.font.render(fit_line(self.font, self.wait_text or "* ...", self._names_here(), rect.width - 80), True, WHITE),
                          (rect.x + 40, rect.y + 30))
         if self.phase in ("choose", "wait"):
             if self.lead and self.deadline is not None and len(self.plans_in) == 1:
@@ -781,17 +781,7 @@ class DuelScreen(BattleScreen):
                                             effects.gentle_shake(BOX_SHAKE[1], BOX_SHAKE[0])[0])   # (19e)
             pygame.draw.rect(surface, (0, 0, 0), rect)
             pygame.draw.rect(surface, (255, 255, 0) if active else GREY, rect, width=2)
-            surface.blit(self.small.render(name, True, (255, 255, 0) if active else WHITE), (rect.x + 10, rect.y + 8))
-            bar = pygame.Rect(rect.x + 130, rect.y + 12, 90, 20)
-            surface.fill((120, 20, 20), bar)
-            shown, lag, _wait = self.bars.get(key) or (max(0, hp), max(0, hp), 0)
-
-            def width_of(value: float):
-                return round(bar.width * max(0.0, min(float(max_hp), value)) / max(1, max_hp))
-            if lag > shown:
-                surface.fill(LAG_COLOUR, (bar.x, bar.y, width_of(lag), bar.height))
-            surface.fill((255, 255, 0), (bar.x, bar.y, width_of(shown), bar.height))
-            surface.blit(self.small.render(f"{max(0, round(shown))}/{max_hp}", True, WHITE), (bar.right + 8, rect.y + 8))
+            self._draw_hp(surface, rect, name, key, hp, max_hp, (255, 255, 0) if active else WHITE)
             self._draw_buffs(surface, rect, me if i == 0 else foe)   # (19f.1)
 
     def _draw_bullets(self, surface, soul=True):
@@ -810,7 +800,8 @@ class DuelScreen(BattleScreen):
             souldraw.draw_soul(surface, self.ghost[0], self.ghost[1], self.ghost[3] if len(self.ghost) > 3 else "red",
                                outline=self.wave.state, size=self.fight.foes[0].soul_size,   # (19f.2)
                                flip=souldraw.soul_flip(self.wave, len(self.ghost) > 4 and self.ghost[4]))
-        label = self.small.render(f"{self.fight.foes[0].name} is dodging your attack!", True, GREY)
+        name = self.fight.foes[0].name
+        label = self.small.render(fit_line(self.small, f"{name} is dodging your attack!", (name,), UNDER_W), True, GREY)
         surface.blit(label, label.get_rect(midtop=(left + width // 2, top + height + 14)))
         return None
 

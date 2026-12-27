@@ -534,9 +534,10 @@ class ShopScreen:
             selected = index == self.index
             color = YELLOW if selected else WHITE if enabled else DISABLED
             y = LEFT.y + 26 + row * ROW_H
-            surface.blit(self.font.render(fit_text(self.font, label, 520), True, color), (LEFT.x + 70, y))
-            if right:
-                image = self.font.render(right, True, color)
+            image: Any = self.font.render(right, True, color) if right else None
+            room = LEFT.width - 110 - (image.get_width() + 16 if image is not None else 0)
+            surface.blit(self.font.render(fit_text(self.font, label, min(520, room)), True, color), (LEFT.x + 70, y))
+            if image is not None:
                 surface.blit(image, (LEFT.right - 40 - image.get_width(), y))
             if selected:
                 _heart(surface, *ui.GLIDE.at((id(self), "list", self.mode), LEFT.x + 34, y + 8))
@@ -592,7 +593,7 @@ class ShopScreen:
         if item.type == "key":
             lines.append(("A key item", GREY))
         for text, color in lines:
-            surface.blit(self.small.render(text, True, color), (x, y))
+            surface.blit(self.small.render(fit_text(self.small, text, INFO.width - 48), True, color), (x, y))
             y += 30
         y += 6
         from textmarkup import parse
@@ -605,7 +606,7 @@ class ShopScreen:
                 y += 28
         have = view.have(offer.item_id)
         left = "" if offer.left is None else f"   Left: {offer.left}"
-        surface.blit(self.small.render(f"You have {have}{left}", True, GREY), (x, INFO.bottom - 44))
+        surface.blit(self.small.render(fit_text(self.small, f"You have {have}{left}", INFO.width - 48), True, GREY), (x, INFO.bottom - 44))
 
 
 class _TalkContext:

@@ -12,7 +12,7 @@ anybody's, and the money is shared by a side's players. Companions can be switch
 from typing import Any
 
 from shopscreen import GREEN
-from ui import DISABLED, GREY, WHITE, YELLOW, fit_text, play_sound, wrap_text
+from ui import DISABLED, GREY, WHITE, YELLOW, fit_line, play_sound, short_name, wrap_text
 from tradescreen import BAG, YOURS, TradeScreen
 
 ABOUT = ("Whoever wins can spare the other (everyone keeps their stake) or finish them (the winner gets both). "
@@ -135,15 +135,15 @@ class StakesScreen(TradeScreen):
         by: Any = (self.sides.get("by") or [None, None])[0 if ours else 1]
         surface.blit(self.side_back, rect)
         first = str(people[0][0]) if people else "?"
-        surface.blit(self.font.render(fit_text(self.font, f"{first}'s side", rect.width - 60), True, YELLOW), (rect.x + 30, rect.y + 22))
+        surface.blit(self.font.render(fit_line(self.font, f"{first}'s side", (first,), rect.width - 60), True, YELLOW), (rect.x + 30, rect.y + 22))
         x, y = rect.x + 30, rect.y + 66
         for name, sure in people:
-            surface.blit(self.small.render(fit_text(self.small, str(name), 180), True, WHITE), (x, y))
+            surface.blit(self.small.render(short_name(self.small, name, 180), True, WHITE), (x, y))
             surface.blit(self.small.render("Confirmed" if sure else "Not yet", True, GREEN if sure else GREY), (x + 190, y))
             y += 26
         off = bool(self.sides.get("crew_no"))
         for name in crew:
-            surface.blit(self.small.render(fit_text(self.small, str(name), 180), True, DISABLED if off else GREY), (x, y))
+            surface.blit(self.small.render(short_name(self.small, name, 180), True, DISABLED if off else GREY), (x, y))
             surface.blit(self.small.render("stays out" if off else "companion", True, DISABLED if off else GREY), (x + 190, y))
             y += 26
         x = rect.x + 350
@@ -156,7 +156,7 @@ class StakesScreen(TradeScreen):
             if len(people) > 1:
                 lines.append((f"({self._money(self.sides.get('share') or 0)} from {self.me})" if ours else f"(shared by {len(people)})", GREY))
         for i, (text, colour) in enumerate(lines or [("Nothing yet", GREY)]):
-            surface.blit(self.small.render(fit_text(self.small, text, rect.right - x - 26), True, colour), (x, rect.y + 92 + i * 26))
+            surface.blit(self.small.render(fit_line(self.small, text, (by or self.me, self.me), rect.right - x - 26), True, colour), (x, rect.y + 92 + i * 26))
 
     def _draw_words(self, surface):
         super()._draw_words(surface)

@@ -31,7 +31,7 @@ import soulstates
 from overworld import DOWN_KEYS, LEFT_KEYS, RIGHT_KEYS, UP_KEYS, ZOOM
 from patterns import PatternBook
 from placelib import GAME_NAMES
-from ui import GREY, WHITE, YELLOW, Button, Label, Menu, Row, TextBlock, fit_text
+from ui import GREY, WHITE, YELLOW, Button, Label, Menu, Row, TextBlock, fit_line, fit_text, short_name
 
 ABOUT = {
     "dodge": "Everyone's heart is in one box and dodges the same bullets, faster and faster. Three hits and you're out; "
@@ -187,7 +187,7 @@ class GamesPlay:
             self.count_label = Label(self._count_text(names), self.small, color=GREEN)
             menu.add(self.count_label)
         elif info.get("phase"):
-            menu.add(Label("One is going on right now: " + ", ".join(names)[:60], self.small, color=GREY))
+            menu.add(Label(fit_line(self.small, "One is going on right now: " + ", ".join(names), names, 900), self.small, color=GREY))
         elif info.get("why"):
             menu.add(Label(info["why"], self.small, color=GREY))
         buttons = []
@@ -214,7 +214,8 @@ class GamesPlay:
     def _count_text(self, names):
         left = math.ceil(max(0.0, self.until - self.time)) if self.lobby is not None else \
             math.ceil(max(0.0, self.sign.get("until", 0) - self.time)) if self.sign else 0
-        return f"Starts in {left}.  In: {', '.join(str(n)[:20] for n in names)}"[:110]
+        names = [str(n)[:20] for n in names]
+        return fit_line(self.small, f"Starts in {left}.  In: {', '.join(names)}", names, 1000)
 
     # --- What the server says ---
 
@@ -463,7 +464,7 @@ class GamesPlay:
         for n, (key, heart) in enumerate(rows[:12]):   # who's still in, with their lives
             y = top + n * 30
             out = heart["out"] is not None
-            name = fit_text(self.small, heart["name"], 170)
+            name = short_name(self.small, heart["name"], 170)
             self._text(screen, name, (left - 230, y), GREY if out else YELLOW if key == self.you else WHITE, left=True)
             if out:
                 self._text(screen, clock_text(heart["out"]), (left - 40, y), GREY)
@@ -485,11 +486,12 @@ class GamesPlay:
         box.center = (self.size[0] // 2, BOX_CENTER[1])
         pygame.draw.rect(screen, (0, 0, 0), box)
         pygame.draw.rect(screen, WHITE, box, width=4)
-        names = " and ".join(str(w.get("name", "?"))[:20] for w in r["winners"][:3])
+        winners = [str(w.get("name", "?"))[:20] for w in r["winners"][:3]]
+        names = " and ".join(winners)
         alone = len(r["rows"]) == 1 and not r["winners"]
         title = "You won!" if r["mine"] else f"{names} won!" if names else \
             f"You lasted {clock_text(r['rows'][0].get('t') or 0)}!" if alone else "It's over."
-        self._text(screen, title, (box.centerx, box.y + 18), YELLOW, self.font)
+        self._text(screen, fit_line(self.font, title, winners, box.width - 40), (box.centerx, box.y + 18), YELLOW, self.font)
         for n, row in enumerate([] if alone else r["rows"]):
             self._text(screen, f"{n + 1}. {str(row.get('name', '?'))[:20]}   {clock_text(row.get('t') or 0)}", (box.centerx, box.y + 66 + n * 30),
                        YELLOW if row.get("id") == self.you else WHITE)
@@ -685,6 +687,7 @@ class GamesPlay:
     def _bar(self, screen, lines, y=14):
         """Lines at the top of the screen on a dark band."""
         height = 8 + 30 * len(lines)
+        lines = [(fit_text(self.small, text, self.size[0] - 80), color) for text, color in lines]
         widest: int = max(self.small.size(text)[0] for text, _c in lines)
         width = widest + 40
         band = pygame.Surface((width, height), pygame.SRCALPHA)
@@ -710,8 +713,9 @@ class GamesPlay:
         """Over the room."""
         left = max(0.0, self.until - self.time)
         if self.lobby is not None and not self.menu.visible:
-            names = ", ".join(str(n)[:20] for n in self.lobby.get("names") or [])
-            self._bar(screen, [(f"{GAME_NAMES[self.lobby['game']]} starts in {math.ceil(left)}  -  {names}"[:90], GREEN)])
+            names = [str(n)[:20] for n in self.lobby.get("names") or []]
+            words = f"{GAME_NAMES[self.lobby['game']]} starts in {math.ceil(left)}  -  {', '.join(names)}"
+            self._bar(screen, [(fit_line(self.small, words, names, 900), GREEN)])
         elif self.game == "hide":
             self._draw_hide(screen, left)
         elif self.game == "chairs":

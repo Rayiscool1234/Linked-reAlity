@@ -368,5 +368,5 @@ class FacePreview(Widget):
         pygame.draw.rect(surface, DISABLED, self.box, width=1)
         if self.image is not None:
             surface.blit(self.image, self.image.get_rect(center=self.box.center))
-            label = self.small.render(self.name, True, GREY)
+            label = self.small.render(fit_text(self.small, self.name, self.box.width + 80), True, GREY)
             surface.blit(label, label.get_rect(midtop=(self.box.centerx, self.box.bottom + 6)))

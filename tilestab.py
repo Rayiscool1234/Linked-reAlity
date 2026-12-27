@@ -1024,7 +1024,7 @@ class TilesTab(FormEditor):
             return
         scaled = self._palette_sheet(ts)
         if scaled is None:
-            self._text(surface, f"The picture of {ts.name} can't be loaded.", (x + 8, y + 8), RED)
+            self._text(surface, fit_text(self.small, f"The picture of {ts.name} can't be loaded.", area.width - 16), (x + 8, y + 8), RED)
             return
         scale = self._pal_scale(ts)
         sx, sy = self._clamp_pal(ts, area)

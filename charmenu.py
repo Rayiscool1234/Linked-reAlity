@@ -28,7 +28,7 @@ import pygame
 
 from textbox import HEART, HEART_RED
 from textmarkup import plain_text
-from ui import DISABLED, GREY, WHITE, YELLOW, fit_text, play_sound, wrap_text
+from ui import DISABLED, GREY, WHITE, YELLOW, fit_line, fit_text, play_sound, wrap_text
 
 TABS = ("SELF", "ITEMS", "PARTY", "CONFIG")
 CONFIRM_KEYS = (pygame.K_z, pygame.K_RETURN, pygame.K_KP_ENTER)
@@ -653,10 +653,11 @@ class CharacterMenu:
         {"SELF": self._draw_self, "ITEMS": self._draw_items, "PARTY": self._draw_party,
          "CONFIG": self._draw_config}[TABS[self.tab]](surface)
 
-    def _text(self, surface, text, pos, color=WHITE, small=False, max_width=None):
+    def _text(self, surface, text, pos, color=WHITE, small=False, max_width=None, names=()):
+        """names: whose names are in the text (only their first words, when it's too long)."""
         font_obj = self.small if small else self.font
         if max_width is not None:
-            text = fit_text(font_obj, text, max_width)
+            text = fit_line(font_obj, text, names, max_width)
         image = font_obj.render(text, True, color)
         surface.blit(image, pos)
         return image.get_width()
@@ -670,7 +671,7 @@ class CharacterMenu:
         x = self.card_rect.x + self.edge + 22
         y = self.card_rect.y + self.edge + 12
         inner = self.card_rect.width - 2 * self.edge - 44
-        self._text(surface, self.shown_name, (x, y), max_width=inner)
+        self._text(surface, self.shown_name, (x, y), max_width=inner, names=[self.shown_name])
         y += 50
         hidden = state.limits.hidden if state.limits is not None else (lambda _key: False)
         rows = (("LV", str(state.stat("lv")), "lv"),
@@ -714,7 +715,7 @@ class CharacterMenu:
         col2 = x + 340
         width = self.right_rect.right - self.edge - 28 - x
         crew, companion = self.overworld.state.crew, self.companion
-        self._text(surface, f'"{self.shown_name}"', (x, y), max_width=width - 330 if crew.here else width)
+        self._text(surface, f'"{self.shown_name}"', (x, y), max_width=width - 330 if crew.here else width, names=[self.shown_name])
         if crew.here and not crew.off:   # (20b) whose it is, and the arrows to switch
             for i in range(2):
                 rect = self._switch_rect(i)
@@ -812,7 +813,7 @@ class CharacterMenu:
             if self.focus == "actions" and i == self.action:
                 _draw_heart(surface, rect.x, ty + (self.font.get_height() - 20) // 2)
         if self.companion is not None:   # (20b)
-            word = fit_text(self.small, f"For {self.companion.name}", right - self._action_rect(1).right - 10)
+            word = fit_line(self.small, f"For {self.companion.name}", [self.companion.name], right - self._action_rect(1).right - 10)
             self._text(surface, word, (right - self.small.size(word)[0], self._action_rect(0).y + 10), YELLOW, small=True)
 
     def _draw_party(self, surface):
@@ -826,7 +827,7 @@ class CharacterMenu:
         if self.session is not None:
             self._draw_online(surface, x, y, width)
             return
-        self._text(surface, f"* {self.name}  (you)", (x, y), max_width=width)
+        self._text(surface, f"* {self.name}  (you)", (x, y), max_width=width, names=[self.name])
         y += LINE + 20
         for line in wrap_text(self.small, PARTY_TEXT, width):
             self._text(surface, line, (x, y), GREY, small=True)
@@ -858,7 +859,7 @@ class CharacterMenu:
             elif pid in members:
                 self._draw_member(surface, pid, rect, color, party, names, rooms)
             else:
-                self._text(surface, names.get(pid, "?"), (rect.x + 36, rect.y), color, small=True, max_width=300)
+                self._text(surface, names.get(pid, "?"), (rect.x + 36, rect.y), color, small=True, max_width=300, names=[names.get(pid, "?")])
                 self._text(surface, rooms.get(pid) or "Somewhere", (rect.x + 360, rect.y), GREY, small=True, max_width=width - 360)
         reserve = len([k for k in others if k in crew])   # (20b)
         strangers = len([k for k in others if not isinstance(k, tuple)])
@@ -889,13 +890,14 @@ class CharacterMenu:
 
     def _draw_companion(self, surface, row, rect, color, big):
         """(20b) A companion's row: like a player's when they come along, a line when they're in reserve."""
+        both = [row["name"], row["whose"] or "Companion"]
         whose = f"{row['whose']}'s companion" if row["whose"] else "Companion"
         if not big:
-            self._text(surface, row["name"], (rect.x + 36, rect.y), color, small=True, max_width=300)
-            self._text(surface, f"{whose}, LV {row['lv']}", (rect.x + 360, rect.y), GREY, small=True, max_width=rect.width - 360)
+            self._text(surface, row["name"], (rect.x + 36, rect.y), color, small=True, max_width=300, names=both)
+            self._text(surface, f"{whose}, LV {row['lv']}", (rect.x + 360, rect.y), GREY, small=True, max_width=rect.width - 360, names=both)
             return
-        used = self._text(surface, row["name"], (rect.x + 36, rect.y), color, max_width=300)
-        self._text(surface, whose, (rect.x + 36 + used + 12, rect.y + 6), GREY, small=True, max_width=rect.width - used - 60)
+        used = self._text(surface, row["name"], (rect.x + 36, rect.y), color, max_width=300, names=both)
+        self._text(surface, whose, (rect.x + 36 + used + 12, rect.y + 6), GREY, small=True, max_width=rect.width - used - 60, names=both)
         self._draw_vitals(surface, row, rect.x + 36, rect.y + 34)
 
     def _draw_vitals(self, surface, member, x, y):
@@ -917,8 +919,8 @@ class CharacterMenu:
         member: Any = next((m for m in party["members"] if m["id"] == pid), None) if party is not None else None
         leads = party is not None and party["leader"] == pid
         role = "  LEADS" if leads else ""
-        used = self._text(surface, names.get(pid) or (member["name"] if member else self.name), (rect.x + 36, rect.y), color,
-                          max_width=300)
+        name = names.get(pid) or (member["name"] if member else self.name)
+        used = self._text(surface, name, (rect.x + 36, rect.y), color, max_width=300, names=[name])
         if pid == you or role:
             self._text(surface, ("(you)" if pid == you else "") + role, (rect.x + 36 + used + 12, rect.y + 6), GREY, small=True)
         x, y = rect.x + 36, rect.y + 34
@@ -955,7 +957,7 @@ class CharacterMenu:
             you = entry.get("id") == session.you
             room = str(entry.get("room") or "arriving").replace("_", " ").title()
             label_w = self._text(surface, f"* {name}" + ("  (you)" if you else ""), (x, y),
-                                 YELLOW if you else WHITE, max_width=width - 200)
+                                 YELLOW if you else WHITE, max_width=width - 200, names=[name])
             self._text(surface, room, (x + max(label_w + 24, 360), y + 6), GREY, small=True,
                        max_width=width - max(label_w + 24, 360))
             y += LINE

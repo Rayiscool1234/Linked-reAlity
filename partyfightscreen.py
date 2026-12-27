@@ -22,7 +22,7 @@ import souldraw
 import ui   # (ui.GLIDE)
 from abilities import clean_buffs
 from battle import BattleDef, EnemyDef, Fight, Foe, Member
-from battlescreen import (BACK, BOX_SHAKE, BOXES_Y, CONFIRM, HP_BG, LAG_COLOUR, LEFT, PARRY_COLOUR, RED as DOWN_RED, RIGHT, BattleScreen,
+from battlescreen import (BACK, BOX_SHAKE, BOXES_Y, CONFIRM, HP_BG, LAG_COLOUR, LEFT, PARRY_COLOUR, RED as DOWN_RED, RIGHT, UNDER_W, BattleScreen,
                           _fire, _heart, _move, plan_look)
 from bullets import STEP, Wave
 from coop import draw_clock
@@ -30,7 +30,7 @@ from duelrules import DUEL_SPELLS, STRENGTH_LOW, listed, take_kind
 from ownattacks import OWN
 from seriousscreen import KEYS_EVERY, RED, VERDICTS
 from sprites import placeholder_sheet
-from ui import GREY, WHITE, YELLOW, fit_text, wrap_text
+from ui import GREY, WHITE, YELLOW, fit_line, fit_text, short_name, wrap_text
 
 BOX_W, GAP, MIDDLE = 176, 6, 28      # everyone's HP boxes, and the space between the sides
 NEWS_TIME = 5.0
@@ -725,7 +725,7 @@ class PartyFightScreen(BattleScreen):
         if self.phase == "wait":
             rect = self.box.bottom_rect.move(0, dy)
             surface.blit(self.menu_back, rect)
-            surface.blit(self.font.render(fit_text(self.font, self.wait_text or "* ...", rect.width - 80), True, WHITE), (rect.x + 40, rect.y + 30))
+            surface.blit(self.font.render(fit_line(self.font, self.wait_text or "* ...", self._names_here(), rect.width - 80), True, WHITE), (rect.x + 40, rect.y + 30))
         elif self.phase == "verdict":
             self._draw_verdict(surface, dy)
         if self.phase in ("choose", "wait") and self.clock_until is not None and len(self.asked) == 1:
@@ -734,7 +734,7 @@ class PartyFightScreen(BattleScreen):
             draw_clock(surface, self.small, self.verdict_until - self.time, dy)
         text, when = self.news
         if text and self.time - when < NEWS_TIME:
-            image = self.small.render(fit_text(self.small, text, 700), True, YELLOW)
+            image = self.small.render(fit_line(self.small, text, self._names_here(), UNDER_W), True, YELLOW)
             back = image.get_rect(midtop=(self.size[0] // 2, 14)).inflate(20, 10)
             surface.fill((0, 0, 0), back)
             surface.blit(image, (back.x + 10, back.y + 5))
@@ -772,7 +772,7 @@ class PartyFightScreen(BattleScreen):
         words = "OUT" if who.out else "DOWN" if who.hp <= 0 else f"{round(shown)}/{who.max_hp}"
         value = self.small.render(words, True, DOWN_RED if who.down else WHITE)
         surface.blit(value, (rect.right - 8 - value.get_width(), rect.y + 3))
-        name = fit_text(self.small, who.name, rect.width - 24 - value.get_width())
+        name = short_name(self.small, who.name, rect.width - 24 - value.get_width())
         surface.blit(self.small.render(name, True, YELLOW if active else GREY if who.out else WHITE), (rect.x + 8, rect.y + 3))
         bar = pygame.Rect(rect.x + 8, rect.y + 28, rect.width - 16, 10)
         surface.fill(HP_BG, bar)
@@ -811,7 +811,7 @@ class PartyFightScreen(BattleScreen):
 
     def _under_box(self, surface, words):
         left, top, width, height = self.wave.box
-        label = self.small.render(words, True, GREY)
+        label = self.small.render(fit_line(self.small, words, self._names_here(), UNDER_W), True, GREY)
         surface.blit(label, label.get_rect(midtop=(left + width // 2, top + height + 14)))
 
     def _draw_verdict(self, surface, dy):
@@ -819,7 +819,7 @@ class PartyFightScreen(BattleScreen):
         surface.blit(self.menu_back, rect)
         seat = self.losers[min(self.asking, len(self.losers) - 1)]
         name, many = self.at[seat].name, len(self.losers) > 1
-        surface.blit(self.font.render(fit_text(self.font, f"* What happens to {name}?", rect.width - 220), True, WHITE), (rect.x + 40, rect.y + 22))
+        surface.blit(self.font.render(fit_line(self.font, f"* What happens to {name}?", (name,), rect.width - 220), True, WHITE), (rect.x + 40, rect.y + 22))
         if many:
             count = self.small.render(f"{self.asking + 1} of {len(self.losers)}", True, GREY)
             surface.blit(count, (rect.right - 40 - count.get_width(), rect.y + 30))
@@ -834,7 +834,7 @@ class PartyFightScreen(BattleScreen):
         lines = [f"{name} stays here with a little HP, and keeps their stake." if self.picked == 0 else
                  f"{name} wakes up where they last saved. What they put at stake is lost."] + ([", ".join(said)] if said else [])
         for i, line in enumerate(lines):
-            surface.blit(self.small.render(fit_text(self.small, line, rect.width - 80), True, GREY), (rect.x + 40, rect.bottom - 44 - 24 * (len(lines) - 1 - i)))
+            surface.blit(self.small.render(fit_line(self.small, line, self._names_here(), rect.width - 80), True, GREY), (rect.x + 40, rect.bottom - 44 - 24 * (len(lines) - 1 - i)))
 
 
 def _lines(data):

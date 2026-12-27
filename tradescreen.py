@@ -19,7 +19,7 @@ import pygame
 from gamestate import MAX_ITEM_COUNT
 from shopscreen import BACK, CONFIRM, DOWN, GREEN, LEFT_KEYS, RIGHT_KEYS, UP, _arrow, _heart
 import ui   # (19d fix 1: ui.GLIDE)
-from ui import DISABLED, GREY, WHITE, YELLOW, fit_text, play_sound, wrap_text
+from ui import DISABLED, GREY, WHITE, YELLOW, fit_line, fit_text, play_sound, wrap_text
 
 MAX_LINES = 12              # different things on each side (trades.py checks it too)
 MAX_MONEY = 999_999
@@ -35,6 +35,7 @@ CHOICES = ("Add", "Take back", "Money", "Confirm", "Cancel")
 
 
 class TradeScreen:
+    me = ""                 # (the stakes screen shows both names)
     trade_id: int
     name: str
     world: Any
@@ -440,7 +441,7 @@ class TradeScreen:
         surface.blit(self.side_back, rect)
         status = self.small.render("Confirmed" if ok else "Not confirmed yet", True, GREEN if ok else GREY)
         surface.blit(status, (rect.right - 30 - status.get_width(), rect.y + 30))
-        surface.blit(self.font.render(fit_text(self.font, title, rect.width - 90 - status.get_width()), True, YELLOW),
+        surface.blit(self.font.render(fit_line(self.font, title, (self.me, self.name), rect.width - 90 - status.get_width()), True, YELLOW),
                      (rect.x + 30, rect.y + 22))
         lines = [self._line(item_id, count) for item_id, count in offer["items"]]
         if offer["money"]:
@@ -466,7 +467,7 @@ class TradeScreen:
     def _draw_money(self, surface):
         image = self.font.render(f"<  {self.typed or '0'}  >", True, YELLOW)
         surface.blit(image, (BAG.centerx - image.get_width() // 2, BAG.y + 150))
-        hint = self.small.render(f"{self._have()}   Left/right: 1   Up/down: 10   or type it", True, GREY)
+        hint = self.small.render(fit_text(self.small, f"{self._have()}   Left/right: 1   Up/down: 10   or type it", BAG.width - 40), True, GREY)
         surface.blit(hint, (BAG.centerx - hint.get_width() // 2, BAG.y + 210))
         hint = self.small.render("Z: put it in   X: back", True, GREY)
         surface.blit(hint, (BAG.centerx - hint.get_width() // 2, BAG.y + 246))
@@ -547,7 +548,7 @@ class TradeScreen:
             selected = i == self.index and self.mode == "menu"
             color = YELLOW if selected else WHITE if enabled else DISABLED
             y = MENU.y + 26 + i * 44
-            surface.blit(self.font.render(self._choice_label(choice), True, color), (MENU.x + 70, y))
+            surface.blit(self.font.render(fit_text(self.font, self._choice_label(choice), MENU.width - 100), True, color), (MENU.x + 70, y))
             if selected:
                 _heart(surface, *ui.GLIDE.at((id(self), "menu"), MENU.x + 34, y + 8))
             self.hot.append((pygame.Rect(MENU.x + 30, y - 4, MENU.width - 60, 44), "menu", i,

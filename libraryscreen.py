@@ -28,7 +28,7 @@ import libitems
 from editorkit import DARK, OK, RED, WARN, EditorParts, Hot, tail
 from libraryclient import LibraryClient
 from paths import FONTS_DIR
-from ui import GREY, WHITE, YELLOW, clip_key, fit_text, wrap_text
+from ui import GREY, WHITE, YELLOW, clip_key, fit_line, fit_text, wrap_text
 
 TOP = pygame.Rect(0, 0, 1280, 50)
 GRID = pygame.Rect(10, 130, 860, 580)
@@ -592,18 +592,27 @@ class LibraryScreen(EditorParts):
             self._draw_details(surface)
         pygame.draw.line(surface, DARK, (0, TOP.bottom), (1279, TOP.bottom))
         pygame.draw.line(surface, DARK, (PANEL.left - 6, TOP.bottom), (PANEL.left - 6, 719))
-        if self.busy:
-            self._text(surface, self.busy, (GRID.right - 6, 98), YELLOW, font=self.tiny, right=True)
         self._draw_flash(surface)
         self._draw_help(surface)
 
-    def _lines(self, surface, paragraphs, x, y, width, color=GREY, font=None):
+    def _lines(self, surface, paragraphs, x, y, width, color=GREY, font=None, bottom: Any = None, most: Any = None):
+        """bottom: nothing goes below it; most: lines for each paragraph. What doesn't fit ends in "...", and is
+        shown whole while the mouse is over it."""
         font = font or self.small
+        step = font.get_height() + 2
         for paragraph in paragraphs:
-            for line in wrap_text(font, paragraph, width):
+            lines, top = wrap_text(font, paragraph, width), y
+            room = len(lines) if bottom is None else max(0, (bottom - y) // step)
+            room = min(room, most or room)
+            if len(lines) > room:
+                lines = lines[:room]
+                if lines:
+                    lines[-1] = fit_text(font, lines[-1] + " ...", width)
+                    self.hot.append(Hot(pygame.Rect(x, top, width, step * room), None, paragraph))
+            for line in lines:
                 self._text(surface, line, (x, y), color, font=font)
-                y += font.get_height() + 2
-            y += 4
+                y += step
+            y += 4 if lines else 0
         return y
 
     def _draw_top(self, surface):
@@ -615,12 +624,14 @@ class LibraryScreen(EditorParts):
             who = (f"   as {you['name']} #{you.get('code', '')}" if you.get("name") else
                    f"   as #{you.get('code', '')} (no name yet)") + (" (owner)" if self.owner else "")
         self._text(surface, fit_text(self.small, f"on {self.server}{who}", 700), (x, 16), GREY)
-        x = 1272
+        left, x = x, 1272
         for label, action, tip in (("Back", self.close, "Back (Escape)."),
                                    ("Rules", lambda: setattr(self, "panel", "rules"), "This library's rules.")):
             width = self._width(label) + 24
             x -= width + 6
             self._button(surface, (x, 9, width, 32), label, action, tip, enabled=label == "Back" or self.welcome is not None)
+        if self.busy:   # (20.5b fix 1: up here, clear of Share something)
+            self._text(surface, fit_text(self.small, self.busy, x - 20 - left - 700), (x - 12, 16), YELLOW, right=True)
 
     def _draw_tabs(self, surface):
         """(19d fix 1) The tabs in a strip that scrolls sideways (the mouse wheel over it, or < and >)
@@ -662,20 +673,20 @@ class LibraryScreen(EditorParts):
     def _draw_search(self, surface):
         y = 94
         if self.tab in library.KINDS:
-            box = pygame.Rect(10, y, 360, 30)
+            box = pygame.Rect(10, y, 330, 30)
             typing: Any = self.typing if self.typing is not None and self.typing["field"] == "search" else None
             pygame.draw.rect(surface, YELLOW if typing else DARK, box, width=1)
             text = (typing["text"] + "_") if typing else (self.search or "Search names, tags, authors...")
             self._text(surface, tail(self.small, text, box.width - 12) if typing else fit_text(self.small, text, box.width - 12),
                        (box.x + 6, box.y + 2), WHITE if typing or self.search else GREY)
             self.hot.append(Hot(box, lambda: self._start_typing("search"), "Type, then Enter."))
-            self._button(surface, (378, y, 190, 30), "Newest" if self.sort == "newest" else "Most downloaded",
+            self._button(surface, (348, y, 174, 30), "Newest" if self.sort == "newest" else "Most downloaded",
                          self.toggle_sort, "Newest first, or most downloaded first.", font=self.small)
             if self.pages > 1:
-                self._button(surface, (580, y, 28, 30), "<", lambda: self.set_page(self.page - 1), "The page before.",
+                self._button(surface, (532, y, 28, 30), "<", lambda: self.set_page(self.page - 1), "The page before.",
                              self.page > 0)
-                self._text(surface, f"{self.page + 1} of {self.pages}", (650, y + 4), WHITE, center=True)
-                self._button(surface, (690, y, 28, 30), ">", lambda: self.set_page(self.page + 1), "The next page.",
+                self._text(surface, fit_text(self.small, f"{self.page + 1} of {self.pages}", 96), (610, y + 4), WHITE, center=True)
+                self._button(surface, (660, y, 28, 30), ">", lambda: self.set_page(self.page + 1), "The next page.",
                              self.page < self.pages - 1)
         width = self._width("Share something") + 24
         self._button(surface, (GRID.right - width, y, width, 30), "Share something", self.start_share,
@@ -774,7 +785,7 @@ class LibraryScreen(EditorParts):
             y += 24
         by = ("shared " if item.get("made_by") else "") + f"by {self.filter_text(author['name'])} #{author['code']}" \
             + (" (owner)" if author.get("owner") else "")
-        self._text(surface, fit_text(self.small, by, width), (x, y), GREY if item.get("made_by") else WHITE)
+        self._text(surface, fit_line(self.small, by, [self.filter_text(author["name"])], width), (x, y), GREY if item.get("made_by") else WHITE)
         y += 28
         facts = [f"{_titled(item['kind'])}, version {item.get('version', 1)}, {max(1, item.get('size', 0) // 1024)} KB, "
                  f"{item.get('downloads', 0)} downloads",
@@ -784,20 +795,23 @@ class LibraryScreen(EditorParts):
         if item.get("based_on"):
             b = item["based_on"]
             facts.append(f"Based on {b.get('name', '?')} #{b.get('code', '')}'s")
-        y = self._lines(surface, facts, x, y, width, font=self.tiny)
+        bottom = PANEL.bottom - (160 if self.panel in ("report", "remove") else 84)   # (20.5b fix 1: clear of the buttons)
+        reports = self.tab == "reports"
+        y = self._lines(surface, facts, x, y, width, font=self.tiny, bottom=bottom, most=1 if reports else None)
         if item.get("description"):
-            y = self._lines(surface, [self.filter_text(item["description"])], x, y, width, WHITE, font=self.tiny)
+            y = self._lines(surface, [self.filter_text(item["description"])], x, y, width, WHITE, font=self.tiny, bottom=bottom,
+                            most=2 if reports else None)
         if libitems.newer_game(item.get("made_with")):
             y = self._lines(surface, [f"Made with a newer version ({item['made_with']}): some of it may not work here."],
-                            x, y, width, WARN, font=self.tiny)
+                            x, y, width, WARN, font=self.tiny, bottom=bottom)
         if item.get("removed"):
-            y = self._lines(surface, [f"Removed: {item['removed'].get('reason', '')}"], x, y, width, RED, font=self.tiny)
+            y = self._lines(surface, [f"Removed: {item['removed'].get('reason', '')}"], x, y, width, RED, font=self.tiny, bottom=bottom)
         elif item.get("hidden"):
             y = self._lines(surface, ["Hidden while the server's owner checks reports about it."], x, y, width, WARN,
-                            font=self.tiny)
-        if self.tab == "reports":
+                            font=self.tiny, bottom=bottom)
+        if reports:
             for report in item.get("reports", [])[:4]:
-                y = self._lines(surface, [f"{report['by']}: {report['reason']}"], x, y, width, WHITE, font=self.tiny)
+                y = self._lines(surface, [f"{report['by']}: {report['reason']}"], x, y, width, WHITE, font=self.tiny, bottom=bottom, most=2)
         if self.panel in ("report", "remove"):
             self._draw_reason(surface, x, max(y, PANEL.bottom - 150), width)
             return

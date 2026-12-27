@@ -40,6 +40,7 @@ import pygame
 from events import Page, ScriptReader, walk
 from overworld import DOWN_KEYS, LEFT_KEYS, RIGHT_KEYS, RUN_SPEED, TEXTBOX_TOP_BELOW, UP_KEYS, WALK_SPEED, ZOOM
 from sprites import FACINGS
+from ui import first_word
 
 SPACING = 24              # room pixels between two in the line
 FASTEST = RUN_SPEED * 1.5  # catching up (running diagonally is this quick too)
@@ -724,6 +725,8 @@ class PartyPlay:
         end = box.rect.x + min(same_row) - 40 if same_row else box.rect.right - 24
         names = [self.name(pid) for pid in who]
         text = ", ".join(names)
+        if self.small.size(text)[0] > end - x:   # (20.5b fix 1: their first words, if that's enough)
+            text = ", ".join(first_word(n) for n in names)
         if self.small.size(text)[0] > end - x:
             text = " ".join(n[:1] for n in names)
         label = self.small.render(text, True, YELLOW)

@@ -147,6 +147,43 @@ def fit_text(font_obj, text, max_width):
     return text.rstrip() + "..."
 
 
+MAX_LABEL = 1180   # the widest a line in a menu gets: a little less than the screen
+NOT_NAMES = ("the", "a", "an", "mr", "mrs", "ms", "dr")   # words that say nothing on their own
+
+
+def first_word(name):
+    """The first word of a name (without a "The" or "Mr." before it)."""
+    words = str(name).split()
+    if len(words) > 1 and words[0].lower().rstrip(".") in NOT_NAMES:
+        words = words[1:]
+    return words[0] if words else str(name)
+
+
+def short_name(font_obj, name, max_width):
+    """(20.5b fix 1) A name that fits in max_width: whole, or its first word, or that with '...'."""
+    name = str(name)
+    return name if font_obj.size(name)[0] <= max_width else fit_text(font_obj, first_word(name), max_width)
+
+
+def fit_line(font_obj, text, names, max_width):
+    """(20.5b fix 1) A line with names in it. When it's too long: their first words, then those with '...', and only
+    then the line itself."""
+    names = [n for n in dict.fromkeys(map(str, names)) if n and n in text]
+    if not names or font_obj.size(text)[0] <= max_width:
+        return fit_text(font_obj, text, max_width)
+    for name in names:
+        text = text.replace(name, first_word(name))
+    words = [w for w in dict.fromkeys(map(first_word, names)) if text.count(w)]
+    if font_obj.size(text)[0] > max_width:
+        among: int = sum(text.count(w) for w in words)
+        taken: int = sum(text.count(w) * font_obj.size(w)[0] for w in words)
+        room = (max_width - font_obj.size(text)[0] + taken) // max(1, among)
+        if room >= font_obj.size("Abc...")[0]:
+            for word in words:
+                text = text.replace(word, fit_text(font_obj, word, room))
+    return fit_text(font_obj, text, max_width)
+
+
 class Widget:
     """Base class for anything a Menu can hold.
 
@@ -383,8 +420,9 @@ class Label(Widget):
         self.font = font_obj
         self.color = color
         self.padding = padding
+        self.most = MAX_LABEL   # how wide the text may get (a Row that's too wide makes it less)
 
-        self.text_surface = font_obj.render(text, True, color)
+        self.text_surface = font_obj.render(fit_text(font_obj, text, self.most), True, color)
         self.text_rect = self.text_surface.get_rect(center=center)
 
         # Invisible rect (slightly bigger than text)
@@ -402,7 +440,7 @@ class Label(Widget):
 
     def _render(self, color):
         """Re-render the text in `color` and keep text_rect and rect in sync with it."""
-        self.text_surface = self.font.render(self.text, True, color)
+        self.text_surface = self.font.render(fit_text(self.font, self.text, self.most), True, color)
         self.text_rect = self.text_surface.get_rect(center=self.text_rect.center)
         self.rect = self.text_rect.inflate(self.padding * 2, self.padding * 2)
 
@@ -854,9 +892,28 @@ class Row(Widget):
     def measure(self):
         """Size to fit the widgets as they are now (a button's text can change)."""
         widgets = self.widgets
+        self._share_width()
         width = sum(w.rect.width for w in widgets) + self.spacing * max(len(widgets) - 1, 0)
         height: int = max((w.rect.height for w in widgets), default=0)
         self.rect = pygame.Rect(self.rect.x, self.rect.y, width, height)
+
+    def _share_width(self):
+        """(20.5b fix 1) When it would be wider than the screen, the longest words in it are cut, all to the same width."""
+        labels = [w for w in self.widgets if isinstance(w, Label)]
+        whole = {id(w): w.font.size(w.text)[0] + 2 * w.padding for w in labels}
+        rest = MAX_LABEL - self.spacing * max(len(self.widgets) - 1, 0) - sum(w.rect.width for w in self.widgets if id(w) not in whole)
+        most, left = MAX_LABEL, len(labels)
+        if sum(whole.values()) > rest:
+            for width in sorted(whole.values()):   # (short ones stay as they are; the others share what's left)
+                if width * left > rest:
+                    most = max(40, rest // left)
+                    break
+                rest, left = rest - width, left - 1
+        for label in labels:
+            its_most = MAX_LABEL if whole[id(label)] <= most else most - 2 * label.padding
+            if label.most != its_most:
+                label.most = its_most
+                label.set_text(label.text)
 
     def set_center(self, center):
         self.measure()
